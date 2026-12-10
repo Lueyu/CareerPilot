@@ -23,6 +23,7 @@ from app.api.v1 import (
     auth,
     bank,
     benchmark,
+    captures,
     career_assets,
     config_actions,
     curation,
@@ -43,6 +44,7 @@ from app.api.v1 import (
     onboarding,
     ops,
     ops_eval,
+    packs,
     podcasts,
     profile,
     project_analysis,
@@ -246,6 +248,8 @@ app.include_router(trajectories.router, prefix="/api/v1")
 app.include_router(sandbox.router, prefix="/api/v1")
 app.include_router(runtime.router, prefix="/api/v1")
 app.include_router(devices.router, prefix="/api/v1")
+app.include_router(packs.router, prefix="/api/v1")
+app.include_router(captures.router, prefix="/api/v1")
 app.include_router(metrics_api.router)
 set_device_lookup_hook(lookup_workspace_devices)
 

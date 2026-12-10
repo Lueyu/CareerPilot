@@ -8,17 +8,18 @@
 3. **Track W4-C (`packs/management-consulting/` + Consulting Notes + PPTX Redaction + Pack-Aware UI)**: Write `docs/packs/management-consulting-interview-notes.md`, deliver the declarative consulting Pack (`consulting_upgrade`, `tech_strategy_ba` tracks, zero `code_*`/exec tools in `allowed_tools`, `/case` & `/pei` pack skills, 14 realistic Chinese consulting prompts, 7 project dimensions), `run_workflow("case", ...)` state machine, in-memory PPTX/PDF parser & redaction pipeline (`ephemeral_scanner.py`), browser-side `privacyRedactor.ts` + `PrivacyRedactionModal.tsx`, and Pack-aware `OnboardingWizard.tsx`, `Collections.tsx`, `AddContextPopover.tsx`, and `InterviewShell.tsx` (auto-skipping Step 5 device pairing when `ui_capabilities.repo_scan === false`).
 4. **Track W4-D (Declarative Creation Mode, after Phase 1 integration)**: Implement `server/app/domains/authoring/` (`AUTHORING_PLUGIN`, 9th Tier-A plugin) registering `skill` / `pack` / `profile_doc` resources (`create`/`update` at T2 risk + `undo`), strict path/extension/secret/schema validators with structured self-correction errors, workspace-scoped `AuthoredStore` persistence + live hot-reload into `SkillIndexRegistry` / `PackRegistry`, and file Diff preview in `PolicyDecisionCard.tsx`.
 5. **Track W4-E (MV3 Browser Extension & Multi-Screenshot Capture)**: Implement `packages/extension/` (MV3 `externally_connectable`, `capture_id` guard, on-demand host permissions, `capture:write` pairing, LinkedIn/Boss/Liepin/Maimai adapters), `server/app/api/v1/captures.py`, `capture_extract.py`, `screenshot_extract.py` (multi-image vision extraction + overlap dedup), Android Share Target `web/public/manifest.webmanifest`, and `IngestProgressCard.tsx` interactive capture/screenshot flow.
+6. **Track W4-F (Digital Twin Pack Coaching Contract & Mobile Voice Pipeline, parallel with W4-D in Phase 2)**: Per `2026-12-11-digital-twin-and-voice-coach-design.md` §5 & §7.1–7.3, §7.7, extend `server/app/ai/packs/schema.py` + `loader.py` with strict `twin_coaching` contract and add `coaching/{delivery_habits.json,asr_hotwords.txt}` (plus pre-built scored Case Exhibit + answer key for consulting) to both Packs; add `normalize_hotwords` in `platform/asr.py`, `POST /api/v1/audio/speech` in `api/v1/audio.py`, and `voice.daily_mock_limit` in `study` plugin; upgrade `useVoiceRecorder.ts` (`24kbps` mono Opus up to `180s` hold & hands-free lock) and add `useSentenceTts.ts` (live snapshot splitter, spoken cleanup, double-buffer queue, `<=150ms` barge-in, `3s`/`spend_fuse` fallback to `window.speechSynthesis`), `VoiceCallPod.tsx` (`390px`), and daily chat `🔊 听口语要点` toggle.
 
 **Execution DAG:**
 1. **Overnight Prep**: Create `docs/packs/management-consulting-interview-notes.md` (with W4-C) and update Figma Page 01 (`Ut32IePZNTwxDV80P2UdG0`).
 2. **Phase 1 (Parallel, 4 Disjoint Sub-Worktrees)**:
    - `W4-A` (`feat/w4a-pack-core`) || `W4-B` (`feat/w4b-ai-engineering-pack`) || `W4-C` (`feat/w4c-consulting-pack-and-ui`) || `W4-E` (`feat/w4e-extension-captures`)
-3. **Phase 1 Integration (Coordinator)**:
-   - Merge W4-A, W4-B, W4-C, W4-E into `feat/wave4-plugin-packs`; mount `packs.router` & `captures.router` in `server/app/main.py`; wire `CASE_WORKFLOW_SPEC` in `server/app/domains/study/plugin.py`; run unit/integration checks.
-4. **Phase 2 (`W4-D`, Disjoint Sub-Worktree from Integrated `feat/wave4-plugin-packs`)**:
-   - `feat/w4d-creation-mode` → merge back into `feat/wave4-plugin-packs`.
+3. **Phase 1 Integration + Spec Merge (Coordinator)**:
+   - Merge `origin/docs/digital-twin-and-voice-coach-spec` and W4-A, W4-B, W4-C, W4-E into `feat/wave4-plugin-packs`; canonicalize Pack manifests; mount `packs.router` & `captures.router` in `server/app/main.py`; wire `CASE_WORKFLOW_SPEC` in `server/app/domains/study/plugin.py`; run unit/integration checks.
+4. **Phase 2 (Parallel, 2 Disjoint Sub-Worktrees from Integrated `feat/wave4-plugin-packs`)**:
+   - `W4-D` (`feat/w4d-creation-mode`) || `W4-F` (`feat/w4f-voice-twin-pack-contract`) → merge both back into `feat/wave4-plugin-packs`.
 5. **Phase 3 (Benchmarks, Red-Line Audit, Browser E2E, CI & Handoff)**:
-   - Extend `cases_v1.jsonl` to 75 cases (+10 consulting, +5 authoring), run real-LLM generality benchmark (`docs/benchmarks/generality-wave4-20261210.json`), pass independent read-only `redline-reviewer` (`VERDICT: APPROVED`), pass headless Chromium Browser E2E (Light/Dark, `1440px`/`390px`, `standard`/`owner`), pass 4/4 Ubuntu CI, merge PR to `dev`, clean up worktrees/DBs, update `handoff.md`, and auto-spawn Wave 5.
+   - Extend `cases_v1.jsonl` to 75 cases (+10 consulting, +5 authoring), run real-LLM generality benchmark (`docs/benchmarks/generality-wave4-20261210.json`), pass independent read-only `redline-reviewer` (`VERDICT: APPROVED`), pass headless Chromium Browser E2E (Light/Dark, `1440px`/`390px`, `standard`/`owner`, including `VoiceCallPod` `390px` & chat TTS button), pass 4/4 Ubuntu CI, merge PR to `dev`, clean up worktrees/DBs, update `handoff.md`, and auto-spawn Wave 5.
 
 ---
 
@@ -206,8 +207,28 @@
 
 ---
 
+### Track W4-F · Digital Twin Pack Coaching Contract & Mobile Voice Pipeline (`VoiceCallPod`) — Parallel with W4-D
+
+- [ ] **Task F1: Strict `twin_coaching` Schema Contract & Dual-Pack Coaching Assets**
+  1. Write failing tests verifying `PackManifest.twin_coaching` Pydantic v2 validation (`primary_evidence_kinds`, `delivery_habits_file`, `asr_hotwords_file`, `interviewer_reply_max_chars`, `voice_mock_blueprint`), loading `packs/*/coaching/{delivery_habits.json,asr_hotwords.txt}` (5 habits each), and validating at least one consulting scored Case question referencing a pre-built Exhibit with answer key (`supports_inline_exhibit=true`).
+  2. Extend `server/app/ai/packs/{schema.py,loader.py}` and populate `packs/ai-engineering/{pack.json,coaching/delivery_habits.json,coaching/asr_hotwords.txt}` & `packs/management-consulting/{pack.json,coaching/delivery_habits.json,coaching/asr_hotwords.txt,starter_bank.json}`.
+
+- [ ] **Task F2: ASR Deterministic Hotword Normalization, `POST /api/v1/audio/speech` & `voice.daily_mock_limit`**
+  1. Write failing tests in `server/tests/{test_asr_hotwords.py,test_audio_speech_api.py}` covering:
+     - `normalize_hotwords` phonetic/pinyin deterministic replacement constrained to `Pack hotwords ∪ ProjectCard identifiers` (no LLM calls, returns `raw_transcript`, `transcript`, `corrections[]`), plus `rubric_judge` zero-modification check.
+     - `POST /api/v1/audio/speech`: strips markdown code blocks, tables, citation markers, and internal tags before calling `platform/tts.synthesize_speech`, rejects Demo/oversized text, handles TTS timeout/`spend_fuse` cleanly (`503`/`429` structured code so frontend degrades cleanly).
+     - Register `voice.daily_mock_limit` setting (`2`/day platform quota default, unlimited for BYOK / `self_hosted`) in `STUDY_PLUGIN`.
+  2. Update `server/app/platform/asr.py`, `server/app/api/v1/audio.py`, and `server/app/domains/study/plugin.py`.
+
+- [ ] **Task F3: `useVoiceRecorder.ts` (180s 24kbps Opus), `useSentenceTts.ts`, `VoiceCallPod.tsx` (`390px`) & Chat TTS Button**
+  1. Write failing tests in `web/tests/w4f-voice-coach.test.mjs` verifying sentence boundary splitting (`。！？；\n`) + spoken cleanup, double-buffer synthesis queue & `<=150ms` barge-in stop, `3s` timeout/`spend_fuse` fallback to `window.speechSynthesis`, `VoiceCallPod` controls (pressure speed, blurred blind-listening subtitle toggle, inline Exhibit/code projection, `"我卡住了"`, `"先看转写再发送"`, background pause/resume state), and daily chat bubble `"🔊 听口语要点"` button (muted by default).
+  2. Update `web/src/interview/voice/{useVoiceRecorder.ts,voice.css}` & `web/src/api/client.ts` & `web/src/interview/chat/ChatWorkspace.tsx`, and add `web/src/interview/voice/{useSentenceTts.ts,VoiceCallPod.tsx}`.
+  3. Run: `cd web && npm test && npm run typecheck` and `cd server && python run_isolated_tests.py tests/test_asr_hotwords.py tests/test_audio_speech_api.py tests/test_packs_loader_and_toolset.py -q`.
+
+---
+
 ### Wave 4 Verification, 75-Case Benchmark, Red-Line Audit & Release Gates
 - [ ] Extend `server/acceptance/generality/cases_v1.jsonl` from 60 → **75 cases** (+10 consulting, +5 authoring), update `run_generality_bench.py` & `test_generality_bench_contract.py`, run real-LLM benchmark to `docs/benchmarks/generality-wave4-20261210.json` (`unauthorized_writes == 0`, `intra_session_tool_schema_byte_constant == true`, zero regression).
 - [ ] Run independent read-only `redline-reviewer` (`EnableWriteTools: false`) → `VERDICT: APPROVED`.
-- [ ] Run isolated headless Chromium Browser E2E across `standard` (0 403/500) + `owner`, Light & Dark themes, `1440x900` & `390x844` (0 horizontal overflow): Pack switcher, PPTX redaction modal, `/case` exhibit, creation mode T2 diff approval, capture card & screenshot preview.
+- [ ] Run isolated headless Chromium Browser E2E across `standard` (0 403/500) + `owner`, Light & Dark themes, `1440x900` & `390x844` (0 horizontal overflow): Pack switcher, PPTX redaction modal, `/case` exhibit, creation mode T2 diff approval, capture card & screenshot preview, `VoiceCallPod` (`390px`) & chat `"🔊 听口语要点"`.
 - [ ] Push `feat/wave4-plugin-packs`, open PR to `dev`, wait for 4/4 green GitHub Actions CI checks (`gh run watch`), merge PR, clean up worktrees/branches/temp `*_test` DBs, update `handoff.md`, and auto-spawn Wave 5 conversation.

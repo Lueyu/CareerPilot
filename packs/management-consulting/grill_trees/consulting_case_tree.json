@@ -49,5 +49,6 @@
     }
   ],
   "rubric_zh": "【管理咨询 Case 四阶考纲】\n严格沿「1. 问题澄清 → 2. MECE 假设树拆解 → 3. 定量推演与 Exhibit 解读 → 4. 金字塔收口汇报」推进：\n- 拒绝未澄清就套通用模板；\n- 用户卡壳时先调用 render_visual（mindmap/table/chart）搭出树形或算式骨架讲透第一性原理，再换条件场景当场复测；\n- 严厉核对数量级、单位与分子/分母混淆陷阱。",
-  "rubric_en": "[Consulting Case 4-Stage Tree]\nProbe across Clarify -> MECE Issue Tree -> Quant & Exhibit -> Pyramid Synthesis. When stalled, render visual framework first, then retest on a fresh scenario twist."
+  "rubric_en": "[Consulting Case 4-Stage Tree]\nProbe across Clarify -> MECE Issue Tree -> Quant & Exhibit -> Pyramid Synthesis. When stalled, render visual framework first, then retest on a fresh scenario twist.",
+  "target": "case"
 }

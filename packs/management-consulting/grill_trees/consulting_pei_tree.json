@@ -48,5 +48,6 @@
     }
   ],
   "rubric_zh": "【咨询 PEI 深挖考纲】\n聚焦 Personal Impact / Leadership / Entrepreneurial Drive：\n1. 零容忍“我们一起做了……”模糊叙事；\n2. 必追问客户或业务方抵制时的真实利益博弈；\n3. 严格审计收益归因，严禁编造数字，缺失基线以占位符标出。",
-  "rubric_en": "[Consulting PEI Tree]\nIsolate personal ownership from team outcomes, probe stakeholder pushback incentives, audit causal attribution, and forbid fabricated metrics."
+  "rubric_en": "[Consulting PEI Tree]\nIsolate personal ownership from team outcomes, probe stakeholder pushback incentives, audit causal attribution, and forbid fabricated metrics.",
+  "target": "project"
 }

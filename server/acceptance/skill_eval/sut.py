@@ -353,7 +353,7 @@ def build_skill_turn_prompt(
     fixture = case.get("fixture") if isinstance(case.get("fixture"), Mapping) else {}
     pack_id = str(case.get("pack_id") or fixture.get("pack_id") or "ai-engineering")
     pack_contract = resolve_pack_contract(pack_id, industry_key=str(fixture.get("industry") or "") or None)
-    pack_allows_code = True if pack_contract is None else bool(pack_contract.ui_capabilities.repo_scan)
+    pack_allows_code = True if pack_contract is None else bool((pack_contract.ui_capabilities or {}).get("repo_scan", True))
 
     canonical_id, alias_params = resolve_skill_alias(skill_id, pack_id=pack_id)
     effective_skill_id = canonical_id or skill_id

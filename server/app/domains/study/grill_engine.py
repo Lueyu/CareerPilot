@@ -106,7 +106,7 @@ def _tree_to_rubric_pack(tree: PackGrillTree) -> GrillRubricPack:
 
 def _ensure_pack_trees_loaded() -> Any:
     reg = get_harness_registry()
-    if not reg.packs.all():
+    if not reg.packs.all() and not getattr(reg.packs, "explicitly_cleared", False):
         try:
             reg.packs.load_default_packs()
         except Exception:

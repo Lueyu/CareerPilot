@@ -202,6 +202,7 @@ class PackGrillStageSpec(BaseModel):
     label_en: str = Field(min_length=1, max_length=160)
     hint_zh: str = Field(default="", max_length=600)
     hint_en: str = Field(default="", max_length=600)
+    probes: list[str] = Field(default_factory=list)
 
 
 class PackGrillTree(BaseModel):

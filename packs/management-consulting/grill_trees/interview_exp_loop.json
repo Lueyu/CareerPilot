@@ -45,5 +45,6 @@
     }
   ],
   "rubric_zh": "【咨询面经闭环协议】\n每次聚焦 1 道真题，先考后讲再换变量复测；结合 render_visual 输出框架图与盈亏对比表，最后调用 run_workflow('import', 'advance') 推进进度。",
-  "rubric_en": "[Consulting Interview Exp Loop]\nFocus on one question at a time: probe -> visual framework teach -> scenario twist retest -> advance import workflow."
+  "rubric_en": "[Consulting Interview Exp Loop]\nFocus on one question at a time: probe -> visual framework teach -> scenario twist retest -> advance import workflow.",
+  "target": "interview_exp"
 }

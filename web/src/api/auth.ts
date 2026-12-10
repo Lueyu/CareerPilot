@@ -612,31 +612,71 @@ function normalizePackRecord(raw: unknown): DomainPackItem | null {
   const rawTracks = Array.isArray(obj.tracks) ? obj.tracks : fallback.tracks;
   const tracks: PackTrackItem[] = rawTracks
     .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-    .map((t) => ({
-      id: String(t.id || ''),
-      name: String(t.name || t.zh_name || t.id || ''),
-      zh_name: typeof t.zh_name === 'string' ? t.zh_name : undefined,
-      en_name: typeof t.en_name === 'string' ? t.en_name : undefined,
-      description: typeof t.description === 'string' ? t.description : undefined,
-      focus_directions: Array.isArray(t.focus_directions)
-        ? t.focus_directions.filter((x): x is string => typeof x === 'string')
-        : undefined,
-    }))
+    .map((t) => {
+      const tZh = typeof t.name_zh === 'string' && t.name_zh.trim()
+        ? t.name_zh.trim()
+        : typeof t.zh_name === 'string' && t.zh_name.trim()
+          ? t.zh_name.trim()
+          : undefined;
+      const tEn = typeof t.name_en === 'string' && t.name_en.trim()
+        ? t.name_en.trim()
+        : typeof t.en_name === 'string' && t.en_name.trim()
+          ? t.en_name.trim()
+          : undefined;
+      const tDesc = typeof t.description_zh === 'string' && t.description_zh.trim()
+        ? t.description_zh.trim()
+        : typeof t.description === 'string'
+          ? t.description
+          : undefined;
+      return {
+        id: String(t.id || ''),
+        name: String(tZh || t.name || t.id || ''),
+        zh_name: tZh,
+        en_name: tEn,
+        description: tDesc,
+        focus_directions: Array.isArray(t.focus_directions)
+          ? t.focus_directions.filter((x): x is string => typeof x === 'string')
+          : undefined,
+      };
+    })
     .filter((t) => Boolean(t.id));
 
-  const apiName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : '';
+  const apiZhName =
+    typeof obj.name_zh === 'string' && obj.name_zh.trim()
+      ? obj.name_zh.trim()
+      : typeof obj.zh_name === 'string' && obj.zh_name.trim()
+        ? obj.zh_name.trim()
+        : '';
+  const apiEnName =
+    typeof obj.name_en === 'string' && obj.name_en.trim()
+      ? obj.name_en.trim()
+      : typeof obj.en_name === 'string' && obj.en_name.trim()
+        ? obj.en_name.trim()
+        : '';
+  const apiDescZh =
+    typeof obj.description_zh === 'string' && obj.description_zh.trim()
+      ? obj.description_zh.trim()
+      : typeof obj.zh_desc === 'string' && obj.zh_desc.trim()
+        ? obj.zh_desc.trim()
+        : typeof obj.description === 'string'
+          ? obj.description
+          : '';
+  const apiDescEn =
+    typeof obj.description_en === 'string' && obj.description_en.trim()
+      ? obj.description_en.trim()
+      : typeof obj.en_desc === 'string' && obj.en_desc.trim()
+        ? obj.en_desc.trim()
+        : '';
+  const apiName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : apiZhName;
   return {
     ...fallback,
     id,
     name: apiName || fallback.name,
-    zh_name:
-      typeof obj.zh_name === 'string' && obj.zh_name.trim()
-        ? obj.zh_name.trim()
-        : apiName || fallback.zh_name,
-    en_name: typeof obj.en_name === 'string' ? obj.en_name : fallback.en_name,
-    description: typeof obj.description === 'string' ? obj.description : fallback.description,
-    zh_desc: typeof obj.zh_desc === 'string' ? obj.zh_desc : fallback.zh_desc,
-    en_desc: typeof obj.en_desc === 'string' ? obj.en_desc : fallback.en_desc,
+    zh_name: apiZhName || apiName || fallback.zh_name,
+    en_name: apiEnName || fallback.en_name,
+    description: apiDescZh || fallback.description,
+    zh_desc: apiDescZh || fallback.zh_desc,
+    en_desc: apiDescEn || fallback.en_desc,
     industry_key:
       typeof obj.industry_key === 'string' && obj.industry_key.trim()
         ? obj.industry_key.trim()

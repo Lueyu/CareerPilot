@@ -15,6 +15,7 @@ class PackRegistry:
 
     def __init__(self) -> None:
         self._packs: dict[str, LoadedPack] = {}
+        self._explicitly_cleared: bool = False
 
     def register(self, pack: LoadedPack, *, overwrite: bool = False) -> None:
         pid = pack.manifest.id
@@ -27,6 +28,7 @@ class PackRegistry:
                         f"Cannot register default pack {pid!r}; {existing_id!r} is already default"
                     )
         self._packs[pid] = pack
+        self._explicitly_cleared = False
 
     def load_from_dir(self, packs_dir: Path, *, clear: bool = True) -> list[LoadedPack]:
         loaded = load_packs_from_dir(packs_dir)
@@ -40,10 +42,12 @@ class PackRegistry:
                 raise PackValidationError(f"Duplicate default pack: {pack.manifest.id!r}")
             staged[pack.manifest.id] = pack
         self._packs = staged
+        self._explicitly_cleared = False
         return list(loaded)
 
     def load_default_packs(self, *, packs_dir: Path | None = None) -> list[LoadedPack]:
         """Load packs from default root; tolerates missing `packs/` unless env override was explicitly set."""
+        self._explicitly_cleared = False
         explicit_env = bool((os.environ.get("INTERVIEWBUDDY_PACKS_DIR") or "").strip())
         root = packs_dir if packs_dir is not None else resolve_packs_root()
         if not root.exists():
@@ -103,8 +107,13 @@ class PackRegistry:
     def ids(self) -> tuple[str, ...]:
         return tuple(p.manifest.id for p in self.all())
 
+    @property
+    def explicitly_cleared(self) -> bool:
+        return self._explicitly_cleared
+
     def clear(self) -> None:
         self._packs.clear()
+        self._explicitly_cleared = True
 
     def resolve_skill(self, name: str, pack_id: str | None = None) -> SkillIndexEntry | None:
         clean = (name or "").strip().lstrip("/").lower()

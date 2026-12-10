@@ -119,7 +119,8 @@ def test_management_consulting_pack_bundle_and_tool_exclusions() -> None:
     ]
 
     competencies = json.loads((PACK_DIR / "competencies.json").read_text(encoding="utf-8"))
-    assert len(competencies.get("competencies", competencies) if isinstance(competencies, dict) else competencies) >= 6
+    comp_items = competencies.get("domains", competencies.get("competencies", competencies)) if isinstance(competencies, dict) else competencies
+    assert len(comp_items) >= 6
 
     rubrics = json.loads((PACK_DIR / "rubrics" / "consulting_rubrics.json").read_text(encoding="utf-8"))
     assert "consulting_upgrade" in json.dumps(rubrics, ensure_ascii=False)

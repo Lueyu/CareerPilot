@@ -11,23 +11,32 @@
   ],
   "default_practical_format": "code",
   "is_default": true,
-  "tracks": {
-    "ai_agent": {
-      "label_zh": "AI Agent 应用开发工程师",
-      "label_en": "AI Agent Application Engineer",
+  "tracks": [
+    {
+      "id": "ai_agent",
+      "name_zh": "AI Agent 应用开发工程师",
+      "name_en": "AI Agent Application Engineer",
+      "description_zh": "聚焦 Agent 编排、工具调用链路、RAG 检索、MCP 与评测可观测性。",
+      "description_en": "Focuses on Agent orchestration, tool-calling loops, RAG retrieval, MCP, and eval/observability.",
       "default_level": "senior_3_5"
     },
-    "backend_distributed": {
-      "label_zh": "后端 / 分布式系统工程师",
-      "label_en": "Backend & Distributed Systems Engineer",
+    {
+      "id": "backend_distributed",
+      "name_zh": "后端 / 分布式系统工程师",
+      "name_en": "Backend & Distributed Systems Engineer",
+      "description_zh": "聚焦高并发服务、分布式一致性、幂等状态机、缓存与存储架构。",
+      "description_en": "Focuses on high-concurrency backend services, distributed consistency, idempotency, caching, and storage.",
       "default_level": "senior_3_5"
     },
-    "fullstack": {
-      "label_zh": "全栈 / 前端研发工程师",
-      "label_en": "Full-Stack / Frontend Engineer",
+    {
+      "id": "fullstack",
+      "name_zh": "全栈 / 前端研发工程师",
+      "name_en": "Full-Stack / Frontend Engineer",
+      "description_zh": "聚焦前后端端到端交付、流式交互状态同步、性能与可访问性。",
+      "description_en": "Focuses on end-to-end delivery, streaming UI state synchronization, performance, and accessibility.",
       "default_level": "senior_3_5"
     }
-  },
+  ],
   "allowed_tools": [
     "describe_capabilities",
     "get_settings",

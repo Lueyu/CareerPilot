@@ -1,12 +1,10 @@
 {
   "id": "management-consulting",
   "version": "1.0.0",
-  "name": "管理咨询与战略商分",
-  "zh_name": "管理咨询",
-  "en_name": "Management Consulting",
-  "description": "面向管理咨询（MBB / 精品战略咨询）与大厂战略 / 商业分析（Strategy & BA）的 Case Study、商业量化、Exhibit 解读与 PEI 深度面试训练包。",
-  "zh_desc": "战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报",
-  "en_desc": "Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis",
+  "name_zh": "管理咨询",
+  "name_en": "Management Consulting",
+  "description_zh": "面向管理咨询（MBB / 精品战略咨询）与大厂战略 / 商业分析（Strategy & BA）的 Case Study、商业量化、Exhibit 解读与 PEI 深度面试训练包。",
+  "description_en": "Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis pack for consulting and Strategy & BA interviews.",
   "industry_key": "management_consulting",
   "legacy_industry_aliases": [
     "consulting",
@@ -28,10 +26,11 @@
   "tracks": [
     {
       "id": "consulting_upgrade",
-      "name": "管理咨询（MBB / 精品战略咨询）",
-      "zh_name": "管理咨询（MBB / 精品战略咨询）",
-      "en_name": "Management Consulting (MBB / Boutique Strategy)",
-      "description": "聚焦 MECE 案例树、假设驱动推演、Commercial Sizing 心算、Exhibit 图表解读、金字塔汇报（Synthesis）与 PEI 领导力追问。",
+      "name_zh": "管理咨询（MBB / 精品战略咨询）",
+      "name_en": "Management Consulting (MBB / Boutique Strategy)",
+      "description_zh": "聚焦 MECE 案例树、假设驱动推演、Commercial Sizing 心算、Exhibit 图表解读、金字塔汇报（Synthesis）与 PEI 领导力追问。",
+      "description_en": "MECE issue trees, hypothesis-driven sizing, exhibit interpretation, pyramid synthesis, and PEI leadership probing.",
+      "default_level": "senior_3_5",
       "role_suggestions": [
         { "zh": "管理咨询顾问", "en": "Management Consultant" },
         { "zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant" },
@@ -47,10 +46,11 @@
     },
     {
       "id": "tech_strategy_ba",
-      "name": "大厂战略 / 商业分析（Strategy & BA）",
-      "zh_name": "大厂战略 / 商业分析（Strategy & BA）",
-      "en_name": "Big-Tech Strategy & Business Analysis (Strategy & BA)",
-      "description": "聚焦北极星指标（North Star）拆解、双边平台供需与补贴 ROI、A/B 实验因果归因、商业化 Take-Rate 权衡与跨部门落地。",
+      "name_zh": "大厂战略 / 商业分析（Strategy & BA）",
+      "name_en": "Big-Tech Strategy & Business Analysis (Strategy & BA)",
+      "description_zh": "聚焦北极星指标（North Star）拆解、双边平台供需与补贴 ROI、A/B 实验因果归因、商业化 Take-Rate 权衡与跨部门落地。",
+      "description_en": "North Star metric decomposition, two-sided marketplace ROI, A/B causal attribution, monetization trade-offs, and cross-functional rollout.",
+      "default_level": "senior_3_5",
       "role_suggestions": [
         { "zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst" },
         { "zh": "互联网战略运营 / 商业化分析", "en": "Tech Strategy & Monetization Analyst" }

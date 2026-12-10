@@ -9,7 +9,6 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.ai.harness.contracts.specs import SkillIndexEntry
-from app.ai.harness.registry.skills import parse_skill_markdown
 from app.ai.packs.schema import (
     LoadedPack,
     PackCompetenciesFile,
@@ -184,6 +183,7 @@ def load_pack_dir(pack_dir: Path) -> LoadedPack:
                     f"Pack {manifest.id!r} references missing skill file skills/{skill_name}.md"
                 )
             _read_clean_text(md_path, pack_label=manifest.id)
+            from app.ai.harness.registry.skills import parse_skill_markdown
             try:
                 entry = parse_skill_markdown(md_path, plugin_id=f"pack:{manifest.id}", pack_id=manifest.id)
             except Exception as exc:

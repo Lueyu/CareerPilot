@@ -1938,7 +1938,8 @@ async def commit_chat_import_staging(
 
 @router.get("/study/skills")
 async def list_builtin_skills(ws: Workspace = Depends(get_workspace)):
-    """Return the 11 built-in Interview Agent Skills catalog for the chat '/' launcher."""
+    """Return built-in Core + workspace Pack Interview Agent Skills catalog for the chat '/' launcher."""
+    from app.ai.packs import resolve_pack_id_for_workspace
     from app.domains.study.builtin_skills import serialize_skill_catalog
 
-    return {"items": serialize_skill_catalog()}
+    return {"items": serialize_skill_catalog(pack_id=resolve_pack_id_for_workspace(ws))}

@@ -12,6 +12,7 @@ from app.ai.harness.contracts import (
     VisualKindSpec,
     WorkflowSpec,
 )
+from app.domains.study.case_workflow import CASE_WORKFLOW_SPEC
 from app.domains.study.plugin_helpers import (
     EmptyWorkflowArgs,
     GrillStartArgs,
@@ -283,6 +284,7 @@ STUDY_PLUGIN = CapabilityPlugin(
                 "advance": OpSpec(name="advance", args_model=ImportAdvanceArgs, risk="T1", handler=import_wf_advance),
             },
         ),
+        CASE_WORKFLOW_SPEC,
     ),
     skills_dir=Path(__file__).resolve().parent / "skill_directives",
     visuals=_build_visual_specs(),
