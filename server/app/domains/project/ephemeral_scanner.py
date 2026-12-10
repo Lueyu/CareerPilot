@@ -144,11 +144,11 @@ def _extract_docx_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> str:
 
 
 def _extract_zip_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> tuple[str, list[str]]:
+    from app.domains.project.sources import EphemeralUploadProvider, redact_source
+
     stream = io.BytesIO(buf)
     streams.append(stream)
-    tree_sample: list[str] = []
-    priority_chunks: list[str] = []
-    other_chunks: list[str] = []
+    extracted_files: dict[str, str] = {}
     bytes_read = 0
     with zipfile.ZipFile(stream, "r") as zf:
         for info in [i for i in zf.infolist() if not i.is_dir()][:MAX_ZIP_ENTRIES]:
@@ -156,21 +156,28 @@ def _extract_zip_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> tuple[s
             path = PurePosixPath(norm)
             if not norm or ".." in path.parts or any(part in _IGNORED_DIRS for part in path.parts):
                 continue
-            if len(tree_sample) < 60:
-                tree_sample.append(norm)
             suffix = path.suffix.lower()
             if suffix in _BINARY_SUFFIXES or info.file_size <= 0 or info.file_size > 250_000 or bytes_read >= MAX_ZIP_READ_BYTES:
                 continue
             raw_entry = bytearray(zf.read(info))
             try:
                 bytes_read += len(raw_entry)
-                excerpt = _decode_text_bytes(raw_entry).strip()[:4000]
+                excerpt = redact_source(_decode_text_bytes(raw_entry).strip())[:4000]
             finally:
                 raw_entry[:] = b"\x00" * len(raw_entry)
                 raw_entry.clear()
             if excerpt:
-                block = f"--- FILE: {norm} ---\n{excerpt}"
-                (priority_chunks if (path.name.lower() in _PRIORITY_NAMES or suffix in (".md", ".txt", ".toml", ".json")) else other_chunks).append(block)
+                extracted_files[norm] = excerpt
+
+    provider = EphemeralUploadProvider(extracted_files, allow_excerpts=True)
+    listed = provider.list_tree(max_depth=12, limit=MAX_ZIP_ENTRIES)
+    tree_sample = [entry["path"] for entry in listed["entries"]][:60] or sorted(extracted_files)[:60]
+    priority_chunks: list[str] = []
+    other_chunks: list[str] = []
+    for norm in sorted(extracted_files):
+        p = PurePosixPath(norm)
+        block = f"--- FILE: {norm} ---\n{extracted_files[norm]}"
+        (priority_chunks if (p.name.lower() in _PRIORITY_NAMES or p.suffix.lower() in (".md", ".txt", ".toml", ".json")) else other_chunks).append(block)
     return "\n\n".join([*priority_chunks, *other_chunks])[:MAX_EXTRACTED_CHARS], tree_sample
 
 

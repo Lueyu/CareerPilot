@@ -33,7 +33,8 @@ from app.ai.llm.stream import ChatCompletionStream, DsmlStreamFilter, strip_dsml
 from app.ai.memory.long_term.budget_assembler import build_layered_memory_context, build_memory_context
 from app.api.v1 import study_chat as chat_api
 from app.config import get_settings
-from app.domains.project.autopilot import sources as autopilot_sources
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit.autopilot import sources as autopilot_sources
 from app.domains.study import chat as chat_worker
 from app.domains.study.blocks import block_prompt, extract_blocks
 from app.domains.study.chat.tool_fit import attach_prompt_debug

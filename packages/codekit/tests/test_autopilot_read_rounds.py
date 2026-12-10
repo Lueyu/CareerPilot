@@ -4,9 +4,9 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
-from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
+from test_autopilot_engine import context, drive, fixture_pipeline, runtime
 
-from app.ai.llm.adapter import LLMCallResult
+from codekit.autopilot import LLMCallResult
 
 
 async def dependency_fixture(monkeypatch, *, cycle=False):

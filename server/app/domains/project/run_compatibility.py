@@ -2,7 +2,10 @@
 from collections.abc import Mapping
 
 from app.platform.i18n.generation import saved_language
-from app.domains.project import autopilot as engine
+from app.domains.project.sources import _ensure_codekit
+
+_ensure_codekit()
+from codekit import autopilot as engine
 from app.domains.project.report_i18n import report_message
 
 

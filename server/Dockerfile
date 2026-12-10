@@ -17,20 +17,23 @@ RUN (sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debi
 
 WORKDIR /app
 
-COPY requirements-cloud.txt requirements.txt ./
+COPY server/requirements-cloud.txt server/requirements.txt ./
 # pip 同理走清华镜像(失败回落官方源)
 RUN (pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt \
     || pip install -r requirements.txt)
 
-COPY app ./app
-COPY migrations ./migrations
-COPY migrate.py ./migrate.py
-COPY migrate_secrets.py ./migrate_secrets.py
-COPY provision_recovery_control.py ./provision_recovery_control.py
-COPY validate_recovery.py ./validate_recovery.py
-COPY bootstrap.py ./bootstrap.py
-COPY personal_credentials.py ./personal_credentials.py
-COPY token_lifecycle.py ./token_lifecycle.py
+COPY packages/codekit ./packages/codekit
+RUN pip install --no-deps ./packages/codekit && rm -rf ./packages/codekit
+
+COPY server/app ./app
+COPY server/migrations ./migrations
+COPY server/migrate.py ./migrate.py
+COPY server/migrate_secrets.py ./migrate_secrets.py
+COPY server/provision_recovery_control.py ./provision_recovery_control.py
+COPY server/validate_recovery.py ./validate_recovery.py
+COPY server/bootstrap.py ./bootstrap.py
+COPY server/personal_credentials.py ./personal_credentials.py
+COPY server/token_lifecycle.py ./token_lifecycle.py
 
 EXPOSE 8000
 

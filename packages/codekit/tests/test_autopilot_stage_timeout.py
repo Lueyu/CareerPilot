@@ -6,12 +6,11 @@ from dataclasses import fields
 from types import SimpleNamespace
 
 import pytest
-from test_project_autopilot_engine import runtime
+from test_autopilot_engine import runtime
 
-from app.entrypoints.workers import project_worker as worker
-from app.domains.project import autopilot as api
-from app.ai.llm.adapter import LLMCallResult
-from app.ai.llm.billing import BillingScope
+from codekit import autopilot as api
+from codekit.autopilot import LLMCallResult
+from codekit.autopilot import BillingScope
 
 REPLY = LLMCallResult(ok=True, content=json.dumps({'observations': [], 'conflicts': [], 'unknowns': []}))
 
@@ -116,7 +115,25 @@ async def test_explicit_total_still_cancels_incomplete_stream_once(monkeypatch):
 @pytest.mark.asyncio
 async def test_explicit_policy_reaches_stream_adapter_without_changing_wire_payload(monkeypatch):
     import httpx
-    from test_llm_stream_transport import DONE, Body, frame, install
+    class Body(httpx.AsyncByteStream):
+        def __init__(self, chunks):
+            self._chunks = [c.encode('utf-8') if isinstance(c, str) else c for c in chunks]
+            self.closed = False
+        async def __aiter__(self):
+            for c in self._chunks: yield c
+        async def aclose(self): self.closed = True
+    def frame(text=None, *, finish=None):
+        delta = {'content': text} if text is not None else {}
+        return 'data: ' + json.dumps({'choices': [{'delta': delta, **({'finish_reason': finish} if finish else {})}]}) + '\n\n'
+    DONE = 'data: [DONE]\n\n'
+    def install(mp, b, handler=None):
+        reqs = []
+        orig = httpx.AsyncClient
+        async def _wrap(req):
+            reqs.append(json.loads(req.content.decode('utf-8')))
+            return await handler(req)
+        mp.setattr(httpx, 'AsyncClient', lambda **kw: orig(**{**kw, 'transport': httpx.MockTransport(_wrap)}))
+        return reqs
     rt = runtime(api);rt.transport_mode = 'sse-v1';rt.stage_timeout = 300
     body = Body([frame(REPLY.content) + frame(finish='stop') + DONE])
     io_limits = []
@@ -132,40 +149,3 @@ async def test_explicit_policy_reaches_stream_adapter_without_changing_wire_payl
     assert requests[0]['model'] == rt.llm_config['model']
     assert meta['io_timeout_seconds'] == 180 and meta['stage_timeout_seconds'] == 300
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('explicit', [None, 300])
-async def test_worker_total_budget_reads_only_run_metadata(monkeypatch, explicit, normal_recovery_for_session_double):
-    normal_recovery_for_session_double(worker)
-    step = SimpleNamespace(error_category=None, attempts=[])
-    metadata = {'transport_mode': 'sse-v1'}
-    if explicit is not None: metadata['stage_timeout_seconds'] = explicit
-    run = SimpleNamespace(model_config_fingerprint='', budget={'max_model_calls': 1000,
-        'request_timeout': 180, 'input_chars': 40000, 'stage_timeout_seconds': 555}, result_meta=metadata)
-    project = SimpleNamespace(id=2)
-    claim = SimpleNamespace(run_id=1, project_id=2, workspace_id=1, step_id=10, stage='cross_module', payload={})
-    seen, completed = [], []
-    class Session:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *args): pass
-        async def get(self, model, identity):
-            return {worker.ProjectAnalysis: run, worker.Project: project, worker.AnalysisStep: step}[model]
-    async def heartbeat(*args): return True
-    async def config(*args): return {'stage_timeout_seconds': 444}, {}, {}
-    async def context(*args): return {}, {}
-    async def execute(stage_name, inputs, rt):
-        seen.append((getattr(rt, 'stage_timeout', None), rt.request_timeout, rt.input_chars, rt.transport_mode))
-        return {'artifact': {}, 'usage': {'known': False}, 'request_meta': {}}
-    async def complete(*args): completed.append(True)
-    monkeypatch.setattr(worker.jobs, 'heartbeat', heartbeat)
-    monkeypatch.setattr(worker.jobs, 'complete_step', complete)
-    monkeypatch.setattr(worker, 'runtime_config', config)
-    monkeypatch.setattr(worker, 'context_for', context)
-    monkeypatch.setattr(worker, 'assert_compatible', lambda *args: None)
-    monkeypatch.setattr(worker.analysis, 'execute_stage', execute)
-    frozen = deepcopy(run.__dict__)
-    await worker.execute_claim(claim, 'fixture-worker', factory=Session)
-    assert seen == [(explicit, 180, 40000, 'sse-v1')] and completed == [True]
-    assert run.__dict__ == frozen
-
-pytestmark = pytest.mark.usefixtures("mock_private_billing")

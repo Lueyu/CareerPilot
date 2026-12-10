@@ -5,17 +5,33 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from test_project_autopilot_engine import runtime
+from app.ai.llm.adapter import AgentAdapter as ServerAgentAdapter
+from app.ai.llm.adapter import LLMCallResult
+from app.config import get_settings
+from app.domains.project.sources import _ensure_codekit
+from app.entrypoints.workers import project_worker as worker
 from test_project_jobs import setup_run
 
-from app.entrypoints.workers import project_worker as worker
-from app.domains.project import autopilot as api
-from app.ai.llm.adapter import LLMCallResult
+_ensure_codekit()
+from codekit import autopilot as api  # noqa: E402
+
+
+def runtime(engine_mod):
+    return engine_mod.RuntimeContext(
+        1,
+        2,
+        {
+            "provider": "fixture",
+            "model": "deepseek-v4-flash",
+            "base_url": "https://fixture.invalid",
+            "api_key": "private-fixture",
+        },
+        {},
+    )
 
 
 @pytest.mark.asyncio
 async def test_new_ai_scans_freeze_stream_deadline_and_legacy_jobs_keep_transport(db_session, test_workspace):
-    from app.config import get_settings
     _, _, current = await setup_run(db_session, test_workspace)
     await db_session.refresh(current)
     assert current.result_meta['transport_mode'] == 'sse-v1'
@@ -91,6 +107,7 @@ async def test_project_total_timeout_keeps_stream_progress_without_accepting_par
 @pytest.mark.parametrize('outcome', ['success', 'truncated', 'missing_done', 'invalid_schema'])
 async def test_actual_stream_adapter_and_project_validation_share_failure_contract(monkeypatch, outcome):
     from test_llm_stream_transport import DONE, Body, frame, install
+    monkeypatch.setattr(api, 'AgentAdapter', ServerAgentAdapter)
     rt = runtime(api)
     rt.transport_mode = 'sse-v1'
     content = json.dumps({'observations': [], 'conflicts': [], 'unknowns': []})

@@ -211,14 +211,15 @@ async def create_project(
     await session.flush()
     run = None
     if provider != 'manual':
-        from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config
+        from app.domains.project.runtime_cfg import CONSENT_VERSION, has_paired_device, model_fingerprint, runtime_config
         from app.domains.project.jobs import enqueue
         from app.domains.project.scheduler import versions
-        config, _, settings = await runtime_config(session, ws.id, require_consent=False)
-        if settings['enabled'] and settings['consent_version'] == CONSENT_VERSION:
-            pipeline, prompt = versions()
-            run = await enqueue(session, p, uuid4().hex, budget=settings['budget'],
-                model_config_fingerprint=model_fingerprint(config),pipeline_version=pipeline,prompt_bundle_version=prompt)
+        if await has_paired_device(session, ws.id):
+            config, _, settings = await runtime_config(session, ws.id, require_consent=False)
+            if settings['enabled'] and settings['consent_version'] == CONSENT_VERSION:
+                pipeline, prompt = versions()
+                run = await enqueue(session, p, uuid4().hex, budget=settings['budget'],
+                    model_config_fingerprint=model_fingerprint(config),pipeline_version=pipeline,prompt_bundle_version=prompt)
     await session.commit()
     return {**_project_view(p), 'run_id':run.id if run else None, 'run_status':run.status if run else None}
 
@@ -605,7 +606,11 @@ async def resync_project(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
+    from app.domains.project.runtime_cfg import DEVICE_REQUIRED_DETAIL, has_paired_device
+
     p = await _get_project(session, ws, project_id)
+    if not await has_paired_device(session, ws.id):
+        raise HTTPException(status_code=403, detail=DEVICE_REQUIRED_DETAIL)
     source_url = (p.repo_url or (p.meta or {}).get("source_url") or "").strip()
     if not source_url:
         raise HTTPException(status_code=422, detail="该项目未绑定在线链接，无法执行同步")

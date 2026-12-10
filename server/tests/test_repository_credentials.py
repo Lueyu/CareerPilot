@@ -6,7 +6,7 @@ import pytest
 
 from app.config import get_settings
 from app.models import AppSetting, Workspace
-from app.domains.project.autopilot.config import CONSENT_VERSION, runtime_config
+from app.domains.project.runtime_cfg import CONSENT_VERSION, runtime_config
 from app.platform.auth.secret_storage import seal_setting
 
 REVISION = 'd' * 40

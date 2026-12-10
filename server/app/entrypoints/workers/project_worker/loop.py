@@ -112,15 +112,6 @@ async def serve(
             stop_watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await stop_watcher
-    async def scheduler_loop():
-        from app.domains.project.scheduler import tick
-        while not _stopping():
-            if not await allowed():
-                return
-            try:await tick(factory)
-            except Exception:log.warning('scheduler check failed; persisted due time retained')
-            await _sleep_or_stop(30, stop_event)
-    scheduler=asyncio.create_task(scheduler_loop()) if not once else None
     presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds,stop_event))
     from app.ai.telemetry.metrics import disable_worker_metric_rollup, enable_worker_metric_rollup, flush_worker_metric_rollups
     enable_worker_metric_rollup(worker_id)
@@ -176,24 +167,11 @@ async def serve(
                 await _flush_metrics_now()
             if _stopping():
                 return
-            if note and once: return
-            await pw.reconcile(factory)
-            if _stopping():
-                break
-            async with factory() as session: claim = await jobs.claim_step(session, worker_id, project_lease)
-            if claim:
-                await _run_drainable(
-                    pw.execute_claim(claim, worker_id, factory, project_lease, heartbeat_seconds),
-                    stop_event,
-                    drain_timeout_seconds,
-                    force_cancel_event,
-                )
-                await pw.reconcile(factory)
-                await _flush_metrics_now()
-                if _stopping():
-                    return
-            if once:return
-            if not (grading or note or claim):
+            if note and once:
+                return
+            if once:
+                return
+            if not (grading or note):
                 from app.ai.rag.knowledge_indexer import process_next_knowledge_index_job
                 kb_ran = await _run_drainable(
                     process_next_knowledge_index_job(factory, worker_id),
@@ -225,9 +203,6 @@ async def serve(
         if presence:
             presence.cancel()
             with suppress(asyncio.CancelledError):await presence
-        if scheduler:
-            scheduler.cancel()
-            with suppress(asyncio.CancelledError):await scheduler
         if _stopping():
             with suppress(Exception):
                 async with asyncio.timeout(2):

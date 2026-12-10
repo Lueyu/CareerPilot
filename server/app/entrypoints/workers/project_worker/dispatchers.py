@@ -12,7 +12,7 @@ from app.models import AnalysisStep, MemoryItem, Project, ProjectAnalysis
 from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
 from app.platform.i18n.generation import saved_language
 from app.platform.runtime.recovery_control import require_normal
-from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint
+from app.domains.project.runtime_cfg import CONSENT_VERSION, model_fingerprint
 from app.domains.project.context import project_kind
 from app.domains.project.memory import PROJECT_TYPES, active_project_memories
 

@@ -1,4 +1,6 @@
-x-backend-build: &backend-build ./server
+x-backend-build: &backend-build
+  context: .
+  dockerfile: server/Dockerfile
 x-backend-environment: &backend-environment
   DATABASE_URL: postgresql+asyncpg://careerpilot:${POSTGRES_PASSWORD:?initialize a private environment file first}@postgres:5432/careerpilot
   API_TOKEN: ${API_TOKEN:?initialize a private environment file first}

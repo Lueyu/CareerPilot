@@ -1,4 +1,4 @@
-"""Session-scoped authorized local folder storage, secret redaction, and read-only inspection."""
+"""Strictly RAM-only session-scoped authorized folder storage (<= 1h TTL, zero disk persistence)."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import threading
 import time
 from typing import Any
 
@@ -14,6 +15,8 @@ MAX_FOLDER_FILES = 200
 MAX_FILE_CHARS = 200_000
 MAX_TOTAL_CHARS = 4_000_000
 MAX_READ_WINDOW = 220
+MAX_RAM_TTL_SECONDS = 3600
+_MAX_RAM_FOLDERS = 64
 
 _SHARED_FOLDER_FILTER: dict[str, Any] = (
     json.loads(Path(__file__).with_name("builtin_skills_v1.json").read_text(encoding="utf-8")).get("folder_filter")
@@ -36,23 +39,20 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?im)^(\s*[A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|DATABASE_URL)[A-Za-z0-9_]*\s*[:=]\s*[\"']?)[^\s\"']+"), r"\1[REDACTED]"),
 )
 
+_RAM_LOCK = threading.Lock()
+_RAM_FOLDERS: dict[tuple[int, int], dict[str, Any]] = {}
 
-def _storage_dir() -> Path:
+
+def _legacy_dir_path() -> Path:
     override = (
         os.environ.get("INTERVIEWBUDDY_AUTHORIZED_FOLDER_DIR")
         or os.environ.get("CAREERPILOT_AUTHORIZED_FOLDER_DIR")
         or ""
     ).strip()
-    if override:
-        root = Path(override)
-    else:
-        root = Path(__file__).resolve().parents[4] / ".runtime" / "authorized_folders"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return Path(override) if override else (Path(__file__).resolve().parents[4] / ".runtime" / "authorized_folders")
 
 
-def _snapshot_path(workspace_id: int, session_id: int) -> Path:
-    return _storage_dir() / f"ws_{int(workspace_id)}_sess_{int(session_id)}.json"
+_LEGACY_FOLDER_DIR: Path | None = None
 
 
 def _normalize_rel_path(raw: str) -> str | None:
@@ -81,13 +81,41 @@ def redact_folder_text(text: str) -> str:
     return out
 
 
+def _sweep_ram_locked(now_ts: float, ttl_seconds: int) -> int:
+    ttl = min(MAX_RAM_TTL_SECONDS, max(0, int(ttl_seconds)))
+    expired = [k for k, v in _RAM_FOLDERS.items() if now_ts - float(v.get("stored_at", 0.0)) >= ttl]
+    for key in expired:
+        _RAM_FOLDERS.pop(key, None)
+    return len(expired)
+
+
+def _sweep_legacy_disk(ttl_seconds: int) -> int:
+    """Delete any leftover legacy disk snapshots without creating directories or writing files."""
+    legacy_root = _LEGACY_FOLDER_DIR if _LEGACY_FOLDER_DIR is not None else _legacy_dir_path()
+    if not legacy_root.is_dir():
+        return 0
+    cutoff = time.time() - max(0, int(ttl_seconds))
+    removed = 0
+    try:
+        for entry in legacy_root.glob("ws_*_sess_*.json"):
+            try:
+                if entry.stat().st_mtime <= cutoff:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        return removed
+    return removed
+
+
 def save_authorized_folder(
     workspace_id: int,
     session_id: int,
     folder_name: str,
     raw_files: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """Validate, redact, and persist a session-scoped authorized folder snapshot; return compact metadata."""
+    """Validate, redact, and hold a session-scoped authorized folder strictly in bounded RAM (never disk)."""
     clean_name = re.sub(r"[\x00-\x1f/\\]+", "", (folder_name or "").strip())[:120] or "local-folder"
     files_map: dict[str, str] = {}
     skipped = 0
@@ -121,23 +149,24 @@ def save_authorized_folder(
         raise ValueError("文件夹内没有可读取的受支持文本或代码文件（已自动跳过敏感文件、依赖目录与二进制文件）。")
 
     now_iso = datetime.now(timezone.utc).isoformat()
+    now_mono = time.time()
     sorted_paths = sorted(files_map.keys())
+    key = (int(workspace_id), int(session_id))
     payload = {
-        "workspace_id": int(workspace_id),
-        "session_id": int(session_id),
+        "workspace_id": key[0],
+        "session_id": key[1],
         "folder_name": clean_name,
         "authorized_at": now_iso,
+        "stored_at": now_mono,
         "files": files_map,
     }
-    target = _snapshot_path(workspace_id, session_id)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(target)
-    sweep_expired_authorized_folders()
+    with _RAM_LOCK:
+        _sweep_ram_locked(now_mono, MAX_RAM_TTL_SECONDS)
+        if len(_RAM_FOLDERS) >= _MAX_RAM_FOLDERS and key not in _RAM_FOLDERS:
+            oldest_key = min(_RAM_FOLDERS.items(), key=lambda kv: kv[1].get("stored_at", 0.0))[0]
+            _RAM_FOLDERS.pop(oldest_key, None)
+        _RAM_FOLDERS[key] = payload
+    _sweep_legacy_disk(0)
 
     return {
         "folder_name": clean_name,
@@ -149,30 +178,25 @@ def save_authorized_folder(
     }
 
 
-def sweep_expired_authorized_folders(ttl_seconds: int = 86400) -> int:
-    """Remove authorized folder snapshots older than `ttl_seconds` (default 24h)."""
-    cutoff = time.time() - max(0, int(ttl_seconds))
-    removed = 0
-    try:
-        root = _storage_dir()
-        for entry in root.glob("ws_*_sess_*.json"):
-            try:
-                if entry.stat().st_mtime < cutoff:
-                    entry.unlink(missing_ok=True)
-                    removed += 1
-            except OSError:
-                continue
-    except OSError:
-        return removed
+def sweep_expired_authorized_folders(ttl_seconds: int = MAX_RAM_TTL_SECONDS) -> int:
+    """Purge expired in-RAM snapshots (capped <= 1h) plus any legacy leftover files on disk."""
+    capped = min(MAX_RAM_TTL_SECONDS, max(0, int(ttl_seconds)))
+    now_mono = time.time()
+    with _RAM_LOCK:
+        removed = _sweep_ram_locked(now_mono, capped)
+    removed += _sweep_legacy_disk(capped)
     return removed
 
 
 def delete_authorized_folder(workspace_id: int, session_id: int) -> bool:
-    target = _snapshot_path(workspace_id, session_id)
-    if target.exists():
-        target.unlink(missing_ok=True)
-        return True
-    return False
+    key = (int(workspace_id), int(session_id))
+    with _RAM_LOCK:
+        existed = _RAM_FOLDERS.pop(key, None) is not None
+    legacy = (_LEGACY_FOLDER_DIR if _LEGACY_FOLDER_DIR is not None else _legacy_dir_path()) / f"ws_{key[0]}_sess_{key[1]}.json"
+    if legacy.exists():
+        legacy.unlink(missing_ok=True)
+        existed = True
+    return existed
 
 
 def has_authorized_folder(workspace_id: int, session_id: int | None) -> bool:
@@ -182,16 +206,16 @@ def has_authorized_folder(workspace_id: int, session_id: int | None) -> bool:
 def _load_snapshot(workspace_id: int, session_id: int | None) -> dict[str, Any] | None:
     if not session_id:
         return None
-    target = _snapshot_path(workspace_id, session_id)
-    if not target.exists():
-        return None
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("files"), dict):
-            return data
-    except Exception:
-        return None
-    return None
+    key = (int(workspace_id), int(session_id))
+    now_mono = time.time()
+    with _RAM_LOCK:
+        snap = _RAM_FOLDERS.get(key)
+        if snap is None:
+            return None
+        if now_mono - float(snap.get("stored_at", 0.0)) >= MAX_RAM_TTL_SECONDS:
+            _RAM_FOLDERS.pop(key, None)
+            return None
+        return snap
 
 
 def list_authorized_folder_files(

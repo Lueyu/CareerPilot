@@ -2,8 +2,9 @@
 
 __all__ = [
     "assessment_freeze",
-    "autopilot",
     "candidates",
+    "card_import",
+    "card_schema",
     "claim_registry",
     "context",
     "deep_analysis",
@@ -13,8 +14,9 @@ __all__ = [
     "prompts",
     "report_i18n",
     "run_compatibility",
+    "runtime_cfg",
     "scheduler",
     "sources",
     "stage_splits",
-    "static_analyzer"
+    "static_analyzer",
 ]

@@ -10,7 +10,11 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.project.sources import is_safe_source_path
+from app.domains.project.sources import (
+    extract_generic_skeleton as _extract_generic_skeleton,
+    extract_python_skeleton as _extract_python_skeleton,
+    is_safe_source_path,
+)
 from app.domains.study.authorized_folder import (
     has_authorized_folder,
     list_authorized_folder_files,
@@ -20,44 +24,12 @@ from app.domains.study.authorized_folder import (
 from app.domains.study.project_evidence import Search, _allowed_path, _snapshot_files, _source_lines
 from app.models import Project, ProjectAnalysis
 
-_SYM_DEF_RE = re.compile(
-    r"^\s*(?:(?:export|default|public|private|static|pub|async)\s+)*"
-    r"(?:def|class|function|fn|func|struct|interface|type)\s+([A-Za-z_]\w*)"
-)
-
 
 def _norm_safe_path(raw: str) -> str:
     norm = str(raw or "").replace("\\", "/").strip().lstrip("/")
     if not norm or ".." in norm.split("/") or not is_safe_source_path(norm) or not _allowed_path(norm):
         raise ValueError(f"不安全或受限制的代码路径：{raw!r}")
     return norm
-
-
-def _extract_python_skeleton(text: str) -> list[dict[str, Any]]:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return []
-    items: list[dict[str, Any]] = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            args = [a.arg for a in node.args.args[:6]]
-            items.append({"kind": "function", "name": node.name, "line": node.lineno, "signature": f"def {node.name}({', '.join(args)})"})
-        elif isinstance(node, ast.ClassDef):
-            methods = [n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))][:10]
-            items.append({"kind": "class", "name": node.name, "line": node.lineno, "methods": methods})
-    return items[:40]
-
-
-def _extract_generic_skeleton(lines: list[str]) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for idx, line in enumerate(lines, start=1):
-        m = _SYM_DEF_RE.match(line)
-        if m:
-            items.append({"kind": "symbol", "name": m.group(1), "line": idx, "signature": line.strip()[:140]})
-            if len(items) >= 40:
-                break
-    return items
 
 
 async def _resolve_project_and_analysis(
