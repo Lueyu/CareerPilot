@@ -409,13 +409,13 @@ export default function OnboardingWizard() {
         {step === 1 && (
           <>
             <span className="cp-ob-step-tag">
-              {text('全行业实证向导 · Step 1 / 4', 'All-Industry Setup · Step 1 / 4')}
+              {text('实证备战向导 · Step 1 / 4', 'Evidence-Driven Setup · Step 1 / 4')}
             </span>
             <div className="cp-ob-hero">
               <h1>
                 {text(
-                  '欢迎来到 InterviewBuddy，全行业面试实证进阶工作台',
-                  'Welcome to InterviewBuddy — Evidence-Driven Interview Mastery Across Industries',
+                  '欢迎来到 InterviewBuddy，面试实证进阶工作台',
+                  'Welcome to InterviewBuddy — Evidence-Driven Interview Mastery',
                 )}
               </h1>
               <p>
@@ -559,7 +559,7 @@ export default function OnboardingWizard() {
                 className="cp-auth-input"
                 value={targetRole}
                 onChange={(e) => setTargetRole(e.target.value)}
-                placeholder={text('输入具体目标岗位，如：管理咨询顾问 / 商业化产品经理 / 选调生', 'e.g. Management Consultant / SaaS PM')}
+                placeholder={text('输入具体目标岗位，如：AI Agent 工程师 / 后端架构师 / 管理咨询顾问', 'e.g. AI Agent Engineer / Management Consultant')}
               />
               <button
                 type="button"
@@ -607,7 +607,7 @@ export default function OnboardingWizard() {
                 className="cp-auth-input"
                 value={customLevelLabel}
                 onChange={(e) => setCustomLevelLabel(e.target.value)}
-                placeholder={text('可选：补充企业/体系职级名（如 P6 / VP / Senior Associate / 主任科员）', 'Optional custom level badge (e.g. L5 / VP / Associate)')}
+                placeholder={text('可选：补充企业/体系职级名（如 P6 / L5 / Senior Associate / Consultant）', 'Optional custom level badge (e.g. L5 / Senior Associate / Consultant)')}
               />
             </div>
 
@@ -662,7 +662,7 @@ export default function OnboardingWizard() {
                       handleAddCustomDirection();
                     }
                   }}
-                  placeholder={text('输入细分学习专题（如：SaaS 定价模型 / 申论大作文 / 供应链 S&OP）回车添加', 'Type a custom topic and press Enter')}
+                  placeholder={text('输入细分学习专题（如：Agent 架构 / 盈利诊断 Case / 分布式事务）回车添加', 'Type a custom topic and press Enter')}
                 />
                 <button
                   type="button"

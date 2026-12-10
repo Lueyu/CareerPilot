@@ -45,20 +45,20 @@ type CategoryKey = "all" | "capability" | "core" | "career" | "project" | "prefe
 const CATEGORIES: { id: CategoryKey; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "capability", label: "能力与短板" },
-  { id: "core", label: "身份底线 Core" },
+  { id: "core", label: "核心置顶" },
   { id: "career", label: "求职目标" },
   { id: "project", label: "项目认知" },
   { id: "preference", label: "学习偏好" },
 ];
 
 const CREATABLE_MTYPES: { value: string; label: string; defaultTier: "core" | "long_term" }[] = [
-  { value: "Identity", label: "身份底线（Identity）", defaultTier: "core" },
-  { value: "StandingRule", label: "长期原则（StandingRule）", defaultTier: "core" },
-  { value: "CareerGoal", label: "求职目标（CareerGoal）", defaultTier: "long_term" },
-  { value: "ProjectDecision", label: "项目认知（ProjectDecision）", defaultTier: "long_term" },
-  { value: "LearningPreference", label: "学习偏好（LearningPreference）", defaultTier: "long_term" },
-  { value: "Preference", label: "通用偏好（Preference）", defaultTier: "long_term" },
-  { value: "EpisodicNote", label: "长期备忘（EpisodicNote）", defaultTier: "long_term" },
+  { value: "Identity", label: "身份背景（核心置顶）", defaultTier: "core" },
+  { value: "StandingRule", label: "长期原则（核心置顶）", defaultTier: "core" },
+  { value: "CareerGoal", label: "求职目标", defaultTier: "long_term" },
+  { value: "ProjectDecision", label: "项目认知", defaultTier: "long_term" },
+  { value: "LearningPreference", label: "学习偏好", defaultTier: "long_term" },
+  { value: "Preference", label: "通用偏好", defaultTier: "long_term" },
+  { value: "EpisodicNote", label: "长期备忘", defaultTier: "long_term" },
 ];
 
 const SYSTEM_PROTECTED_TYPES = new Set([
@@ -523,7 +523,7 @@ export default function LongTermMemorySection() {
                       <p className="cp-ltm-content">{item.content}</p>
                       {item.superseded_preview && (
                         <div className="cp-ltm-supersede-trail" data-testid={`ltm-supersede-${item.id}`}>
-                          <span className="cp-ltm-supersede-badge">SUPERSEDE 演进</span>
+                          <span className="cp-ltm-supersede-badge">已更新演进</span>
                           <small>{`替代旧记录：${item.superseded_preview}`}</small>
                         </div>
                       )}

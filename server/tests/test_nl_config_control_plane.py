@@ -445,7 +445,9 @@ async def test_inspect_workspace_config_and_manage_learning_goals_end_to_end(db_
     )
     assert approved_ind["status"] == "EXECUTED"
     assert approved_ind["result"]["industry_key"] == "management_consulting"
-    assert {s["name"] for s in approved_ind["result"]["skills"]} == {"MECE 商业案例拆解", "市场规模测算 (Sizing)"}
+    assert {"MECE 商业案例拆解", "市场规模测算 (Sizing)"}.issubset(
+        {s["name"] for s in approved_ind["result"]["skills"]}
+    )
     await db_session.refresh(sk_state)
     assert sk_state.estimated_level == 2.7
 

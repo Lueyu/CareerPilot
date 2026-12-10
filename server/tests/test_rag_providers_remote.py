@@ -9,6 +9,7 @@ import pytest
 from app.ai.harness import routing as routing_pkg
 from app.ai.harness.routing import router as router_mod
 from app.ai.rag import knowledge_v2
+from app.ai.rag.providers import remote_http as remote_http_mod
 from app.ai.rag.providers import (
     FastEmbedOnnxProvider,
     FastEmbedOnnxReranker,
@@ -115,6 +116,11 @@ async def test_openai_compatible_embedding_batches_and_formats_qwen3_query(
         data = [{"index": i, "embedding": [1.0] + [0.0] * 511} for i in range(n)]
         return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
+    async def _allow_url(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr(remote_http_mod, "validate_model_url", _allow_url)
+    monkeypatch.setattr(remote_http_mod, "model_client", lambda _u, **kw: httpx.AsyncClient(**kw))
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     provider = OpenAICompatibleEmbeddingProvider(
@@ -149,6 +155,10 @@ def test_openai_compatible_embedding_falls_back_when_dimensions_rejected(
         data = [{"index": 0, "embedding": [0.5] * 1024}]
         return httpx.Response(200, json={"data": data}, request=req)
 
+    async def _allow_url(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr(remote_http_mod, "validate_model_url", _allow_url)
     monkeypatch.setattr(httpx.Client, "post", fake_post)
     provider = OpenAICompatibleEmbeddingProvider(
         base_url="https://api.siliconflow.cn/v1",
@@ -182,6 +192,11 @@ async def test_http_rerank_batches_and_retries_429(monkeypatch: pytest.MonkeyPat
         results = [{"index": i, "relevance_score": round(0.9 - i * 0.001, 4)} for i in range(n)]
         return httpx.Response(200, json={"results": results}, request=req)
 
+    async def _allow_url(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr(remote_http_mod, "validate_model_url", _allow_url)
+    monkeypatch.setattr(remote_http_mod, "model_client", lambda _u, **kw: httpx.AsyncClient(**kw))
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
@@ -209,6 +224,11 @@ async def test_remote_providers_open_circuit_breaker_on_repeated_timeouts(monkey
         calls += 1
         raise httpx.ReadTimeout("simulated timeout")
 
+    async def _allow_url(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr(remote_http_mod, "validate_model_url", _allow_url)
+    monkeypatch.setattr(remote_http_mod, "model_client", lambda _u, **kw: httpx.AsyncClient(**kw))
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
     monkeypatch.setattr(httpx.AsyncClient, "post", failing_post)
 
@@ -328,15 +348,114 @@ async def test_router_defaults_to_tier1_and_flash_llm_without_local_onnx(monkeyp
 
     t2 = await router_mod.route_hybrid_intent(
         "我写了一个异步任务调度引擎，想在二面讲出彩一点",
-        flash_config_loader=_flash_loader,
+        flash_llm_config={
+            "provider": "openai",
+            "api_key": "sk-test",
+            "base_url": "https://gateway.invalid/v1",
+            "model": "deepseek-v4-flash",
+        },
     )
     assert t2.tier_used == "flash_llm"
     assert t2.route_mode == "live_llm"
     assert (t2.role, t2.action) == ("resume", "project")
 
-    # Without Flash LLM or embedding key, degrades cleanly to deterministic fallback (never claims ONNX)
+    # Without Flash LLM or embedding key, degrades cleanly to deterministic fallback (never claims ONNX
+    # and never fabricates regex prototype scores even when a domain cue word appears)
     router_mod.clear_route_decision_cache()
     t_fallback = await router_mod.route_hybrid_intent("什么是分布式锁的 fencing token？")
     assert t_fallback.matched_rule_id == "default_concept_explain"
     assert t_fallback.tier_used == "rule_default_fallback"
     assert "onnx" not in t_fallback.route_mode.lower()
+
+    router_mod.clear_route_decision_cache()
+    t_no_fake_regex = await router_mod.route_hybrid_intent("我写了一个异步任务调度引擎，想在二面讲出彩一点")
+    assert t_no_fake_regex.matched_rule_id == "default_concept_explain"
+    assert t_no_fake_regex.tier_used == "rule_default_fallback"
+
+    # Production lazy flash_config_loader stays at 0 extra LLM calls when no embedding provider is configured
+    router_mod.clear_route_decision_cache()
+    loader_calls = 0
+
+    async def _counting_loader():
+        nonlocal loader_calls
+        loader_calls += 1
+        return await _flash_loader()
+
+    t_zero_extra = await router_mod.route_hybrid_intent(
+        "Explain vector retrieval",
+        flash_config_loader=_counting_loader,
+    )
+    assert t_zero_extra.matched_rule_id == "default_concept_explain"
+    assert t_zero_extra.tier_used == "rule_default_fallback"
+    assert loader_calls == 0
+
+    # When remote SiliconFlow embedding is configured but fails, lazy flash_config_loader escalates to Flash LLM
+    router_mod.clear_route_decision_cache()
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-broken")
+    reset_default_rag_providers()
+
+    async def _broken_proto(_q: str):
+        raise RemoteRagUnavailableError("simulated siliconflow timeout")
+
+    monkeypatch.setattr(router_mod, "_score_semantic_prototypes_async", _broken_proto)
+    t_remote_err_flash = await router_mod.route_hybrid_intent(
+        "帮我看看这段经历怎么表述更有逻辑性",
+        flash_config_loader=_flash_loader,
+    )
+    assert t_remote_err_flash.tier_used == "flash_llm"
+    assert t_remote_err_flash.route_mode == "live_llm"
+
+
+@pytest.mark.asyncio
+async def test_remote_rag_enforces_outbound_ssrf_policy() -> None:
+    emb = OpenAICompatibleEmbeddingProvider(
+        base_url="http://169.254.169.254/v1",
+        api_key="sk-test",
+        model_id="Qwen/Qwen3-Embedding-0.6B",
+    )
+    with pytest.raises(RemoteRagUnavailableError, match="outbound policy"):
+        await emb.embed_query("metadata probe")
+    with pytest.raises(RemoteRagUnavailableError, match="outbound policy"):
+        emb.embed_query_sync("metadata probe")
+
+    rr = HttpRerankProvider(
+        base_url="http://127.0.0.1:8080/v1",
+        api_key="sk-test",
+        model_id="BAAI/bge-reranker-v2-m3",
+    )
+    with pytest.raises(RemoteRagUnavailableError, match="outbound policy"):
+        await rr.rerank("q", ["doc"])
+    with pytest.raises(RemoteRagUnavailableError, match="outbound policy"):
+        rr.rerank_sync("q", ["doc"])
+
+
+@pytest.mark.asyncio
+async def test_skill_trigger_escalates_to_flash_without_local_onnx(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.domains.study import skill_trigger as st_mod
+
+    st_mod.clear_skill_trigger_cache()
+
+    class _FakeSkillFlash:
+        async def complete_structured(self, *_a, **_kw):
+            return SimpleNamespace(
+                ok=True,
+                parsed=st_mod.FlashSkillTriggerClassification(
+                    skill_id="star",
+                    confidence=0.91,
+                    rationale="User wants STAR polish for project story.",
+                ),
+            )
+
+    dec = await st_mod.resolve_nl_skill_trigger(
+        "帮我把这段上线排障过程润色得更有条理一点",
+        flash_llm_config={
+            "provider": "openai",
+            "api_key": "sk-test",
+            "base_url": "https://gateway.invalid/v1",
+            "model": "deepseek-v4-flash",
+        },
+        use_cache=False,
+        adapter_factory=_FakeSkillFlash,
+    )
+    assert dec.skill_id == "star"
+    assert dec.tier_used == "flash_llm"

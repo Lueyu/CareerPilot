@@ -15,6 +15,24 @@ from app.ai.rag.providers.local_onnx import (
     _l2_normalize,
     sigmoid_prob,
 )
+from app.platform.security.outbound import (
+    ModelOutboundPolicy,
+    OutboundPolicyError,
+    model_client,
+    validate_model_url,
+)
+
+
+def _validate_sync_url(url: str, label: str) -> None:
+    """Enforce outbound SSRF policy synchronously (scheme, private/metadata IPs, and DNS when safe)."""
+    try:
+        ModelOutboundPolicy.deployment().endpoint(url)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(validate_model_url(url))
+    except OutboundPolicyError as exc:
+        raise RemoteRagUnavailableError(f"{label} endpoint blocked by outbound policy: {exc.detail}") from exc
 
 _QWEN3_QUERY_INSTRUCTION = (
     "Instruct: Given a technical search query, retrieve relevant passages that answer the query\nQuery: "
@@ -194,9 +212,11 @@ class OpenAICompatibleEmbeddingProvider:
     def embed_documents_sync(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
+        url = f"{self.base_url}/embeddings"
+        _validate_sync_url(url, "Embedding")
         items = list(texts)
         out: list[list[float]] = []
-        with httpx.Client(timeout=self.timeout) as client:
+        with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False) as client:
             for start in range(0, len(items), self.batch_size):
                 out.extend(self._post_batch_sync(client, items[start : start + self.batch_size]))
         return out
@@ -211,9 +231,14 @@ class OpenAICompatibleEmbeddingProvider:
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
+        url = f"{self.base_url}/embeddings"
+        try:
+            await validate_model_url(url)
+        except OutboundPolicyError as exc:
+            raise RemoteRagUnavailableError(f"Embedding endpoint blocked by outbound policy: {exc.detail}") from exc
         items = list(texts)
         out: list[list[float]] = []
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with model_client(url, timeout=self.timeout) as client:
             for start in range(0, len(items), self.batch_size):
                 out.extend(await self._post_batch_async(client, items[start : start + self.batch_size]))
         return out
@@ -325,9 +350,11 @@ class HttpRerankProvider:
         q = (query or "").strip()[:1000]
         if not q or not documents:
             return [0.0 for _ in documents]
+        url = f"{self.base_url}/rerank"
+        _validate_sync_url(url, "Rerank")
         cleaned = [(d or "").strip()[:3000] or " " for d in documents]
         out: list[float] = []
-        with httpx.Client(timeout=self.timeout) as client:
+        with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False) as client:
             for start in range(0, len(cleaned), self.batch_size):
                 out.extend(self._rerank_batch_sync(client, q, cleaned[start : start + self.batch_size]))
         return out
@@ -336,9 +363,14 @@ class HttpRerankProvider:
         q = (query or "").strip()[:1000]
         if not q or not documents:
             return [0.0 for _ in documents]
+        url = f"{self.base_url}/rerank"
+        try:
+            await validate_model_url(url)
+        except OutboundPolicyError as exc:
+            raise RemoteRagUnavailableError(f"Rerank endpoint blocked by outbound policy: {exc.detail}") from exc
         cleaned = [(d or "").strip()[:3000] or " " for d in documents]
         out: list[float] = []
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with model_client(url, timeout=self.timeout) as client:
             for start in range(0, len(cleaned), self.batch_size):
                 out.extend(await self._rerank_batch_async(client, q, cleaned[start : start + self.batch_size]))
         return out

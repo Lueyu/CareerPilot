@@ -418,10 +418,13 @@ async def make_scripts(
 
     is_reasoning = bool(config.get("reasoning") or (config.get("capabilities") or {}).get("reasoning"))
     output_limit = 20000 if series else (16000 if is_reasoning else 12000)
+    call_cfg = {**config, "output_limit": output_limit, "report_usage": True}
+    if not call_cfg.get("thinking"):
+        call_cfg["thinking"] = "disabled"
     adapter = AgentAdapter()
     result = await adapter.complete(
         prompt_messages(_PROMPT + "\n\n" + _LANGUAGE_INSTRUCTIONS[language], json.dumps(payload, ensure_ascii=False)),
-        cfg={**config, "output_limit": output_limit, "report_usage": True},
+        cfg=call_cfg,
         json_mode=True,
         timeout=total_timeout,
         stream=True,

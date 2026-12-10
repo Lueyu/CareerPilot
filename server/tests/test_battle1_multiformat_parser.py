@@ -10,7 +10,7 @@ from docx import Document
 from PIL import Image, ImageDraw
 from pptx import Presentation
 from pptx.util import Inches
-import pypdfium2 as pdfium
+from pypdf import PdfReader
 import xlsxwriter
 
 from app.platform.documents.markdown import (
@@ -155,9 +155,8 @@ def test_scanned_pdf_returns_vision_llm_ocr_hint():
     from app.platform.documents import worker
 
     raw = _make_scanned_pdf_bytes()
-    doc = pdfium.PdfDocument(raw)
-    assert len(doc) == 1
-    doc.close()
+    reader = PdfReader(io.BytesIO(raw))
+    assert len(reader.pages) == 1
 
     res = worker.extract(".pdf", raw, KNOWLEDGE_POLICY)
     assert not res.ok

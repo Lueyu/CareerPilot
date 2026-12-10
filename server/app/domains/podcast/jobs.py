@@ -25,7 +25,7 @@ MAX_AUDIO_BYTES = 64 * 1024 * 1024
 
 FAILURES = {
     EpisodeStatus.GENERATING: (EpisodeStatus.SCRIPT_FAILED, "讲稿生成失败。请检查已配置的模型后重试。"),
-    EpisodeStatus.SYNTHESIZING: (EpisodeStatus.AUDIO_FAILED, "音频合成失败。请检查本机语音引擎后重试。"),
+    EpisodeStatus.SYNTHESIZING: (EpisodeStatus.AUDIO_FAILED, "音频合成失败。请检查云端语音合成配置后重试。"),
 }
 
 

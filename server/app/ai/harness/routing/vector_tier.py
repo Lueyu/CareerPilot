@@ -227,32 +227,45 @@ def _score_with_query_vec(
     return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
 
 
-def _score_domain_cues_only(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
-    scores: dict[tuple[str, str, str | None], float] = {}
-    for pat, key, boost in _DOMAIN_CUE_BOOSTS:
-        if pat.search(question):
-            scores[key] = min(0.95, max(scores.get(key, 0.0), 0.28) + boost)
-    return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-
-
 def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
-    try:
-        embedder = get_embedding_provider()
-    except Exception:
-        return _score_domain_cues_only(question)
+    embedder = get_embedding_provider()
     proto_vecs = _prototype_vectors(embedder)
     q_vec = embedder.embed_query_sync(question)
     return _score_with_query_vec(question, q_vec, proto_vecs)
 
 
+async def _prototype_vectors_async(
+    embedder: EmbeddingProvider,
+) -> list[tuple[tuple[str, str, str | None], list[list[float]]]]:
+    cache_key = f"{type(embedder).__name__}:{getattr(embedder, 'model_id', 'unknown')}"
+    with _PROTO_VEC_LOCK:
+        cached = _PROTO_VEC_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    flat_phrases: list[str] = []
+    counts: list[tuple[tuple[str, str, str | None], int]] = []
+    for role, act, p_int, phrases in _SEMANTIC_PROTOTYPES:
+        counts.append(((role, act, p_int), len(phrases)))
+        flat_phrases.extend(phrases)
+
+    all_vecs = await embedder.embed_documents(flat_phrases)
+    out: list[tuple[tuple[str, str, str | None], list[list[float]]]] = []
+    cursor = 0
+    for key, count in counts:
+        out.append((key, all_vecs[cursor : cursor + count]))
+        cursor += count
+
+    with _PROTO_VEC_LOCK:
+        _PROTO_VEC_CACHE[cache_key] = out
+    return out
+
+
 async def _score_semantic_prototypes_async(
     question: str,
 ) -> list[tuple[tuple[str, str, str | None], float]]:
-    try:
-        embedder = get_embedding_provider()
-    except Exception:
-        return _score_domain_cues_only(question)
-    proto_vecs = await asyncio.to_thread(_prototype_vectors, embedder)
+    embedder = get_embedding_provider()
+    proto_vecs = await _prototype_vectors_async(embedder)
     q_vec = await embedder.embed_query(question)
     return _score_with_query_vec(question, q_vec, proto_vecs)
 

@@ -189,17 +189,19 @@ def _score_vector_prototypes_sync(query: str) -> list[tuple[str, float]]:
     try:
         provider: EmbeddingProvider | None = get_embedding_provider()
     except Exception:
-        provider = None
+        return []
+    if provider is None or _is_http_embedding_provider(provider):
+        return []
+    q_vec = provider.embed_query_sync(query[:400])
+    if not q_vec:
+        return []
     scores: dict[str, float] = {}
-    if provider is not None and not _is_http_embedding_provider(provider):
-        q_vec = provider.embed_query_sync(query[:400])
-        if q_vec:
-            proto_groups = _get_prototype_vectors(provider)
-            for skill_id, p_vecs in proto_groups:
-                best_cos = max((cosine_similarity(q_vec, pv) for pv in p_vecs), default=0.0)
-                # Mirror B10 `vector_tier.py` bge-small-zh-v1.5 calibration: map raw cosine
-                # [0.53, 0.83] -> [0.0, 0.88] so ordinary concept/applied Q&A stays below 0.55.
-                scores[skill_id] = min(0.88, max(0.0, (float(best_cos) - 0.53) / 0.30))
+    proto_groups = _get_prototype_vectors(provider)
+    for skill_id, p_vecs in proto_groups:
+        best_cos = max((cosine_similarity(q_vec, pv) for pv in p_vecs), default=0.0)
+        # Mirror B10 `vector_tier.py` bge-small-zh-v1.5 calibration: map raw cosine
+        # [0.53, 0.83] -> [0.0, 0.88] so ordinary concept/applied Q&A stays below 0.55.
+        scores[skill_id] = min(0.88, max(0.0, (float(best_cos) - 0.53) / 0.30))
 
     for skill_id, pat, boost in SKILL_DOMAIN_CUE_BOOSTS:
         if pat.search(query):
@@ -207,8 +209,7 @@ def _score_vector_prototypes_sync(query: str) -> list[tuple[str, float]]:
 
     if not scores:
         return []
-    scored = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-    return scored
+    return sorted(scores.items(), key=lambda item: item[1], reverse=True)
 
 
 async def score_skill_vector_prototypes(query: str) -> list[tuple[str, float]]:
@@ -350,15 +351,16 @@ async def resolve_nl_skill_trigger(
                         elapsed_ms=(time.perf_counter() - t0) * 1000.0,
                     )
                 escalate_to_llm = True
+            elif flash_llm_config is not None or flash_config_loader is not None:
+                # No local ONNX vector tier active -> honestly escalate to Tier-3 Flash LLM.
+                escalate_to_llm = True
             else:
-                # HTTP/disabled ONNX provider + no generic skill-family cue matched -> fast-reject
-                # ordinary Q&A without an extra Flash LLM round-trip.
                 return SkillTriggerDecision(
                     skill_id=None,
                     tier_used="vector_reject",
                     confidence=0.9,
-                    matched_rule_id="vector:no_cue_no_onnx",
-                    rationale="No skill-family cue matched while local ONNX embeddings are disabled.",
+                    matched_rule_id="vector:no_embedding_no_flash",
+                    rationale="No local embedding provider or Flash LLM configured.",
                     route_mode="vector_reject",
                     elapsed_ms=(time.perf_counter() - t0) * 1000.0,
                 )

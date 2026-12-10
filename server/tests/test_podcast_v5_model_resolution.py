@@ -352,6 +352,7 @@ async def test_make_scripts_accepts_more_than_12_source_urls_extra_fields_and_pr
         assert len(scripts) == 1
         assert all(u in scripts[0]["script"] for u in urls)
         assert seen_calls[0]["cfg"]["output_limit"] >= 16000
+        assert seen_calls[0]["cfg"]["thinking"] == "disabled"
         assert seen_calls[0]["timeout"] == seen_calls[0]["total_timeout"]
 
         # Invented URL not present in answer must still be rejected.

@@ -251,7 +251,7 @@ async def extract_questions_via_vision(
                 return (out_q, meta_entries, notes[:12]) if return_notes else (out_q, meta_entries)
         else:
             logger.warning(
-                "Vision extraction returned non-ok/empty result (ok=%s, error=%s), falling back to OCR",
+                "Vision extraction returned non-ok/empty result (ok=%s, error=%s)",
                 res.ok,
                 res.error,
             )

@@ -281,7 +281,7 @@ async def commit_learning_direction_update(
         summary=f"调整学习目标方向：{ws.target_role} · {ws.target_level}",
         before=before,
         after=after,
-        undo_supported=not domains_changed,
+        undo_supported=not (domains_changed or industry_changed),
     )
     return {
         "entity": "learning_direction",

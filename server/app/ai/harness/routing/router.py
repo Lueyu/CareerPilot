@@ -250,21 +250,29 @@ async def route_hybrid_intent(
 
     # Tier 2a: Check bounded TTL+LRU cache & invoke live lightweight Flash LLM.
     # - Explicit `flash_llm_config` always invokes live Flash (benchmarks & direct callers).
-    # - Lazy `flash_config_loader` (production study_chat) gates on semantic prototypes / lexical domain cues
-    #   in the gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78) so ordinary concept/applied Q&A
-    #   incurs 0 extra LLM calls, while remote prototype failures escalate cleanly to Flash LLM.
+    # - When semantic prototypes are active (remote SiliconFlow or opted-in local ONNX), gate
+    #   lazy `flash_config_loader` on the gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78)
+    #   so ordinary Q&A incurs 0 extra LLM calls while remote scoring errors escalate to Flash.
+    # - When no embedding provider is configured (`proto_mode == "disabled"`), lazy
+    #   `flash_config_loader` stays at 0 extra LLM calls (Tier-1 rules + honest deterministic
+    #   fallback) so ordinary chat turns never double latency/cost or hijack selected models.
     proto_mode = _semantic_prototype_mode()
     ranked_pre: list[tuple[tuple[str, str, str | None], float]] | None = None
     should_try_llm = flash_llm_config is not None
     if not should_try_llm and flash_config_loader is not None:
-        try:
-            ranked_pre = await _score_semantic_prototypes_async(clean_q)
-            top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
-            should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
-        except Exception as exc:
-            logger.warning("intent_router semantic prototype pre-scoring failed (%s)", type(exc).__name__)
+        if proto_mode == "disabled":
             ranked_pre = []
-            should_try_llm = True
+            should_try_llm = False
+        else:
+            try:
+                ranked_pre = await _score_semantic_prototypes_async(clean_q)
+                top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
+                should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
+            except Exception as exc:
+                logger.warning("intent_router semantic prototype pre-scoring failed (%s)", type(exc).__name__)
+                ranked_pre = []
+                proto_mode = "disabled"
+                should_try_llm = True
 
     cache_key = _normalize_cache_key(clean_q, locked_role)
     if should_try_llm:
@@ -412,7 +420,9 @@ async def route_hybrid_intent(
         proto_fallback_mode = "deterministic_fallback"
         proto_desc = "rule default (no embedding provider)"
 
-    if ranked_pre is not None:
+    if proto_mode == "disabled":
+        ranked = []
+    elif ranked_pre is not None:
         ranked = ranked_pre
     else:
         try:
@@ -420,6 +430,8 @@ async def route_hybrid_intent(
         except Exception as exc:
             logger.warning("intent_router semantic prototype scoring failed (%s)", type(exc).__name__)
             ranked = []
+            proto_fallback_tier = "rule_default_fallback"
+            proto_fallback_mode = "deterministic_fallback"
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
