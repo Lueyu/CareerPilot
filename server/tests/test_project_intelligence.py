@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from app.models import Evidence, MemoryItem, Project, Skill, Workspace
+from app.models import Device, Evidence, MemoryItem, Project, Skill, Workspace
 
 
 def api_module():
@@ -16,6 +16,17 @@ def api_module():
 
 
 async def project(session, ws):
+    existing_dev = await session.scalar(select(Device.id).where(Device.workspace_id == ws.id, Device.revoked_at.is_(None)).limit(1))
+    if existing_dev is None:
+        session.add(Device(
+            workspace_id=ws.id,
+            name='fixture-dev',
+            token_prefix=f'ib_dev_{uuid4().hex[:8]}',
+            token_hash=uuid4().hex * 2,
+            scopes_json=['tasks:poll', 'cards:write'],
+            capabilities_json=['git'],
+            repos_json=[],
+        ))
     row = Project(workspace_id=ws.id, name='Fixture project', owner='example', repo='repo',
                   branch='main', repo_url='https://github.com/example/repo',
                   meta={'kind': 'github', 'profile': {'role': '后端开发', 'responsibilities': '负责接口'}})

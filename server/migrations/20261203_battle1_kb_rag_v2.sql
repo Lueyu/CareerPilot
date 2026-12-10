@@ -136,15 +136,21 @@ BEGIN
         ALTER TABLE search_chunks
             ADD COLUMN IF NOT EXISTS embedding_512 vector(512),
             ADD COLUMN IF NOT EXISTS embedding_1024 vector(1024);
-        CREATE INDEX IF NOT EXISTS ix_search_chunks_hnsw_512
-            ON search_chunks USING hnsw (embedding_512 vector_cosine_ops)
-            WITH (m = 16, ef_construction = 64);
+        IF (SELECT udt_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'search_chunks' AND column_name = 'embedding_512') = 'vector' THEN
+            CREATE INDEX IF NOT EXISTS ix_search_chunks_hnsw_512
+                ON search_chunks USING hnsw (embedding_512 vector_cosine_ops)
+                WITH (m = 16, ef_construction = 64);
+        END IF;
 
         ALTER TABLE memory_items
             ADD COLUMN IF NOT EXISTS embedding_512 vector(512);
-        CREATE INDEX IF NOT EXISTS ix_memory_items_hnsw_512
-            ON memory_items USING hnsw (embedding_512 vector_cosine_ops)
-            WITH (m = 16, ef_construction = 64);
+        IF (SELECT udt_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'memory_items' AND column_name = 'embedding_512') = 'vector' THEN
+            CREATE INDEX IF NOT EXISTS ix_memory_items_hnsw_512
+                ON memory_items USING hnsw (embedding_512 vector_cosine_ops)
+                WITH (m = 16, ef_construction = 64);
+        END IF;
     END IF;
 END
 $vec$;
