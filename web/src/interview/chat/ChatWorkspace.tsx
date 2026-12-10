@@ -14,6 +14,7 @@ import {
   workspaceStorageKey,
   type BackgroundTaskItem,
 } from "../../api/client";
+import { packsApi, type PackSummary } from "../../api/packs";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { setLocale, useLocale, useT } from "../../i18n";
@@ -30,13 +31,17 @@ import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
   areSkillsIncompatible,
+  BUILTIN_SKILLS,
   extractSlashSkillsFromText,
   FEATURED_EMPTY_SKILLS,
   getBuiltinSkill,
   getDefaultSkillParams,
   matchPressureIntent,
+  mergeCoreAndPackSkills,
   normalizeCompatibleSkills,
+  packSkillToBuiltinSpec,
   resolveCoordinatedSkillRole,
+  resolveSkillAlias,
   toggleCompatibleSkills,
   type BuiltinSkillSpec,
 } from "./builtinSkills";
@@ -100,6 +105,13 @@ import { MessageFeedbackBar } from "./MessageFeedbackBar";
 import { setLastActiveTraceId } from "../../api/feedback";
 import { ExamReviewPane, type ExamReviewAskPayload } from "../exam/ExamReviewPane";
 import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { useSentenceTts } from "../voice/useSentenceTts";
+import {
+  VoiceCallPod,
+  type VoiceCallPodExhibit,
+  type VoiceMockCheckpoint,
+} from "../voice/VoiceCallPod";
+import "../voice/voice.css";
 import {
   trackReportChatBounce,
   trackReportQuestionAsk,
@@ -132,7 +144,12 @@ interface HeroStageSummary {
 }
 
 interface DashboardHeroResponse {
-  workspace?: { target_role?: string | null; target_level?: string | null };
+  workspace?: {
+    target_role?: string | null;
+    target_level?: string | null;
+    pack_id?: string | null;
+    industry_key?: string | null;
+  };
   stats?: { evidence_total?: number; today_tasks?: number };
   domains?: Array<{
     name?: string;
@@ -374,7 +391,30 @@ function Conversation({
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
   const [activeSkills, setActiveSkills] = useState<BuiltinSkillSpec[]>([]);
   const [skillParamsById, setSkillParamsById] = useState<Record<string, Record<string, string>>>({});
+  const [packCatalog, setPackCatalog] = useState<PackSummary[]>([]);
+  const [defaultPackId, setDefaultPackId] = useState<string>("ai-engineering");
+  const [workspacePackHint, setWorkspacePackHint] = useState<{ packId?: string; industryKey?: string }>({});
   const activeSkill = activeSkills[0] ?? null;
+
+  const sessionPackIdRaw = (session?.context as Record<string, unknown> | undefined)?.pinned_pack_id;
+  const sessionPackId = typeof sessionPackIdRaw === "string" && sessionPackIdRaw ? sessionPackIdRaw : undefined;
+  const activePackHint = sessionPackId ?? workspacePackHint.packId;
+  const activeIndustryHint = workspacePackHint.industryKey;
+  const activePack =
+    packCatalog.find((p) => (activePackHint ? p.id === activePackHint : false)) ??
+    packCatalog.find(
+      (p) =>
+        Boolean(activeIndustryHint) &&
+        (p.industry_key === activeIndustryHint || p.legacy_industry_aliases.includes(activeIndustryHint ?? "")),
+    ) ??
+    packCatalog.find((p) => p.id === defaultPackId) ??
+    packCatalog.find((p) => p.is_default) ??
+    packCatalog[0] ??
+    null;
+  const availableSkills = mergeCoreAndPackSkills(
+    BUILTIN_SKILLS,
+    (activePack?.skills ?? []).map((ps) => packSkillToBuiltinSpec({ ...ps, pack_id: activePack?.id })),
+  );
   const [authorizedFolder, setAuthorizedFolder] = useState<AuthorizedFolderMeta | null>(null);
   const [pendingFolderPayload, setPendingFolderPayload] = useState<AuthorizedFolderPayload | null>(null);
   const [folderAuthorizing, setFolderAuthorizing] = useState(false);
@@ -423,6 +463,19 @@ function Conversation({
   const [boundExamTitle, setBoundExamTitle] = useState<string>("");
   const [splitDismissed, setSplitDismissed] = useState<boolean>(false);
   const [mobileSplitTab, setMobileSplitTab] = useState<"report" | "chat">("report");
+  const [voiceCallOpen, setVoiceCallOpen] = useState<boolean>(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<number | null>(null);
+  const chatTts = useSentenceTts({ speed: pressure === "stress" ? 1.12 : 1.0 });
+  const wasChatSpeakingRef = useRef(false);
+
+  useEffect(() => {
+    if (chatTts.state.speaking) {
+      wasChatSpeakingRef.current = true;
+    } else if (wasChatSpeakingRef.current) {
+      wasChatSpeakingRef.current = false;
+      setSpeakingMessageId(null);
+    }
+  }, [chatTts.state.speaking]);
 
   const {
     tasks: allWorkspaceTasks,
@@ -556,6 +609,32 @@ function Conversation({
     };
   }, [canInspectPrompt, navigate]);
 
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      packsApi.list().catch(() => null),
+      api
+        .get<{ workspace?: { pack_id?: string | null; industry_key?: string | null } }>("/onboarding/state")
+        .catch(() => null),
+    ]).then(([packsRes, onboardRes]) => {
+      if (cancelled) return;
+      if (packsRes && Array.isArray(packsRes.packs)) {
+        setPackCatalog(packsRes.packs);
+        if (packsRes.default_pack_id) setDefaultPackId(packsRes.default_pack_id);
+      }
+      const ws = onboardRes?.workspace;
+      if (ws && (ws.pack_id || ws.industry_key)) {
+        setWorkspacePackHint({
+          packId: ws.pack_id ?? undefined,
+          industryKey: ws.industry_key ?? undefined,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace]);
+
   // Hydrate pinned context attachments from session context
   useEffect(() => {
     if (!session?.id || hydratedPinnedSessionRef.current === session.id) return;
@@ -608,6 +687,12 @@ function Conversation({
       const topGapRaw = belowTarget[0] ?? null;
       const targetRole = (dash?.workspace?.target_role || "").trim();
       const targetLevel = (dash?.workspace?.target_level || "").trim();
+      if (dash?.workspace?.pack_id || dash?.workspace?.industry_key) {
+        setWorkspacePackHint({
+          packId: dash.workspace.pack_id ?? undefined,
+          industryKey: dash.workspace.industry_key ?? undefined,
+        });
+      }
       setHeroStage({
         loaded: true,
         targetRole,
@@ -855,13 +940,14 @@ function Conversation({
     removeQuery("memory", "inspector");
   }
 
-  function handleSelectSkill(skill: BuiltinSkillSpec, presetPrompt?: string) {
+  function handleSelectSkill(
+    skill: BuiltinSkillSpec,
+    presetPrompt?: string,
+    presetParams?: Record<string, string>,
+  ) {
     if (presetPrompt) {
       setActiveSkills([skill]);
-      const defaults = getDefaultSkillParams(skill);
-      if (skill.id === "mock") {
-        defaults.pressure = pressure;
-      }
+      const defaults = { ...getDefaultSkillParams(skill), ...(presetParams ?? {}) };
       setSkillParamsById({ [skill.id]: defaults });
       put(presetPrompt);
     } else {
@@ -876,8 +962,7 @@ function Conversation({
         for (const [k, v] of Object.entries(prev)) {
           if (!areSkillsIncompatible(k, skill.id)) updated[k] = v;
         }
-        const defaults = getDefaultSkillParams(skill);
-        if (skill.id === "mock") defaults.pressure = pressure;
+        const defaults = { ...getDefaultSkillParams(skill), ...(presetParams ?? {}) };
         updated[skill.id] = defaults;
         return updated;
       });
@@ -1471,7 +1556,7 @@ function Conversation({
 
   async function handleStartImportGrill() {
     if (!sessionId || !activeStaging || busy || generating || unavailable) return;
-    const grillSkill = getBuiltinSkill("grill");
+    const grillSkill = getBuiltinSkill("grill", availableSkills);
     const prompt = english
       ? `Start /grill mode on the imported interview questions (${activeStaging.source_label}). Begin probing me starting with Question 1.`
       : `请开启 /grill 拷打模式，围绕刚导入的「${activeStaging.source_label}」面经题目，从第 1 题开始向我发问追击。`;
@@ -1660,7 +1745,7 @@ function Conversation({
       })),
     ];
 
-    const inlineParsed = extractSlashSkillsFromText(raw);
+    const inlineParsed = extractSlashSkillsFromText(raw, availableSkills);
     const { kept: mergedSkills } = normalizeCompatibleSkills([
       ...activeSkills,
       ...inlineParsed.skills,
@@ -1670,7 +1755,11 @@ function Conversation({
     if (primarySkill) {
       const mergedParamsMap: Record<string, Record<string, string>> = {};
       for (const sk of mergedSkills) {
-        mergedParamsMap[sk.id] = skillParamsById[sk.id] ?? getDefaultSkillParams(sk);
+        mergedParamsMap[sk.id] =
+          skillParamsById[sk.id] ?? {
+            ...getDefaultSkillParams(sk),
+            ...(inlineParsed.skillParamsById[sk.id] ?? {}),
+          };
       }
       const userBody = inlineParsed.skills.length > 0 ? inlineParsed.cleanedText : raw;
       const effectiveContent =
@@ -1982,6 +2071,72 @@ function Conversation({
     }
   }
 
+  function handleToggleMessageTts(messageId: number, spokenText: string) {
+    if (speakingMessageId === messageId) {
+      wasChatSpeakingRef.current = false;
+      chatTts.bargeInStop();
+      setSpeakingMessageId(null);
+      return;
+    }
+    wasChatSpeakingRef.current = false;
+    chatTts.unlockAudio();
+    setSpeakingMessageId(messageId);
+    void chatTts.speakOnce(spokenText);
+  }
+
+  const latestAssistantMsg = [...messages].reverse().find((m) => m.role === "assistant");
+  const rawExhibitBlock = [...(latestAssistantMsg?.blocks ?? [])]
+    .reverse()
+    .find((b) => b.type === "table" || b.type === "chart" || b.type === "code_block");
+  const latestVoiceExhibit: VoiceCallPodExhibit | null = rawExhibitBlock
+    ? ({
+        type: rawExhibitBlock.type,
+        title: rawExhibitBlock.title,
+        summary: rawExhibitBlock.summary,
+        ...(rawExhibitBlock as unknown as Record<string, unknown>),
+      } as VoiceCallPodExhibit)
+    : null;
+
+  async function handleSendVoicePodTranscript(transcript: string) {
+    const clean = transcript.trim();
+    if (!clean || unavailable || generating) return;
+    if (run?.id === "mock" && run.status === "running") {
+      await sendMessage(clean, "interviewer", {
+        modelId: selectedModel?.id,
+        mock: { run, purpose: "mock_answer" },
+      });
+      return;
+    }
+    await sendMessage(clean, "interviewer", { modelId: selectedModel?.id });
+  }
+
+  function handleVoicePodStuck() {
+    if (unavailable || generating) return;
+    const hintPrompt = english
+      ? "I'm stuck. Give me a non-spoiler thinking hint without revealing the final answer."
+      : "我卡住了，请给我一条不剧透结论的思考提示。";
+    if (run?.id === "mock" && run.status === "running") {
+      void sendMessage(hintPrompt, "interviewer", {
+        modelId: selectedModel?.id,
+        mock: { run, purpose: "mock_answer" },
+      });
+      return;
+    }
+    void sendMessage(hintPrompt, "interviewer", { modelId: selectedModel?.id });
+  }
+
+  function handleVoicePodFinish() {
+    setVoiceCallOpen(false);
+    if (run?.id === "mock" && run.status === "running") {
+      void updateWorkflow({ operation: "converge" });
+    }
+  }
+
+  function handleSaveVoiceCheckpoint(checkpoint: VoiceMockCheckpoint) {
+    if (!sessionId) return;
+    void api.patch(sessionPath(sessionId), { voice_mock: checkpoint }).catch(() => {});
+  }
+
   const isSplitExamOpen = Boolean(activeReportId);
 
   return (
@@ -2081,6 +2236,14 @@ function Conversation({
               {!isMinimalEmpty && (
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
+                  <button
+                    type="button"
+                    className="cp-voice-pod-launch-btn"
+                    data-testid="open-voice-call-pod-btn"
+                    onClick={() => setVoiceCallOpen(true)}
+                  >
+                    <span>🎙️ {label("语音通话舱", "Voice Call")}</span>
+                  </button>
                 </header>
               )}
 
@@ -2174,9 +2337,13 @@ function Conversation({
                   !heroStage.hasJd &&
                   !heroStage.todayTask &&
                   heroStage.evidenceTotal === 0;
-                const profileSkill = getBuiltinSkill("profile");
-                const planSkill = getBuiltinSkill("plan");
-                const drillSkill = getBuiltinSkill("drill");
+                const profileResolved = resolveSkillAlias("profile", availableSkills);
+                const profileSkill = profileResolved.skill ?? getBuiltinSkill("grill", availableSkills);
+                const planSkill = getBuiltinSkill("plan", availableSkills);
+                const drillResolved = resolveSkillAlias("drill", availableSkills);
+                const drillSkill = drillResolved.skill;
+                const featuredHeroSkills = availableSkills.filter((sk) => sk.featuredEmptyState);
+                const heroSkills = featuredHeroSkills.length ? featuredHeroSkills : FEATURED_EMPTY_SKILLS;
                 return (
                   <section
                     className="ia-minimal-hero cp-v5-empty-hero"
@@ -2201,8 +2368,8 @@ function Conversation({
                             "Import your resume, GitHub repo, or target JD so InterviewBuddy tailors every drill and interview.",
                           )
                         : label(
-                            "按 / 调出 11 项面试 Agent 技能，或按 @ 挂载项目、题库与外部链接开始训练。",
-                            "Type / for 11 interview Agent skills, or @ to attach projects, questions & links.",
+                            "按 / 调出面试 Agent 技能，或按 @ 挂载项目、题库与外部链接开始训练。",
+                            "Type / for interview Agent skills, or @ to attach projects, questions & links.",
                           )}
                     </p>
 
@@ -2212,14 +2379,14 @@ function Conversation({
                         className="cp-hero-cold-cta"
                         data-testid="empty-hero-profile-cta"
                         onClick={() => {
-                          if (profileSkill) handleSelectSkill(profileSkill);
+                          if (profileSkill) handleSelectSkill(profileSkill, undefined, profileResolved.defaultParams);
                         }}
                       >
                         <SkillIcon icon="folder-git" size={15} />
                         <span>
                           {label(
-                            "启动 /profile 背景与项目扫描 · 零表单建立档案 →",
-                            "Launch /profile Scanner · Build profile with zero forms →",
+                            `启动 ${profileSkill?.command ?? "/grill"} 背景与项目扫描 · 零表单建立档案 →`,
+                            `Launch ${profileSkill?.command ?? "/grill"} Scanner · Build profile with zero forms →`,
                           )}
                         </span>
                       </button>
@@ -2243,6 +2410,7 @@ function Conversation({
                                 english
                                   ? `Run a targeted weakness drill on ${heroStage.topGap.name}`
                                   : `针对我当前薄弱项「${heroStage.topGap.name}」进行专项突破`,
+                                drillResolved.defaultParams,
                               );
                             }
                           }}
@@ -2269,7 +2437,7 @@ function Conversation({
                       className="cp-hero-skills-grid"
                       data-testid="empty-hero-core-skills"
                     >
-                      {FEATURED_EMPTY_SKILLS.map((skill) => (
+                      {heroSkills.map((skill) => (
                         <button
                           key={skill.id}
                           type="button"
@@ -2288,6 +2456,14 @@ function Conversation({
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      className="cp-voice-pod-launch-btn"
+                      data-testid="hero-voice-call-pod-btn"
+                      onClick={() => setVoiceCallOpen(true)}
+                    >
+                      <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
+                    </button>
                   </section>
                 );
               })()}
@@ -2756,6 +2932,24 @@ function Conversation({
                               </span>
                             </button>
                           )}
+                          {text && message.status === "completed" && (
+                            <button
+                              type="button"
+                              className={`ia-minimal-action-btn cp-chat-tts-btn${speakingMessageId === message.id ? " is-speaking" : ""}`}
+                              data-testid={`message-tts-toggle-${message.id}`}
+                              aria-pressed={speakingMessageId === message.id}
+                              onClick={() => handleToggleMessageTts(message.id, text)}
+                            >
+                              <span>
+                                {speakingMessageId === message.id
+                                  ? label("⏹ 停止播报", "⏹ Stop")
+                                  : label("🔊 听口语要点", "🔊 Listen")}
+                              </span>
+                              {speakingMessageId === message.id && chatTts.state.degradedToBrowser && (
+                                <span className="cp-chat-tts-badge">{label("浏览器语音", "Browser TTS")}</span>
+                              )}
+                            </button>
+                          )}
                           {text && !message.workflow && message.status === "completed" && sessionId && (
                             <SaveNote sessionId={sessionId} messageId={message.id} />
                           )}
@@ -3141,6 +3335,7 @@ function Conversation({
             fileInputRef={composerFileInputRef}
             activeSkill={activeSkill}
             activeSkills={activeSkills}
+            availableSkills={availableSkills}
             skillParamsById={skillParamsById}
             onSelectSkill={(skill) => handleSelectSkill(skill)}
             onRemoveSkill={handleRemoveSkill}
@@ -3243,6 +3438,31 @@ function Conversation({
           }}
         />
       </div>
+      {voiceCallOpen && (
+        <VoiceCallPod
+          sessionId={sessionId}
+          pressure={pressure}
+          packId={activePack?.id}
+          packCapabilities={activePack?.ui_capabilities}
+          exhibit={latestVoiceExhibit}
+          interviewerText={
+            latestAssistantMsg
+              ? stripDsmlMarkup(
+                  latestAssistantMsg.content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0],
+                ).trim()
+              : ""
+          }
+          interviewerTurnId={latestAssistantMsg?.id ?? null}
+          interviewerStreaming={Boolean(generating)}
+          busy={busy || unavailable}
+          english={english}
+          onSendTranscript={handleSendVoicePodTranscript}
+          onStuck={handleVoicePodStuck}
+          onFinish={handleVoicePodFinish}
+          onClose={() => setVoiceCallOpen(false)}
+          onSaveCheckpoint={handleSaveVoiceCheckpoint}
+        />
+      )}
     </section>
   );
 }

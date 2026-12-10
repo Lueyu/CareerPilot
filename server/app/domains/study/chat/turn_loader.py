@@ -50,10 +50,26 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             trace[key] = previous_trace[key]
     coach["trace"] = trace
     row = await session.get(StudySession, reply.session_id)
+    ws_row = await session.get(Workspace, row.workspace_id)
+    sess_ctx = dict(row.context or {}) if isinstance(row.context, dict) else {}
+    from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
+    from app.ai.packs import resolve_pack_contract as _resolve_pack_contract, resolve_pack_id_for_workspace
+    from app.domains.authoring.plugin import _hydrate_workspace_overlays, resolve_workspace_authored_pack_contract
+
+    ensure_plugins_bootstrapped()
+    await _hydrate_workspace_overlays(session, ws_row.id)
+    pinned_pack = sess_ctx.get("pinned_pack_id")
+    pack_id = str(pinned_pack) if isinstance(pinned_pack, str) and pinned_pack else resolve_pack_id_for_workspace(ws_row)
+    pinned_pack_id_to_save = None if isinstance(pinned_pack, str) and pinned_pack else pack_id
+    pack_contract = (
+        get_harness_registry().packs.get_exact(pack_id)
+        or resolve_workspace_authored_pack_contract(int(ws_row.id), pack_id)
+        or _resolve_pack_contract(pack_id, industry_key=getattr(ws_row, "industry_key", None))
+    )
     history = await branch_history(session, reply)
     question = history[0].content
-    active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
-    existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
+    active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question, pack_id=pack_id)
+    existing_grill = sess_ctx.get("grill_state")
     active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
@@ -63,10 +79,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         from app.ai.harness.routing import align_decision_with_effective_turn, route_hybrid_intent
 
         hybrid_decision = await route_hybrid_intent(
-            question,
-            explicit_action=reply.action,
-            selected_role=coach.get("agent_role"),
-            workflow_active=bool(coach.get("workflow")),
+            question, explicit_action=reply.action, selected_role=coach.get("agent_role"), workflow_active=bool(coach.get("workflow")),
         )
         action = teaching_action(reply.action, question)
         if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
@@ -166,6 +179,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
 
     explicit_import_intent = bool(
         "profile" in active_skill_ids
+        or "repo" in active_skill_ids
         or re.search(
             r"(?:导入|添加|录入|同步|扫描).{0,10}(?:我的)?(?:新)?(?:项目|仓库|简历|经历)|"
             r"(?:项目|仓库|简历).{0,8}(?:导入|录入|入库)|\bimport[_\s]+project\b",
@@ -240,7 +254,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         has_bound_project
         or action in ("project", "improve")
         or getattr(row, "active_mode", None) == "project"
-        or any(s in ("grill", "project", "star", "sysdesign", "postmortem", "resume") for s in active_skill_ids)
+        or any(s in ("grill", "mianjing", "review", "repo", "sysdesign", "project", "star", "postmortem", "resume") for s in active_skill_ids)
         or (
             has_unarchived_projects
             and not nl_ambiguous_projects
@@ -285,7 +299,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     grill_state = await resolve_turn_grill_state(
         session, row=row, coach=coach, question=question, existing_grill=existing_grill,
         explicit_grill_invoked=explicit_grill_invoked, resolved_project_id=resolved_project_id,
-        nl_bound_project_name=nl_bound_project_name,
+        nl_bound_project_name=nl_bound_project_name, pack_id=pack_id,
     )
     if grill_state and grill_state.get("active"):
         from app.ai.harness.routing import align_decision_with_effective_turn
@@ -300,7 +314,6 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         if isinstance(trace.get("hybrid_router"), dict):
             trace["hybrid_router"]["role"] = hybrid_decision.role
             trace["hybrid_router"]["action"] = hybrid_decision.action
-    sess_ctx = dict(row.context or {}) if isinstance(row.context, dict) else {}
     authored_agent_md = sess_ctx.get("authored_agent_md")
     authored_agent_md_to_pin: str | None = None
     if authored_agent_md is None:
@@ -324,7 +337,6 @@ async def _load_turn(session, message_id, attempt, coach, trace):
 
     has_ephemeral_code_upload = bool(sess_ctx.get("ephemeral_code_upload") or sess_ctx.get("authorized_folder"))
     session_write_mode = "readonly" if (sess_ctx.get("write_mode") == "readonly" or sess_ctx.get("session_write_mode") == "readonly") else "normal"
-    ws_row = await session.get(Workspace, row.workspace_id)
     ws_prefs = ws_row.preferences if ws_row is not None and isinstance(ws_row.preferences, dict) else {}
     mem_prefs = ws_prefs.get("memory") if isinstance(ws_prefs.get("memory"), dict) else {}
     is_demo_ws = bool((ws_row.is_demo if ws_row is not None else False) or sess_ctx.get("is_demo", False))
@@ -346,6 +358,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "active_skills": active_skill_ids, "grill_state": grill_state, "exam_review": exam_review,
             "sources": sources, "coach": coach, "report_evidence": report_evidence,
             "hybrid_decision": hybrid_decision, "effective_agent_role": effective_role,
+            "pack_id": pack_id, "pack_contract": pack_contract, "pinned_pack_id_to_save": pinned_pack_id_to_save,
             "authored_agent_md": str(authored_agent_md or ""), "authored_agent_md_to_pin": authored_agent_md_to_pin,
             "web_search_enabled": web_search_enabled, "has_ephemeral_code_upload": has_ephemeral_code_upload,
             "session_write_mode": session_write_mode, "settings_values": settings_values, "is_demo": is_demo_ws, **dev_ctx}
@@ -381,7 +394,7 @@ async def _gather_sources(session, turn, timeout, save):
                 project_id
                 and (
                     action in ("mechanism", "diagram", "why", "interview")
-                    or any(s in ("grill", "project", "star", "sysdesign", "postmortem") for s in (turn.get("active_skills") or ()))
+                    or any(s in ("grill", "mianjing", "review", "repo", "sysdesign", "project", "star", "postmortem") for s in (turn.get("active_skills") or ()))
                     or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
                 )
             )
@@ -462,10 +475,7 @@ async def _gather_sources(session, turn, timeout, save):
     if need_exam_fetch:
         tasks["exam"] = _timed_branch("exam", _fetch_exam())
     if "http://" in question.lower() or "https://" in question.lower():
-        tasks["inline_urls"] = _timed_branch(
-            "inline_urls",
-            fetch_inline_url_sources(question, skip_repo_urls=turn.get("skip_repo_urls")),
-        )
+        tasks["inline_urls"] = _timed_branch("inline_urls", fetch_inline_url_sources(question, skip_repo_urls=turn.get("skip_repo_urls")))
 
     keys = list(tasks)
     if len(keys) == 1:
@@ -485,11 +495,8 @@ async def _gather_sources(session, turn, timeout, save):
 
         prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
         proj_eval, persisted_proj_state = evaluate_project_subagent_signals(
-            project_id=project_id,
-            sources=turn["sources"],
-            question=question,
-            action=action,
-            prior_revision=int(prior_proj_state.get("revision", 0)),
+            project_id=project_id, sources=turn["sources"], question=question,
+            action=action, prior_revision=int(prior_proj_state.get("revision", 0)),
         )
         turn["project_conditional_eval"] = proj_eval
         turn["project_conditional_state"] = persisted_proj_state
@@ -528,10 +535,8 @@ async def _gather_sources(session, turn, timeout, save):
         if exam_excerpts:
             sources.extend(exam_excerpts)
         trace_obj["exam_context"] = {
-            "exam_id": exam_review.get("exam_id"),
-            "order_no": exam_review.get("order_no"),
-            "review_mode": exam_review.get("review_mode", "direct"),
-            "injected_count": len(exam_excerpts),
+            "exam_id": exam_review.get("exam_id"), "order_no": exam_review.get("order_no"),
+            "review_mode": exam_review.get("review_mode", "direct"), "injected_count": len(exam_excerpts),
         }
     if "dossier" in results and results["dossier"]:
         turn["project_dossier_summary"] = results["dossier"]

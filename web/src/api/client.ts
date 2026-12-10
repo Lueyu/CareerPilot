@@ -401,6 +401,29 @@ export const api = {
   upload: <T = any>(path: string, form: FormData) => reqForm<T>(path, form),
 };
 
+export async function synthesizeSpeechAudio(
+  payload: { text: string; speed?: number; voice?: string },
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const access = registeredAccess;
+  const res = await fetchNative(
+    '/audio/speech',
+    {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    access,
+  );
+  if (!res.ok) {
+    throw await parseApiErrorResponse(res);
+  }
+  const blob = await res.blob();
+  access?.signal.throwIfAborted();
+  return blob;
+}
+
 // ---------- SSE 流式读取(学习聊天) ----------
 
 /** 一条学习回复的流式快照, 与后端 study_chat.message_stream 的 data 帧对应。 */
@@ -867,8 +890,18 @@ export interface AsrSettingsData {
   max_audio_bytes?: number;
 }
 
+export interface AsrHotwordCorrection {
+  raw: string;
+  replaced: string;
+  hotword: string;
+  reason: string;
+}
+
 export interface AsrTranscribeResult {
   text: string;
+  raw_transcript?: string;
+  transcript?: string;
+  corrections?: AsrHotwordCorrection[];
   language?: string | null;
   provider: string;
   model: string;

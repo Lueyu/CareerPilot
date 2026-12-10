@@ -23,6 +23,45 @@ VALID_REQUIRED_ROLES: frozenset[str] = frozenset({"any", "owner"})
 
 WriteMode = Literal["normal", "readonly"]
 
+CORE_TOOL_ORDER: tuple[str, ...] = (
+    "describe_capabilities",
+    "get_settings",
+    "propose_settings_patch",
+    "query_resources",
+    "get_resource",
+    "propose_resource_change",
+    "run_workflow",
+    "load_skill",
+    "render_visual",
+    "ui_navigate",
+    "search_knowledge",
+)
+WEB_TOOL_NAME = "web_search"
+CODE_TOOL_ORDER: tuple[str, ...] = (
+    "code_list_tree",
+    "code_read_skeletons",
+    "code_read_slices",
+    "code_search_text",
+)
+EXEC_TOOL_ORDER: tuple[str, ...] = (
+    "run_readonly_command",
+    "sandbox_run",
+)
+VALID_TIER_A_TOOL_NAMES: frozenset[str] = frozenset(
+    (*CORE_TOOL_ORDER, WEB_TOOL_NAME, *CODE_TOOL_ORDER, *EXEC_TOOL_ORDER)
+)
+
+LEGACY_SKILL_ALIAS_DEFAULTS: Mapping[str, Mapping[str, Any]] = {
+    "mock": {"target": "grill", "fallback": "grill", "params": {"mode": "mock"}},
+    "star": {"target": "review", "fallback": "review", "params": {"mode": "star"}},
+    "feynman": {"target": "review", "fallback": "review", "params": {"mode": "feynman"}},
+    "postmortem": {"target": "review", "fallback": "review", "params": {"mode": "postmortem"}},
+    "drill": {"target": "review", "fallback": "review", "params": {"mode": "drill"}},
+    "jd": {"target": "plan", "fallback": "plan", "params": {"mode": "jd"}},
+    "profile": {"target": "repo", "fallback": "grill", "params": {}},
+    "sysdesign": {"target": "sysdesign", "fallback": "review", "params": {}},
+}
+
 
 @dataclass(frozen=True)
 class PolicyPrincipal:
@@ -56,6 +95,10 @@ class RuntimeCapabilities:
 class PackContract:
     id: str
     name: str = ""
+    name_zh: str = ""
+    name_en: str = ""
+    industry_key: str = "tech_ai"
+    default_practical_format: str = "code"
     allowed_tools: frozenset[str] | None = None
     allowed_workflows: frozenset[str] | None = None
     allowed_settings: frozenset[str] | None = None
@@ -63,6 +106,11 @@ class PackContract:
     capabilities: frozenset[str] = frozenset()
     ui_capabilities: Mapping[str, Any] = field(default_factory=dict)
     settings_defaults: Mapping[str, Any] = field(default_factory=dict)
+    tracks: tuple[Mapping[str, Any], ...] = ()
+    project_dimensions: tuple[str, ...] = ()
+    pack_skills: tuple[str, ...] = ()
+    system_prompt_zh: str = ""
+    system_prompt_en: str = ""
 
     def allows_capability(self, capability: str) -> bool:
         if capability in self.ui_capabilities:
@@ -144,6 +192,7 @@ class SkillIndexEntry:
     command: str | None = None
     tags: tuple[str, ...] = ()
     pack_id: str | None = None
+    description_en: str = ""
 
 
 @dataclass(frozen=True)

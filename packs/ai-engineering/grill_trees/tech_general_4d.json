@@ -1,0 +1,42 @@
+{
+  "id": "tech_general",
+  "target": "project",
+  "track_hints": [
+    "backend_distributed",
+    "fullstack"
+  ],
+  "label_zh": "工程架构 · 四维决策树",
+  "label_en": "Software Engineering · 4D Decision Tree",
+  "stages": [
+    {
+      "id": "context",
+      "label_zh": "1. 业务与边界",
+      "label_en": "1. Context",
+      "hint_zh": "核心痛点、系统边界与个人主导范围",
+      "hint_en": "Pain point, boundaries & personal ownership"
+    },
+    {
+      "id": "tradeoffs",
+      "label_zh": "2. 选型权衡",
+      "label_en": "2. Trade-offs",
+      "hint_zh": "为何不是更简单方案、放弃了什么代价",
+      "hint_en": "Alternatives rejected & costs paid"
+    },
+    {
+      "id": "reliability",
+      "label_zh": "3. 规模与容灾",
+      "label_en": "3. Scale & Failover",
+      "hint_zh": "QPS/P99/数据一致性/故障注入与回滚",
+      "hint_en": "Scale math, consistency, failure & rollback"
+    },
+    {
+      "id": "debrief",
+      "label_zh": "4. 复盘卡",
+      "label_en": "4. Debrief",
+      "hint_zh": "背景-动作-结果-反思与盲区补强清单",
+      "hint_en": "STAR-R debrief & remediation list"
+    }
+  ],
+  "rubric_zh": "【通用软件工程考纲：四维决策树】\n依次沿「1. 业务痛点与个人职责边界 → 2. 技术选型对比与放弃代价 → 3. 量化规模（QPS/P99/存储/前端交互帧率）与故障降级回滚 → 4. STAR-R 复盘卡」逐层深挖。\n绝不假设候选人做 AI Agent，完全基于其实际技术栈（后端分布式、数据库、缓存/MQ、或前端流式渲染与状态一致性）及业务约束追问个人真实判断。\n若绑定了代码仓库，优先通过 `query_resources(kind=\"project\")`、`code_search_text`、`code_read_slices` 校验关键链路；卡壳时调用 `render_visual` 画清时序与边界再换角复测；收尾通过 `propose_resource_change(kind=\"memory\", op=\"create\", ...)` 记录真实短板与架构决策。",
+  "rubric_en": "[Domain Rubric Pack: Software Engineering 4D Decision Tree]\nProbe sequentially across: (1) Business problem & personal ownership -> (2) Technical trade-offs & simpler alternatives -> (3) Scale metrics (QPS/P99/consistency or frontend concurrency/rendering bounds) & failure/rollback handling -> (4) STAR-R Debrief Card.\nNever assume AI Agent work; ground every follow-up in the candidate's actual backend, distributed systems, or full-stack constraints. When code is bound, inspect real paths via `query_resources(kind=\"project\")`, `code_search_text`, and `code_read_slices`; use `render_visual` on stalls before retesting, and persist high-signal findings via `propose_resource_change(kind=\"memory\", op=\"create\", ...)`."
+}

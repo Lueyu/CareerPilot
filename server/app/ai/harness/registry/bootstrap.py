@@ -15,6 +15,7 @@ from app.ai.harness.registry.resources import ResourceRegistry, validate_resourc
 from app.ai.harness.registry.settings import SettingsRegistry, describe_type_schema, validate_setting_spec
 from app.ai.harness.registry.skills import SkillIndexRegistry, parse_skill_markdown
 from app.ai.harness.registry.workflows import WorkflowRegistry, validate_workflow_spec
+from app.ai.packs.registry import PackRegistry
 
 _CODE_BRIDGE_METHODS = ("list_tree", "read_skeletons", "read_slices", "search_text")
 
@@ -82,6 +83,7 @@ class HarnessRegistry:
         self.workflows = WorkflowRegistry()
         self.skills = SkillIndexRegistry()
         self.visuals = VisualRegistry()
+        self.packs = PackRegistry()
         self._plugins: dict[str, CapabilityPlugin] = {}
         self._code_bridge: CodeSourceBridge | None = None
         self._code_bridge_owner: str | None = None
@@ -188,6 +190,7 @@ class HarnessRegistry:
         self.workflows.clear()
         self.skills.clear()
         self.visuals.clear()
+        self.packs.clear()
         self._plugins.clear()
         self._code_bridge = None
         self._code_bridge_owner = None
@@ -204,6 +207,8 @@ class HarnessRegistry:
             out["skills"] = self.skills.describe(query)
         if scope in ("all", "visuals"):
             out["visuals"] = self.visuals.describe(query)
+        if scope in ("all", "packs"):
+            out["packs"] = self.packs.describe(query)
         return out
 
 
@@ -221,4 +226,7 @@ def ensure_plugins_bootstrapped(reset: bool = False) -> HarnessRegistry:
         return _DEFAULT_HARNESS_REGISTRY
     _PLUGINS_BOOTSTRAPPED = True
     mod = importlib.import_module("app.entrypoints.capability_plugins")
-    return mod.bootstrap_all_plugins(reset=reset, registry=_DEFAULT_HARNESS_REGISTRY)
+    reg = mod.bootstrap_all_plugins(reset=reset, registry=_DEFAULT_HARNESS_REGISTRY)
+    if reset or not reg.packs.all():
+        reg.packs.load_default_packs()
+    return reg

@@ -6,36 +6,19 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
-from app.ai.harness.contracts.specs import PackContract, RuntimeCapabilities
-from app.ai.harness.registry import HarnessRegistry
+from app.ai.harness.contracts.specs import (
+    CODE_TOOL_ORDER,
+    CORE_TOOL_ORDER,
+    EXEC_TOOL_ORDER,
+    PackContract,
+    RuntimeCapabilities,
+    WEB_TOOL_NAME,
+)
 
 if TYPE_CHECKING:
+    from app.ai.harness.registry import HarnessRegistry
     from app.ai.harness.tools.registry import AgentToolSpec
 
-CORE_TOOL_ORDER: tuple[str, ...] = (
-    "describe_capabilities",
-    "get_settings",
-    "propose_settings_patch",
-    "query_resources",
-    "get_resource",
-    "propose_resource_change",
-    "run_workflow",
-    "load_skill",
-    "render_visual",
-    "ui_navigate",
-    "search_knowledge",
-)
-WEB_TOOL_NAME = "web_search"
-CODE_TOOL_ORDER: tuple[str, ...] = (
-    "code_list_tree",
-    "code_read_skeletons",
-    "code_read_slices",
-    "code_search_text",
-)
-EXEC_TOOL_ORDER: tuple[str, ...] = (
-    "run_readonly_command",
-    "sandbox_run",
-)
 MAX_TOOLS_PER_SESSION = 18
 
 
@@ -105,6 +88,9 @@ class ToolsetComposer:
             ordered_names.append(EXEC_TOOL_ORDER[0])
         if _allows_sandbox_run(runtime, pack):
             ordered_names.append(EXEC_TOOL_ORDER[1])
+        if pack is not None and pack.allowed_tools is not None:
+            allowed = set(pack.allowed_tools)
+            ordered_names = [name for name in ordered_names if name in allowed]
         if len(ordered_names) > MAX_TOOLS_PER_SESSION:
             raise ValueError(
                 f"Composed toolset length {len(ordered_names)} exceeds MAX_TOOLS_PER_SESSION={MAX_TOOLS_PER_SESSION}"
@@ -135,24 +121,52 @@ class ToolsetComposer:
         registry: HarnessRegistry | None = None,
         pack: PackContract | None = None,
     ) -> tuple[list[dict[str, Any]], str]:
-        """Pin tool flags + SHA-256 fingerprint once per session so intra-session schemas never mutate."""
+        """Pin tool flags + pack_id + SHA-256 fingerprint once per session so intra-session schemas never mutate."""
         pinned = session_ctx.get("toolset_pinned_flags")
+        effective_pack = pack
         if isinstance(pinned, Mapping) and "web" in pinned and "code" in pinned:
             has_web = bool(pinned["web"])
             has_code = bool(pinned["code"])
             has_paired = bool(pinned.get("paired", False))
             has_docker = bool(pinned.get("docker", False)) and has_paired
+            pinned_pack_id = pinned.get("pack_id")
+            if isinstance(pinned_pack_id, str) and pinned_pack_id:
+                reg = registry
+                if reg is None:
+                    from app.ai.harness.registry import get_harness_registry
+
+                    reg = get_harness_registry()
+                packs_reg = getattr(reg, "packs", None)
+                resolved_pack = packs_reg.get(pinned_pack_id) if packs_reg is not None else None
+                if resolved_pack is not None:
+                    effective_pack = resolved_pack
+                elif effective_pack is None or effective_pack.id != pinned_pack_id:
+                    pinned_allowed = session_ctx.get("_pinned_pack_allowed_tools")
+                    effective_pack = PackContract(
+                        id=pinned_pack_id,
+                        allowed_tools=(
+                            frozenset(str(x) for x in pinned_allowed)
+                            if isinstance(pinned_allowed, list)
+                            else None
+                        ),
+                        ui_capabilities={"repo_scan": has_code, "sandbox": has_docker},
+                    )
         else:
             has_web = bool(runtime.web_search_enabled)
-            has_code = _has_code_access(runtime, pack)
-            has_paired = _allows_readonly_exec(runtime, pack)
-            has_docker = _allows_sandbox_run(runtime, pack)
-            session_ctx["toolset_pinned_flags"] = {
+            has_code = _has_code_access(runtime, effective_pack)
+            has_paired = _allows_readonly_exec(runtime, effective_pack)
+            has_docker = _allows_sandbox_run(runtime, effective_pack)
+            flags: dict[str, Any] = {
                 "web": has_web,
                 "code": has_code,
                 "paired": has_paired,
                 "docker": has_docker,
             }
+            if effective_pack is not None:
+                flags["pack_id"] = effective_pack.id
+                if effective_pack.allowed_tools is not None:
+                    session_ctx["_pinned_pack_allowed_tools"] = sorted(effective_pack.allowed_tools)
+            session_ctx["toolset_pinned_flags"] = flags
         effective_runtime = RuntimeCapabilities(
             web_search_enabled=has_web,
             has_ephemeral_code_upload=has_code,
@@ -160,7 +174,7 @@ class ToolsetComposer:
             paired_devices=("pinned",) if has_paired else (),
             device_capabilities=frozenset({"docker"}) if has_docker else frozenset(),
         )
-        tools = self.compose(effective_runtime, registry=registry)
+        tools = self.compose(effective_runtime, registry=registry, pack=effective_pack)
         fp = self.toolset_fingerprint(tools)
         session_ctx["toolset_fingerprint"] = fp
         return tools, fp

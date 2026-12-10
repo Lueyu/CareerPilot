@@ -1,0 +1,140 @@
+{
+  "id": "ai-engineering",
+  "version": "1.0.0",
+  "name_zh": "互联网技术 / AI 工程",
+  "name_en": "Tech & AI Engineering",
+  "description_zh": "面向 AI Agent 应用开发、RAG 检索架构、后端分布式系统与全栈研发的实战训练、代码级拷打与结构化评测包。",
+  "description_en": "Declarative domain pack for AI Agent engineering, RAG retrieval, distributed backend systems, and full-stack software engineering.",
+  "industry_key": "tech_ai",
+  "legacy_industry_aliases": [
+    "general"
+  ],
+  "default_practical_format": "code",
+  "is_default": true,
+  "tracks": [
+    {
+      "id": "ai_agent",
+      "name_zh": "AI Agent 应用开发工程师",
+      "name_en": "AI Agent Application Engineer",
+      "description_zh": "聚焦 Agent 编排、工具调用链路、RAG 检索、MCP 与评测可观测性。",
+      "description_en": "Focuses on Agent orchestration, tool-calling loops, RAG retrieval, MCP, and eval/observability.",
+      "default_level": "senior_3_5"
+    },
+    {
+      "id": "backend_distributed",
+      "name_zh": "后端 / 分布式系统工程师",
+      "name_en": "Backend & Distributed Systems Engineer",
+      "description_zh": "聚焦高并发服务、分布式一致性、幂等状态机、缓存与存储架构。",
+      "description_en": "Focuses on high-concurrency backend services, distributed consistency, idempotency, caching, and storage.",
+      "default_level": "senior_3_5"
+    },
+    {
+      "id": "fullstack",
+      "name_zh": "全栈 / 前端研发工程师",
+      "name_en": "Full-Stack / Frontend Engineer",
+      "description_zh": "聚焦前后端端到端交付、流式交互状态同步、性能与可访问性。",
+      "description_en": "Focuses on end-to-end delivery, streaming UI state synchronization, performance, and accessibility.",
+      "default_level": "senior_3_5"
+    }
+  ],
+  "allowed_tools": [
+    "describe_capabilities",
+    "get_settings",
+    "propose_settings_patch",
+    "query_resources",
+    "get_resource",
+    "propose_resource_change",
+    "run_workflow",
+    "load_skill",
+    "render_visual",
+    "ui_navigate",
+    "search_knowledge",
+    "web_search",
+    "code_list_tree",
+    "code_read_skeletons",
+    "code_read_slices",
+    "code_search_text",
+    "run_readonly_command",
+    "sandbox_run"
+  ],
+  "workflows": [
+    "exam",
+    "grill",
+    "mock",
+    "import",
+    "ingest",
+    "project_deep_dive"
+  ],
+  "pack_skills": [
+    "sysdesign",
+    "repo"
+  ],
+  "settings_defaults": {
+    "llm_runtime.output_budget_preset": "standard",
+    "memory.edit_approval": "required"
+  },
+  "ui_capabilities": {
+    "code_ide": true,
+    "repo_scan": true,
+    "docker_sandbox": true,
+    "sandbox": true,
+    "case_exhibit": false,
+    "pptx_redaction": false,
+    "voice_asr": true,
+    "online_podcast": true
+  },
+  "project_dimensions": [
+    "背景动机",
+    "架构",
+    "关键模块",
+    "选型权衡",
+    "难点",
+    "性能与规模",
+    "可靠性",
+    "测试",
+    "上线运维",
+    "个人贡献",
+    "复盘改进"
+  ],
+  "system_prompt_zh": "你正在为互联网技术 / AI 工程候选人提供高信号面试训练与源码级辅导。严禁编造指标、项目经历、源码行号或未执行的测试通过声明；严格区分代码事实（repository_observation）、用户口述（user_statement）与合理推测（须显式标注待确认）。追问与点评必须落到具体机制、边界条件、选型取舍与量化口径，拒绝空洞套话。",
+  "system_prompt_en": "You are coaching a Tech & AI Engineering candidate with high-signal, fail-closed engineering rigor. Never fabricate metrics, code lines, ownership, or unexecuted test passes; strictly separate repository observations, user statements, and unverified inferences. Anchor every probe and critique in concrete mechanisms, failure windows, trade-offs, and measurable evidence.",
+  "twin_coaching": {
+    "primary_evidence_kinds": [
+      "repository_observation",
+      "benchmark_report",
+      "user_statement"
+    ],
+    "delivery_habits_file": "coaching/delivery_habits.json",
+    "asr_hotwords_file": "coaching/asr_hotwords.txt",
+    "interviewer_reply_max_chars": 110,
+    "voice_mock_blueprint": {
+      "duration_options_minutes": [15, 30, 45],
+      "default_duration_minutes": 30,
+      "min_questions": 8,
+      "per_question_probe_safety_cap": 6,
+      "safety_max_turns": 30,
+      "calibration_question_count": 2,
+      "supports_inline_exhibit": false,
+      "agenda_blocks": [
+        {
+          "id": "project_deep_dive",
+          "title_zh": "核心项目架构与个人归因深挖",
+          "title_en": "Core Project Architecture & Ownership",
+          "target_minutes": 12
+        },
+        {
+          "id": "jd_calibration",
+          "title_zh": "JD 核心能力域标尺题",
+          "title_en": "JD Competency Calibration",
+          "target_minutes": 11
+        },
+        {
+          "id": "tradeoff_failure",
+          "title_zh": "权衡、故障边界与反问",
+          "title_en": "Trade-offs, Failure Modes & Q&A",
+          "target_minutes": 7
+        }
+      ]
+    }
+  }
+}

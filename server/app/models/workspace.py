@@ -36,6 +36,7 @@ class Workspace(Base):
     target_role: Mapped[str] = mapped_column(String(160), default="AI Agent 应用开发工程师")
     target_level: Mapped[str] = mapped_column(String(16), default="P6")
     industry_key: Mapped[str] = mapped_column(String(48), default="general", server_default="general")
+    pack_id: Mapped[str] = mapped_column(String(64), default="ai-engineering", server_default="ai-engineering")
     owner_account_id: Mapped[int | None] = mapped_column(
         ForeignKey(
             "auth_accounts.id",

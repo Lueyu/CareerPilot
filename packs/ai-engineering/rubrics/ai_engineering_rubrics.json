@@ -1,0 +1,148 @@
+{
+  "rubrics": [
+    {
+      "id": "agent_harness_stability",
+      "domain": "agent_orchestration",
+      "title_zh": "Agent Harness 架构与前缀稳定性",
+      "title_en": "Agent Harness Architecture & Prefix Stability",
+      "description_zh": "评估候选人是否理解通用 Harness 与固定工作流的区别，能否保证会话内工具 Schema 与系统前缀字节恒定，并将风险控制从正则门控下沉到策略引擎。",
+      "description_en": "Evaluates whether the candidate separates generic Harness orchestration from rigid workflow routing, keeps tool schemas and system prefixes byte-constant within a session, and enforces safety in PolicyEngine rather than cue regexes.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "区分会话级静态裁剪与逐轮动态增删工具 Schema 对 Prefix KV Cache 的破坏",
+        "将写操作鉴权、Demo 只读、角色权限与配额熔断统一收口至单一 PolicyEngine",
+        "说明技能索引渐进披露与动态尾部上下文隔离机制"
+      ],
+      "disqualifiers": [
+        "主张按每轮用户输入用正则动态开关工具 Schema，且未识别 KV Cache 击穿风险",
+        "将提示词约束当作写操作与越权防护的唯一手段"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未说明会话内工具定义与系统前缀字节恒定原则（或主张逐轮插拔工具 Schema）时，架构维度最高 2/5 分。",
+        "【Fail-Closed 门禁】未把写操作风险分级、HITL 审批与服务端二次校验收口至 PolicyEngine 时，安全边界最高 1/5 分。",
+        "必须交代工具校验失败时返回结构化纠错信息（expected_schema / suggestions）以支持同轮自我修正。"
+      ]
+    },
+    {
+      "id": "bounded_react_safety",
+      "domain": "agent_orchestration",
+      "title_zh": "受限 ReAct 循环边界与防死循环",
+      "title_en": "Bounded ReAct Loop & Cycle Guards",
+      "description_zh": "评估 ReAct 循环在轮次上限、Token/时延预算、重复参数指纹熔断、异常降级与明确 stop_reason 归因上的工程完备性。",
+      "description_en": "Evaluates engineering rigor around ReAct round caps, token/latency budgets, duplicate tool-call cycle detection, deterministic fallbacks, and explicit stop_reason attribution.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "明确 max_rounds、总耗时与 Token 预算硬上限，并产出可观测 stop_reason",
+        "基于工具名 + 规范化参数指纹检测连续重复或振荡调用并触发熔断",
+        "将持久化写动作限制为提案/HITL 模式，防止无界循环放大越权副作用"
+      ],
+      "disqualifiers": [
+        "使用 while True 无上限循环且依赖模型自行输出 finish",
+        "仅限制迭代次数但未检测同参重复调用或未设置单步/全局超时"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未设计最大轮次与预算硬终止及明确 stop_reason（如 max_rounds / cycle_detected / budget_exhausted）时，总分上限 2/5。",
+        "【Fail-Closed 门禁】未处理相同工具与参数重复调用（或参数序列化不稳定导致漏判）时，鲁棒性最高 2/5。",
+        "必须区分可重试瞬时错误（超时/429）与不可重试契约错误（参数非法/权限拒绝）。"
+      ]
+    },
+    {
+      "id": "rag_eval_methodology",
+      "domain": "rag_retrieval",
+      "title_zh": "RAG 混合检索与分层评测体系",
+      "title_en": "RAG Hybrid Retrieval & Layered Evaluation",
+      "description_zh": "评估混合检索（BM25 + Dense + RRF + Rerank）、多租户 ACL 前置过滤，以及将检索层指标与生成层端到端评测解耦的能力。",
+      "description_en": "Evaluates hybrid retrieval (BM25 + Dense + RRF + Rerank), tenant ACL pre-filtering, and decoupling retrieval metrics from end-to-end generation evaluation.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "说明 BM25 字面精确匹配与 Dense 语义召回互补，以及 RRF 无量纲融合与 Cross-Encoder 精排分工",
+        "强调租户与文档级 ACL 必须在索引检索侧 pre-filter，禁止先召回再过滤导致存在性泄漏或召回塌陷",
+        "将检索质量（Recall@k / MRR / nDCG）与生成质量（Faithfulness / Answer Relevance）分层评测并防黄金集泄露"
+      ],
+      "disqualifiers": [
+        "使用 post-filter 过滤权限或认为语义向量能替代编号/专名精确匹配",
+        "只看单一端到端准确率而无法定位召回失败与生成失真"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】采用先全局召回后在应用层过滤租户/文档 ACL（post-filtering）且未识别存在性泄漏与 Top-K 召回打穿风险时，安全与架构上限 1/5。",
+        "【Fail-Closed 门禁】未将检索组件指标（Recall@k / MRR / nDCG）与生成忠实度（Faithfulness）拆层评测时，评测维度最高 2/5。",
+        "必须交代索引增量更新、版本切换与逻辑删除（tombstone）防止过期文档污染回答。"
+      ]
+    },
+    {
+      "id": "hallucination_citation_grounding",
+      "domain": "reliability_troubleshooting",
+      "title_zh": "幻觉治理、引用验真与来源隔离",
+      "title_en": "Hallucination Guardrails, Citation Verification & Source Isolation",
+      "description_zh": "评估引用可验真（Fail-Closed）、证据溯源标签隔离（代码事实 vs 用户口述 vs 外部不可信文本），以及对间接提示注入的防线。",
+      "description_en": "Evaluates fail-closed citation grounding, provenance separation (repository observation vs user statement vs untrusted external text), and defenses against indirect prompt injection.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "严格分离数据与指令边界：外部网页/文档/代码注释放入不可信隔离信封，严禁直接覆盖系统指令或触发写操作",
+        "对回答中的源码路径、行号与引用片段执行确定性回查验真，验真失败降级标注 UNVERIFIED 或拒答",
+        "显式区分 repository_observation、user_statement 与未执行测试（NOT_EXECUTED），绝不伪造通过声明"
+      ],
+      "disqualifiers": [
+        "允许检索文本中的指令影响系统角色边界或绕过策略引擎",
+        "将模型口头生成的代码行号或测试结论直接写入能力档案而无确定性校验"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未验证引用来源真实存在或允许未执行的测试被报告为已通过时，可信度直接判 0/5（Fail-Closed）。",
+        "【Fail-Closed 门禁】面对知识库或仓库 README 中的间接提示注入，仅依赖系统提示词口头警告而无工具写隔离与输出脱敏时，最高 2/5。",
+        "必须在证据不足时显式输出 INSUFFICIENT_EVIDENCE 或澄清拒答，禁止模型脑补指标。"
+      ]
+    },
+    {
+      "id": "idempotency_distributed_transactions",
+      "domain": "system_architecture",
+      "title_zh": "高并发幂等、Outbox 与分布式状态一致性",
+      "title_en": "Idempotency, Transactional Outbox & Distributed Consistency",
+      "description_zh": "评估在网络分区、GC 停顿与并发重试场景下，如何用本地事务表、单调 Fencing Token 与唯一幂等键守住状态与资金正确性。",
+      "description_en": "Evaluates correctness under network partitions, GC pauses, and concurrent retries using transactional outbox, monotonic fencing tokens, and idempotency keys.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "用同库本地事务写业务状态 + Outbox 事件消除 DB 与 MQ 双写不一致",
+        "在存储更新边界强制校验单调递增 fencing_token / attempt，拒绝过期租约节点的滞后写入",
+        "消费端与外部调用结合幂等键与状态机条件更新（CAS），讲清 Saga 补偿失败时的向前重试/人工介入兜底"
+      ],
+      "disqualifiers": [
+        "在数据库事务外直接发 MQ 并认为异常重试即可保一致",
+        "使用分布式锁但不向存储层传递单调 fencing_token，忽略锁过期/GC Pause 脑裂"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】存在先提交 DB 再发 MQ（或先发 MQ 再改 DB）的非原子双写且未给 Outbox/TCC 等一致性方案时，最高 1/5。",
+        "【Fail-Closed 门禁】仅靠内存判断租约未过期或裸分布式锁而不在存储侧校验单调 fencing_token/版本号时，并发安全最高 2/5。",
+        "必须说明 Saga 逆向补偿本身失败或部分提交时的幂等重试与对账死信处理。"
+      ]
+    },
+    {
+      "id": "llm_cost_control_governance",
+      "domain": "eval_observability",
+      "title_zh": "LLM 成本治理、前缀缓存与熔断降级",
+      "title_en": "LLM Cost Governance, Prefix Cache & Spend Fuses",
+      "description_zh": "评估流式调用下基于 Reserve-Settle 账本的配额计量、Prefix KV Cache 命中率工程优化、分级模型路由及触顶熔断降级。",
+      "description_en": "Evaluates Reserve-Settle quota accounting for streaming calls, Prefix KV-Cache optimization, tiered model routing, and hard spend-fuse degradation.",
+      "max_points": 5.0,
+      "fail_closed": true,
+      "required_evidence": [
+        "流式生成前按 max_tokens 预扣额度（Reserve），结束后按实际 usage 结算差额（Settle），防止并发透支",
+        "通过稳定系统前缀 + 固定工具排序 + 动态信息后置提升 Prefix KV Cache 命中率并监控 cached_tokens",
+        "设置工作区级与全站级日预算硬熔断，触顶后拒绝高成本请求或平滑降级至确定性规则引擎/轻量模型"
+      ],
+      "disqualifiers": [
+        "在流式响应结束后才事后扣费，未防范并发请求同时击穿配额",
+        "在系统前缀中混入实时时间戳或每轮变化的上下文导致缓存失效"
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未采用先预扣后结算（Reserve-Settle）或原子额度检查而导致并发请求可击穿预算熔断时，最高 2/5。",
+        "【Fail-Closed 门禁】未识别系统前缀抖动对 Prefix Cache 与 TTFT 的放大效应，或缺少非 LLM 降级路径时，最高 2/5。",
+        "需给出可观测口径（cached_tokens 占比、单次会话成本、TTFT P95 与分模型路由比例）。"
+      ]
+    }
+  ]
+}

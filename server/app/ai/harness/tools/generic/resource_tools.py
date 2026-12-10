@@ -1,13 +1,14 @@
 """Generic resource tools (`query_resources`, `get_resource`, `propose_resource_change`)."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import inspect
 from typing import Any
 
 from pydantic import Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.harness.contracts.specs import ResourceKind
+from app.ai.harness.contracts.specs import PackContract, ResourceKind
 from app.ai.harness.policy import PolicyEngine, PolicyTarget
 from app.ai.harness.registry.settings import describe_type_schema
 from app.ai.harness.tools.generic.errors import (
@@ -24,6 +25,36 @@ from app.ai.harness.tools.generic.errors import (
     write_config_audit_log,
 )
 from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+
+ResourceProposalPreparer = Callable[
+    [AsyncSession, AgentToolContext, str, dict[str, Any]],
+    Awaitable[dict[str, Any] | None],
+]
+WorkspacePackResolver = Callable[[int, str], PackContract | None]
+
+_RESOURCE_PROPOSAL_PREPARERS: dict[str, ResourceProposalPreparer] = {}
+_WORKSPACE_PACK_RESOLVER: WorkspacePackResolver | None = None
+
+
+def register_resource_proposal_preparer(kind: str, preparer: ResourceProposalPreparer) -> None:
+    """Register domain-layer pre-proposal validator and diff-preview builder for a ResourceKind."""
+    _RESOURCE_PROPOSAL_PREPARERS[kind] = preparer
+
+
+def register_workspace_pack_resolver(resolver: WorkspacePackResolver) -> None:
+    """Register workspace-scoped PackContract lookup hook without introducing domains imports."""
+    global _WORKSPACE_PACK_RESOLVER
+    _WORKSPACE_PACK_RESOLVER = resolver
+
+
+def _resolve_effective_pack(ctx: AgentToolContext) -> PackContract | None:
+    if isinstance(ctx.pack_contract, PackContract):
+        return ctx.pack_contract
+    if ctx.pack_id and _WORKSPACE_PACK_RESOLVER is not None:
+        ws_pack = _WORKSPACE_PACK_RESOLVER(ctx.workspace_id, str(ctx.pack_id))
+        if ws_pack is not None:
+            return ws_pack
+    return resolve_pack_contract(ctx)
 
 
 class QueryResourcesArgs(StrictToolArgs):
@@ -57,7 +88,7 @@ async def _call_list_handler(res_kind: ResourceKind, session: AsyncSession, ctx:
 def _check_read_policy(res_kind: ResourceKind, ctx: AgentToolContext, action_suffix: str) -> dict[str, Any] | None:
     principal = build_policy_principal(ctx)
     runtime = build_runtime_capabilities(ctx)
-    pack = resolve_pack_contract(ctx)
+    pack = _resolve_effective_pack(ctx)
     target = PolicyTarget(
         name=f"{res_kind.kind}.{action_suffix}",
         risk="T0",
@@ -153,7 +184,7 @@ async def propose_resource_change_tool(
 
     principal = build_policy_principal(ctx)
     runtime = build_runtime_capabilities(ctx)
-    pack = resolve_pack_contract(ctx)
+    pack = _resolve_effective_pack(ctx)
     engine = PolicyEngine()
 
     if res_kind.readonly:
@@ -197,6 +228,7 @@ async def propose_resource_change_tool(
         return teaching_error(
             "RAW_SECRET_REJECTED",
             "检测到明文密钥或 Token，已阻止写入资源。",
+            expected_schema=describe_type_schema(op_spec.args_model),
             suggestions=[op_spec.ui_navigate or "/settings"],
         )
 
@@ -215,18 +247,50 @@ async def propose_resource_change_tool(
             {"label": k, "before": "—", "after": summarize_value(v)}
             for k, v in list(dumped_params.items())[:6]
         ]
-        return await persist_policy_proposal(
+        title = f"{res_kind.kind}.{op_spec.name}"
+        summary_text = op_spec.description or f"变更资源 {res_kind.kind} ({op_spec.name})"
+        extra_meta: dict[str, Any] = {"resource_kind": res_kind.kind, "resource_op": op_spec.name}
+        file_path: str | None = None
+        file_diff: dict[str, Any] | None = None
+
+        preparer = _RESOURCE_PROPOSAL_PREPARERS.get(res_kind.kind)
+        if preparer is not None:
+            prep = await preparer(session, ctx, op_spec.name, dumped_params)
+            if isinstance(prep, dict):
+                if prep.get("ok") is False:
+                    return prep
+                if isinstance(prep.get("diff_fields"), list):
+                    diff_fields = prep["diff_fields"]
+                if isinstance(prep.get("title"), str) and prep["title"]:
+                    title = prep["title"]
+                if isinstance(prep.get("summary"), str) and prep["summary"]:
+                    summary_text = prep["summary"]
+                if isinstance(prep.get("extra_meta"), dict):
+                    extra_meta.update(prep["extra_meta"])
+                if isinstance(prep.get("file_path"), str):
+                    file_path = prep["file_path"]
+                if isinstance(prep.get("file_diff"), dict):
+                    file_diff = prep["file_diff"]
+
+        proposal_res = await persist_policy_proposal(
             session,
             ctx=ctx,
             tool_name="propose_resource_change",
             decision=decision,
-            title=f"{res_kind.kind}.{op_spec.name}",
-            summary=op_spec.description or f"变更资源 {res_kind.kind} ({op_spec.name})",
+            title=title,
+            summary=summary_text,
             arguments={"kind": res_kind.kind, "op": op_spec.name, "params": dumped_params},
             diff_fields=diff_fields,
             required_role=op_spec.required_role,
-            extra_meta={"resource_kind": res_kind.kind, "resource_op": op_spec.name},
+            extra_meta=extra_meta,
         )
+        block = proposal_res.get("_ui_proposal_block")
+        if isinstance(block, dict):
+            if file_path:
+                block["file_path"] = file_path
+            if file_diff is not None:
+                block["file_diff"] = file_diff
+        return proposal_res
 
     raw_res = await op_spec.handler(session, ctx, parsed_params)
     res_dict = dict(raw_res) if isinstance(raw_res, dict) else {"result": raw_res}

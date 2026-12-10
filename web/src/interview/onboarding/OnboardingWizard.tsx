@@ -1,17 +1,29 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   authApi,
+  FALLBACK_DOMAIN_PACKS,
+  fetchDomainPacksCatalog,
+  resolveActivePack,
+  type DomainPackItem,
   type IndustryCategoryItem,
   type LlmPresetItem,
+  type PackTrackItem,
   type SeniorityLevelItem,
   type StarterPackPayload,
 } from '../../api/auth';
+import { api } from '../../api/client';
 import { useLocale } from '../../i18n';
+import {
+  buildRedactedTextFile,
+  isPlainTextUploadFile,
+  serializeRedactionMap,
+} from '../../lib/privacyRedactor';
 import { WorkspaceSessionContext } from '../auth/AuthGate';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
+import { PrivacyRedactionModal } from '../kit/PrivacyRedactionModal';
 import { useOnboarding } from './OnboardingContext';
 
 const HONEST_PREVIEW: ReadonlyArray<GaugeDomain> = [
@@ -149,8 +161,18 @@ export function OnboardingWizard() {
   const seniorityLevels = state?.seniority_levels?.length ? state.seniority_levels : FALLBACK_SENIORITY;
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [packCatalog, setPackCatalog] = useState<DomainPackItem[]>(() => [...FALLBACK_DOMAIN_PACKS]);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>('ai_agent');
   const [experienceDraft, setExperienceDraft] = useState('');
   const [experienceSaved, setExperienceSaved] = useState(false);
+  const [experienceUploadStatus, setExperienceUploadStatus] = useState<string | null>(null);
+  const [uploadingExperienceFile, setUploadingExperienceFile] = useState(false);
+  const [pendingUploadFile, setPendingUploadFile] = useState<{
+    file: File;
+    previewText: string | null;
+    isBinaryDeck: boolean;
+  } | null>(null);
+  const obFileInputRef = useRef<HTMLInputElement | null>(null);
   const [pairingLoading, setPairingLoading] = useState(false);
   const [industryKey, setIndustryKey] = useState<string>('tech_ai');
   const [targetRole, setTargetRole] = useState('AI Agent 应用开发工程师');
@@ -165,6 +187,8 @@ export function OnboardingWizard() {
   ]);
   const [customDirectionInput, setCustomDirectionInput] = useState('');
   const [savingStep2, setSavingStep2] = useState(false);
+  const profileTouchedRef = useRef(false);
+  const hydratedWorkspaceIdRef = useRef<number | null>(null);
 
   // Step 3 BYOK state
   const presets = state?.llm?.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
@@ -184,32 +208,65 @@ export function OnboardingWizard() {
   const [finishing, setFinishing] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+    void fetchDomainPacksCatalog().then((res) => {
+      if (mounted && res.packs.length > 0) {
+        setPackCatalog(res.packs);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!state) return;
-    if (state.workspace?.industry_key) {
-      setIndustryKey(normalizeIndustryKey(state.workspace.industry_key, industries));
+    const wsId = state.workspace?.id ?? null;
+    if (wsId !== hydratedWorkspaceIdRef.current) {
+      const switchedWorkspace = hydratedWorkspaceIdRef.current !== null;
+      hydratedWorkspaceIdRef.current = wsId;
+      if (switchedWorkspace) {
+        profileTouchedRef.current = false;
+      }
     }
-    if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
-    if (state.workspace?.target_level) {
-      const lvl = state.workspace.target_level;
-      const mapped =
-        lvl === 'P5'
-          ? 'junior_1_3'
-          : lvl === 'P6'
-            ? 'senior_3_5'
-            : lvl === 'P7'
-              ? 'staff_5_plus'
-              : lvl === 'P8'
-                ? 'lead_mgmt'
-                : lvl;
-      setTargetLevel(mapped);
-    }
-    if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
-    if (state.onboarding.jd_excerpt) {
-      setJdExcerpt(state.onboarding.jd_excerpt);
-      setShowJdBox(true);
-    }
-    if (state.onboarding.focus_domains.length > 0) {
-      setFocusDomains(state.onboarding.focus_domains);
+    if (!profileTouchedRef.current) {
+      if (state.workspace?.industry_key) {
+        const norm = normalizeIndustryKey(state.workspace.industry_key, industries);
+        setIndustryKey(norm);
+        const matchedPack = resolveActivePack(packCatalog, {
+          packId: state.workspace.pack_id,
+          industryKey: norm,
+          showRepoConnector: state.workspace.show_repo_connector,
+        });
+        if (matchedPack.tracks.length > 0) {
+          setSelectedTrackId((prev) =>
+            matchedPack.tracks.some((t) => t.id === prev) ? prev : matchedPack.tracks[0].id,
+          );
+        }
+      }
+      if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
+      if (state.workspace?.target_level) {
+        const lvl = state.workspace.target_level;
+        const mapped =
+          lvl === 'P5'
+            ? 'junior_1_3'
+            : lvl === 'P6'
+              ? 'senior_3_5'
+              : lvl === 'P7'
+                ? 'staff_5_plus'
+                : lvl === 'P8'
+                  ? 'lead_mgmt'
+                  : lvl;
+        setTargetLevel(mapped);
+      }
+      if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
+      if (state.onboarding.jd_excerpt) {
+        setJdExcerpt(state.onboarding.jd_excerpt);
+        setShowJdBox(true);
+      }
+      if (state.onboarding.focus_domains.length > 0) {
+        setFocusDomains(state.onboarding.focus_domains);
+      }
     }
     const matched = presets.find((p) => p.id === state.llm?.preset_id) ?? presets[0];
     if (matched) {
@@ -220,9 +277,21 @@ export function OnboardingWizard() {
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeIndustry = industries.find((ind) => ind.key === industryKey) ?? industries[0];
+  const activePack = resolveActivePack(packCatalog, {
+    industryKey,
+    showRepoConnector: activeIndustry.show_repo_connector,
+  });
+  const repoScanEnabled = activePack.ui_capabilities.repo_scan !== false;
+  const pptxRedactionEnabled = Boolean(activePack.ui_capabilities.pptx_redaction);
+  const totalSteps = repoScanEnabled ? 5 : 4;
 
   function handleSelectIndustry(ind: IndustryCategoryItem) {
+    profileTouchedRef.current = true;
     setIndustryKey(ind.key);
+    const packForInd = resolveActivePack(packCatalog, { industryKey: ind.key });
+    if (packForInd.tracks.length > 0) {
+      setSelectedTrackId(packForInd.tracks[0].id);
+    }
     const defaultRole = english ? ind.role_suggestions[0]?.en : ind.role_suggestions[0]?.zh;
     if (defaultRole) setTargetRole(defaultRole);
     const defaultDirs = ind.focus_directions
@@ -231,7 +300,22 @@ export function OnboardingWizard() {
     setFocusDomains(defaultDirs);
   }
 
+  function handleSelectTrack(track: PackTrackItem) {
+    profileTouchedRef.current = true;
+    setSelectedTrackId(track.id);
+    const roleLabel = english
+      ? track.en_name || track.name
+      : track.zh_name || track.name;
+    if (roleLabel) {
+      setTargetRole(roleLabel);
+    }
+    if (track.focus_directions && track.focus_directions.length > 0) {
+      setFocusDomains(track.focus_directions.slice(0, 4));
+    }
+  }
+
   function toggleDomain(label: string) {
+    profileTouchedRef.current = true;
     setFocusDomains((prev) =>
       prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label].slice(0, 8),
     );
@@ -240,6 +324,7 @@ export function OnboardingWizard() {
   function handleAddCustomDirection() {
     const val = customDirectionInput.trim();
     if (!val) return;
+    profileTouchedRef.current = true;
     if (!focusDomains.includes(val) && focusDomains.length < 8) {
       setFocusDomains((prev) => [...prev, val]);
     }
@@ -266,6 +351,7 @@ export function OnboardingWizard() {
           ? focusDomains
           : activeIndustry.focus_directions.slice(0, 3).map((d) => (english ? d.en : d.zh));
       await saveProfile({
+        pack_id: activePack.id,
         industry_key: normalizeIndustryKey(industryKey, industries),
         target_role: targetRole.trim() || fallbackRole,
         target_level: targetLevel || 'senior_3_5',
@@ -352,6 +438,62 @@ export function OnboardingWizard() {
     }
   }, [step, llmConfigured]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function uploadExperienceFile(
+    file: File,
+    redactionMapJson: string,
+    redactedText?: string,
+  ) {
+    setUploadingExperienceFile(true);
+    setExperienceUploadStatus(null);
+    try {
+      const payloadFile =
+        redactedText !== undefined && isPlainTextUploadFile(file)
+          ? buildRedactedTextFile(file, redactedText)
+          : file;
+      const form = new FormData();
+      form.append('file', payloadFile);
+      if (redactionMapJson && redactionMapJson !== '[]') {
+        form.append('redaction_map', redactionMapJson);
+      }
+      if (targetRole.trim()) {
+        form.append('role_hint', targetRole.trim());
+      }
+      await api.upload('/projects/scan-ephemeral-upload', form);
+      await markExperienceImported();
+      setExperienceSaved(true);
+      setExperienceUploadStatus(
+        text(
+          `已安全解析「${file.name}」（原文件零落盘）`,
+          `Redacted & parsed "${file.name}" in RAM`,
+        ),
+      );
+    } catch (err) {
+      setExperienceUploadStatus(
+        err instanceof Error
+          ? err.message
+          : text('文件解析失败，请检查格式后重试。', 'Upload failed; please retry.'),
+      );
+    } finally {
+      setUploadingExperienceFile(false);
+      if (obFileInputRef.current) obFileInputRef.current.value = '';
+    }
+  }
+
+  async function handleStep4FilePick(files: FileList | null) {
+    const file = files?.[0];
+    if (!file || uploadingExperienceFile) return;
+    if (pptxRedactionEnabled) {
+      if (isPlainTextUploadFile(file)) {
+        const rawText = await file.text();
+        setPendingUploadFile({ file, previewText: rawText, isBinaryDeck: false });
+      } else {
+        setPendingUploadFile({ file, previewText: null, isBinaryDeck: true });
+      }
+      return;
+    }
+    await uploadExperienceFile(file, serializeRedactionMap([]));
+  }
+
   async function handleStep4Next(skipExperience = false) {
     if (!skipExperience && experienceDraft.trim()) {
       try {
@@ -360,6 +502,15 @@ export function OnboardingWizard() {
       } catch {
         /* non-blocking */
       }
+    }
+    if (!repoScanEnabled) {
+      try {
+        await skipDevicePair();
+      } catch {
+        /* non-blocking */
+      }
+      await handleFinish('/chat/exam');
+      return;
     }
     setStep(5);
     if (!state?.onboarding?.pairing_code) {
@@ -427,7 +578,7 @@ export function OnboardingWizard() {
             { n: 2 as const, zh: '行业与方向', en: 'Industry & Role' },
             { n: 3 as const, zh: '模型设置', en: 'Model Setup' },
             { n: 4 as const, zh: '导入经历', en: 'Experience & Pack' },
-            { n: 5 as const, zh: '连接电脑', en: 'Connect PC' },
+            ...(repoScanEnabled ? [{ n: 5 as const, zh: '连接电脑', en: 'Connect PC' }] : []),
           ].map((item) => (
             <button
               key={item.n}
@@ -452,7 +603,7 @@ export function OnboardingWizard() {
         {step === 1 && (
           <>
             <span className="cp-ob-step-tag">
-              {text('实证备战向导 · Step 1 / 5', 'Evidence-Driven Setup · Step 1 / 5')}
+              {text(`实证备战向导 · Step 1 / ${totalSteps}`, `Evidence-Driven Setup · Step 1 / ${totalSteps}`)}
             </span>
             <div className="cp-ob-account-strip" data-testid="cp-ob-account-strip">
               <span>
@@ -558,7 +709,7 @@ export function OnboardingWizard() {
           <section className="cp-ob-card" aria-label={text('选择行业、目标岗位与学习方向', 'Select industry, target role & learning directions')}>
             <div className="cp-ob-card-head">
               <span className="cp-ob-step-tag">
-                {text('Step 2 / 5 · 行业与目标方向', 'Step 2 / 5 · Track & Focus')}
+                {text(`Step 2 / ${totalSteps} · 行业与目标方向`, `Step 2 / ${totalSteps} · Track & Focus`)}
               </span>
               <h2>{text('选择所属行业赛道、目标岗位与学习内容方向', 'Select your industry, target role & study directions')}</h2>
               <p>
@@ -597,6 +748,31 @@ export function OnboardingWizard() {
                   );
                 })}
               </div>
+              {activePack.tracks.length > 0 && (
+                <div className="cp-ob-track-row" role="radiogroup" aria-label={text('细分出口轨', 'Career Track')}>
+                  <span className="cp-ob-section-label">
+                    {text('选择细分出口轨 (Track)', 'Select exit track')}
+                  </span>
+                  <div className="cp-ob-chip-row">
+                    {activePack.tracks.map((track) => {
+                      const active = track.id === selectedTrackId;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-testid={`cp-track-${track.id}`}
+                          className={`cp-ob-chip${active ? ' is-active' : ''}`}
+                          onClick={() => handleSelectTrack(track)}
+                        >
+                          {english ? track.en_name || track.name : track.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="cp-ob-section">
@@ -610,7 +786,10 @@ export function OnboardingWizard() {
                       key={preset.en}
                       type="button"
                       className={`cp-ob-chip${active ? ' is-active' : ''}`}
-                      onClick={() => setTargetRole(val)}
+                      onClick={() => {
+                        profileTouchedRef.current = true;
+                        setTargetRole(val);
+                      }}
                     >
                       {val}
                     </button>
@@ -622,7 +801,10 @@ export function OnboardingWizard() {
                 aria-label={text('自定义目标岗位', 'Custom target role')}
                 className="cp-auth-input"
                 value={targetRole}
-                onChange={(e) => setTargetRole(e.target.value)}
+                onChange={(e) => {
+                  profileTouchedRef.current = true;
+                  setTargetRole(e.target.value);
+                }}
                 placeholder={text('输入具体目标岗位，如：AI Agent 工程师 / 后端架构师 / 管理咨询顾问', 'e.g. AI Agent Engineer / Management Consultant')}
               />
               <button
@@ -658,7 +840,10 @@ export function OnboardingWizard() {
                     role="radio"
                     aria-checked={targetLevel === lvl.id}
                     className={targetLevel === lvl.id ? 'is-active' : ''}
-                    onClick={() => setTargetLevel(lvl.id)}
+                    onClick={() => {
+                      profileTouchedRef.current = true;
+                      setTargetLevel(lvl.id);
+                    }}
                   >
                     {text(lvl.zh, lvl.en)}
                   </button>
@@ -744,7 +929,7 @@ export function OnboardingWizard() {
           <section className="cp-ob-card" aria-label={text('AI 模型就绪配置', 'AI model readiness')}>
             <div className="cp-ob-card-head">
               <span className="cp-ob-step-tag">
-                {text('Step 3 / 5 · 模型设置（可跳过）', 'Step 3 / 5 · Model Setup (Skippable)')}
+                {text(`Step 3 / ${totalSteps} · 模型设置（可跳过）`, `Step 3 / ${totalSteps} · Model Setup (Skippable)`)}
               </span>
               <h2>
                 {llmConfigured
@@ -879,7 +1064,7 @@ export function OnboardingWizard() {
             <div className="cp-ob-card-head">
               <div className="cp-ob-pack-summary-pills">
                 <span className="cp-ob-step-tag">
-                  {text('Step 4 / 5 · 导入经历（可跳过）', 'Step 4 / 5 · Import Experience (Skippable)')}
+                  {text(`Step 4 / ${totalSteps} · 导入经历（可跳过）`, `Step 4 / ${totalSteps} · Import Experience (Skippable)`)}
                 </span>
                 <span className="cp-ob-step-tag">
                   {english ? activeIndustry.en_name : activeIndustry.zh_name}
@@ -959,7 +1144,9 @@ export function OnboardingWizard() {
 
             <div className="cp-ob-exp-box">
               <label className="cp-ob-section-label" htmlFor="cp-ob-exp-input">
-                {text('粘贴简历 / 项目经历摘要或代码仓库说明（可选）', 'Paste resume/project highlights or repo note (optional)')}
+                {repoScanEnabled
+                  ? text('粘贴简历 / 项目经历摘要或代码仓库说明（可选）', 'Paste resume/project highlights or repo note (optional)')
+                  : text('粘贴 Case 经历摘要或上传 PPTX / PDF 报告（支持 NDA 脱敏）', 'Paste case highlights or upload PPTX / PDF deck (with NDA redaction)')}
               </label>
               <textarea
                 id="cp-ob-exp-input"
@@ -967,12 +1154,50 @@ export function OnboardingWizard() {
                 rows={3}
                 value={experienceDraft}
                 onChange={(e) => setExperienceDraft(e.target.value)}
-                placeholder={text(
-                  '例如：主导 RAG 多路召回系统，PG halfvec 降内存 50%……（稍后也可在工作台上传 PDF 或绑定本地代码仓）',
-                  'e.g., Built multi-stage RAG retrieval pipeline with halfvec...',
-                )}
+                placeholder={
+                  repoScanEnabled
+                    ? text(
+                        '例如：主导 RAG 多路召回系统，PG halfvec 降内存 50%……（稍后也可在工作台上传 PDF 或绑定本地代码仓）',
+                        'e.g., Built multi-stage RAG retrieval pipeline with halfvec...',
+                      )
+                    : text(
+                        '例如：主导某头部零售客户渠道盈利诊断与定价策略（已隐去客户实名）……',
+                        'e.g., Led channel profitability & pricing turnaround for Client A...',
+                      )
+                }
               />
-              {experienceSaved && (
+              <div className="cp-ob-upload-row">
+                <input
+                  ref={obFileInputRef}
+                  type="file"
+                  hidden
+                  data-testid="cp-ob-file-input"
+                  accept=".pptx,.pdf,.docx,.md,.markdown,.txt"
+                  onChange={(e) => void handleStep4FilePick(e.target.files)}
+                />
+                <button
+                  type="button"
+                  className="cp-auth-secondary-btn"
+                  data-testid="cp-ob-upload-material"
+                  disabled={uploadingExperienceFile}
+                  onClick={() => obFileInputRef.current?.click()}
+                >
+                  <Icon name="folder" size={14} />
+                  <span>
+                    {uploadingExperienceFile
+                      ? text('正在解析…', 'Parsing…')
+                      : pptxRedactionEnabled
+                        ? text('上传 PPTX / PDF（上传前脱敏）', 'Upload PPTX / PDF (NDA Redaction)')
+                        : text('上传简历 PDF / DOCX / MD', 'Upload Resume PDF / DOCX / MD')}
+                  </span>
+                </button>
+                {experienceUploadStatus && (
+                  <span className="cp-ob-exp-saved" role="status">
+                    {experienceUploadStatus}
+                  </span>
+                )}
+              </div>
+              {experienceSaved && !experienceUploadStatus && (
                 <span className="cp-ob-exp-saved">
                   {text('已记录初始经历上下文', 'Experience note recorded')}
                 </span>
@@ -1084,18 +1309,24 @@ export function OnboardingWizard() {
               <button
                 type="button"
                 className="cp-auth-secondary-btn"
-                disabled={generatingPack}
+                disabled={generatingPack || finishing}
                 onClick={() => void handleStep4Next(true)}
               >
-                {text('跳过导入，进入连接设备', 'Skip import →')}
+                {repoScanEnabled
+                  ? text('跳过导入，进入连接设备', 'Skip import →')
+                  : text('跳过导入，直接开启首次诊断', 'Skip & start diagnosis')}
               </button>
               <button
                 type="button"
                 className="cp-ob-cta-btn"
-                disabled={generatingPack}
+                disabled={generatingPack || finishing}
                 onClick={() => void handleStep4Next(false)}
               >
-                {text('下一步：可选连接电脑 →', 'Next: Optional device setup →')}
+                {repoScanEnabled
+                  ? text('下一步：可选连接电脑 →', 'Next: Optional device setup →')
+                  : finishing
+                    ? text('正在进入首次诊断…', 'Launching diagnosis…')
+                    : text('完成并开启首次诊断 →', 'Finish & start diagnosis →')}
               </button>
             </>
           )}
@@ -1132,6 +1363,24 @@ export function OnboardingWizard() {
           )}
         </div>
       </footer>
+
+      <PrivacyRedactionModal
+        open={Boolean(pendingUploadFile)}
+        fileName={pendingUploadFile?.file.name ?? ''}
+        previewText={pendingUploadFile?.previewText ?? null}
+        isBinaryDeck={Boolean(pendingUploadFile?.isBinaryDeck)}
+        onCancel={() => {
+          setPendingUploadFile(null);
+          if (obFileInputRef.current) obFileInputRef.current.value = '';
+        }}
+        onConfirm={({ redactionMapJson, redactedText }) => {
+          const target = pendingUploadFile;
+          setPendingUploadFile(null);
+          if (target) {
+            void uploadExperienceFile(target.file, redactionMapJson, redactedText);
+          }
+        }}
+      />
     </div>
   );
 }

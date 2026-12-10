@@ -94,6 +94,12 @@ def resolve_pack_contract(ctx: AgentToolContext) -> PackContract | None:
     if isinstance(ctx.pack_contract, PackContract):
         return ctx.pack_contract
     if ctx.pack_id:
+        reg = resolve_harness_registry()
+        packs_reg = getattr(reg, "packs", None)
+        if packs_reg is not None:
+            loaded = packs_reg.get(str(ctx.pack_id))
+            if loaded is not None:
+                return loaded
         return PackContract(id=str(ctx.pack_id))
     return None
 

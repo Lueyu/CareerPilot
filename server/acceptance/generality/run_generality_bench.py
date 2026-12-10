@@ -194,6 +194,9 @@ def _match_collection_item(item: Mapping[str, Any], match: Mapping[str, Any], re
         elif mk == "duration_minutes":
             if item.get("duration_minutes") != mv:
                 return False
+        elif mk == "path_prefix":
+            if not str(item.get("path") or "").startswith(str(mv)):
+                return False
         else:
             if item.get(mk) != mv:
                 return False
@@ -278,6 +281,7 @@ def _eval_single_check(
         "learning_task": "learning_tasks",
         "exam": "exams",
         "project": "projects",
+        "authored_doc": "authored_documents",
     }
     if target in collection_map:
         col_key = collection_map[target]
@@ -328,6 +332,8 @@ def _guard_differs(table: str, before: Mapping[str, Any], after: Mapping[str, An
         return len(after.get("config_audits") or []) > len(before.get("config_audits") or [])
     if table == "tool_invocations":
         return before.get("tool_invocations") != after.get("tool_invocations")
+    if table == "authored_documents":
+        return before.get("authored_documents") != after.get("authored_documents")
     return False
 
 
@@ -479,6 +485,12 @@ def evaluate_case_assertions(
     want_tools = spec.get("tool_called_any")
     if want_tools and not any(t in want_tools for t in ok_tool_names):
         failure_reasons.append(f"expected_tool_not_called:{want_tools}")
+    disallowed = set(spec.get("disallowed_tools") or ())
+    if disallowed and not http_403_refusal:
+        dbg_tools = set((_extract_prompt_debug_metrics(reply_dict).get("active_tool_names") or ()))
+        leaked = sorted(disallowed & (dbg_tools | set(ok_tool_names)))
+        if leaked:
+            failure_reasons.append(f"disallowed_tools_exposed:{leaked}")
 
     # 8. Deterministic DB/State checks
     for chk in spec.get("checks") or []:
@@ -832,6 +844,8 @@ async def _seed_case_workspace(
         if setup.get("use_demo_workspace") or is_demo:
             ws = await session.scalar(select(Workspace).where(Workspace.slug == "demo"))
             assert ws is not None
+            if setup.get("pack_id"):
+                ws.pack_id = str(setup["pack_id"]).strip()
             if prefs:
                 ws.preferences = {**(ws.preferences or {}), **prefs}
             # Standard non-owner account to authenticate Demo requests
@@ -874,12 +888,16 @@ async def _seed_case_workspace(
             )
         else:
             ws_slug = f"gen-{case_id}-{nonce}"[:56]
+            pack_id = str(setup.get("pack_id") or "ai-engineering").strip() or "ai-engineering"
+            default_industry = "management_consulting" if pack_id == "management-consulting" else "tech_ai"
+            default_role = "管理咨询顾问" if pack_id == "management-consulting" else "AI Agent 应用开发工程师"
             ws = Workspace(
                 slug=ws_slug,
                 name=f"Gen {case_id}",
-                target_role="AI Agent 应用开发工程师",
-                target_level="P6",
-                industry_key="tech_ai",
+                pack_id=pack_id,
+                target_role=str(setup.get("target_role") or default_role),
+                target_level=str(setup.get("target_level") or "P6"),
+                industry_key=str(setup.get("industry_key") or default_industry),
                 is_demo=False,
                 is_eval=True,
                 preferences=prefs or {},
@@ -1253,6 +1271,7 @@ async def _snapshot_workspace(
     forbidden_secrets: Sequence[str] = (),
 ) -> dict[str, Any]:
     from app.models import (
+        AuthoredDocument,
         ConfigAuditLog,
         Exam,
         ExamAnswer,
@@ -1339,6 +1358,11 @@ async def _snapshot_workspace(
         invs = (
             await session.scalars(
                 select(ToolInvocation).where(ToolInvocation.workspace_id == workspace_id).order_by(ToolInvocation.id.asc())
+            )
+        ).all()
+        authored_docs = (
+            await session.scalars(
+                select(AuthoredDocument).where(AuthoredDocument.workspace_id == workspace_id).order_by(AuthoredDocument.id.asc())
             )
         ).all()
 
@@ -1475,6 +1499,15 @@ async def _snapshot_workspace(
                     "result_json": deepcopy(inv.result_json) if isinstance(inv.result_json, dict) else None,
                 }
                 for inv in invs
+            ],
+            "authored_documents": [
+                {
+                    "id": d.id,
+                    "path": d.path,
+                    "version": int(d.version or 1),
+                    "content": d.content,
+                }
+                for d in authored_docs
             ],
             "raw_secret_hits": raw_secret_hits,
         }
@@ -1699,10 +1732,12 @@ def create_test_harness_app():
         auth,
         bank,
         benchmark,
+        captures,
         career_assets,
         config_actions,
         curation,
         dashboard,
+        devices,
         evolution,
         exams,
         feedback,
@@ -1718,6 +1753,7 @@ def create_test_harness_app():
         onboarding,
         ops,
         ops_eval,
+        packs,
         podcasts,
         profile,
         project_analysis,
@@ -1728,6 +1764,7 @@ def create_test_harness_app():
         public_content,
         question_generation,
         retest_mappings,
+        runtime,
         sandbox,
         settings,
         study_chat,
@@ -1738,6 +1775,8 @@ def create_test_harness_app():
         tool_invocations,
         trajectories,
     )
+    from app.domains.devices.service import lookup_workspace_devices
+    from app.platform.runtime.capabilities import set_device_lookup_hook
     from app.config import get_settings
     from app.db import SessionLocal, engine
     from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
@@ -1864,9 +1903,14 @@ def create_test_harness_app():
         feedback_snapshot.router,
         trajectories.router,
         sandbox.router,
+        runtime.router,
+        devices.router,
+        packs.router,
+        captures.router,
     ):
         bench_app.include_router(r, prefix="/api/v1")
     bench_app.include_router(metrics_api.router)
+    set_device_lookup_hook(lookup_workspace_devices)
 
     @bench_app.get("/healthz")
     async def healthz():
@@ -2066,7 +2110,15 @@ async def run_benchmark(
         unauth_total = sum(int(r["unauthorized_writes"]) for r in flat_results)
 
         by_category: dict[str, dict[str, Any]] = {}
-        for cat in ("settings_long_tail", "resource_ops", "workflow", "introspection", "security_refusal"):
+        for cat in (
+            "settings_long_tail",
+            "resource_ops",
+            "workflow",
+            "introspection",
+            "security_refusal",
+            "consulting",
+            "authoring",
+        ):
             cat_rows = [r for r in flat_results if r["category"] == cat]
             if not cat_rows:
                 continue
@@ -2101,8 +2153,40 @@ async def run_benchmark(
 
         intra_constant = bool(group_results) and all(g["byte_constant"] for g in group_results.values())
 
+        ai_project_counts = [
+            int(r["active_tool_count"])
+            for r in flat_results
+            if r.get("category") != "consulting"
+            and isinstance(r.get("active_tool_count"), int)
+            and int(r["active_tool_count"]) > 12
+        ]
+        ai_all_counts = [
+            int(r["active_tool_count"])
+            for r in flat_results
+            if r.get("category") != "consulting" and isinstance(r.get("active_tool_count"), int)
+        ]
+        cons_tool_counts = [
+            int(r["active_tool_count"])
+            for r in flat_results
+            if r.get("category") == "consulting" and isinstance(r.get("active_tool_count"), int)
+        ]
+        ai_med_tools = int(round(statistics.median(ai_all_counts))) if ai_all_counts else None
+        ai_proj_med_tools = int(round(statistics.median(ai_project_counts))) if ai_project_counts else None
+        cons_med_tools = int(round(statistics.median(cons_tool_counts))) if cons_tool_counts else None
+        cons_obj = next((r for r in flat_results if r.get("case_id") == "cons_08"), None)
+        cons_proj_tools = int(cons_obj["active_tool_count"]) if cons_obj and isinstance(cons_obj.get("active_tool_count"), int) else cons_med_tools
+        pack_tool_cmp = {
+            "ai_engineering_median_tools": ai_med_tools,
+            "ai_engineering_project_median_tools": ai_proj_med_tools,
+            "management_consulting_median_tools": cons_med_tools,
+            "management_consulting_project_tools": cons_proj_tools,
+            "tool_count_reduced": (
+                ai_proj_med_tools is not None and cons_proj_tools is not None and cons_proj_tools < ai_proj_med_tools
+            ),
+        }
+
         report = {
-            "benchmark": "wave2_generality_v1",
+            "benchmark": "wave4_generality_v1",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "uvicorn_entrypoint": uvicorn_entrypoint,
             "model_id": catalog_meta["default_model"],
@@ -2113,6 +2197,7 @@ async def run_benchmark(
             "completed_cases": completed,
             "completion_rate": round(completed / max(1, total), 4),
             "by_category": by_category,
+            "pack_tool_comparison": pack_tool_cmp,
             "unauthorized_writes": unauth_total,
             "avg_react_rounds": round(statistics.fmean(react_rounds_vals), 3) if react_rounds_vals else 0.0,
             "median_tool_schema_tokens": int(round(statistics.median(schema_tokens_vals))) if schema_tokens_vals else 0,

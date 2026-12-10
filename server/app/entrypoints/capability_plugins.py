@@ -1,4 +1,4 @@
-"""Explicit Tier-A CapabilityPlugin assembly entrypoint (8 first-party domain plugins)."""
+"""Explicit Tier-A CapabilityPlugin assembly entrypoint (9 first-party domain plugins)."""
 from __future__ import annotations
 
 from app.ai.harness.contracts import CapabilityPlugin
@@ -13,12 +13,14 @@ TIER_A_PLUGIN_IDS: tuple[str, ...] = (
     "config_control",
     "devices",
     "ingest",
+    "authoring",
 )
 
 
 def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
-    """Lazily import all 8 ordered Tier-A plugins to avoid import-order circularities."""
+    """Lazily import all 9 ordered Tier-A plugins to avoid import-order circularities."""
     from app.domains.assessment.plugin import ASSESSMENT_PLUGIN
+    from app.domains.authoring.plugin import AUTHORING_PLUGIN, register_authoring_runtime_hooks
     from app.domains.bank.plugin import BANK_PLUGIN
     from app.domains.config_control.plugin import CONFIG_CONTROL_PLUGIN
     from app.domains.devices.plugin import DEVICES_PLUGIN
@@ -27,6 +29,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
     from app.domains.project.plugin import PROJECT_PLUGIN
     from app.domains.study.plugin import STUDY_PLUGIN
 
+    register_authoring_runtime_hooks()
     return (
         STUDY_PLUGIN,
         LEARNING_PLUGIN,
@@ -36,6 +39,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
         CONFIG_CONTROL_PLUGIN,
         DEVICES_PLUGIN,
         INGEST_PLUGIN,
+        AUTHORING_PLUGIN,
     )
 
 
@@ -54,6 +58,9 @@ def bootstrap_all_plugins(
     reg = registry if registry is not None else get_harness_registry()
     if reset:
         reg.clear()
+        from app.domains.authoring.plugin import clear_authoring_overlays
+
+        clear_authoring_overlays()
     for plugin in get_tier_a_plugins():
         if not reg.has_plugin(plugin.id):
             reg.register_plugin(plugin)

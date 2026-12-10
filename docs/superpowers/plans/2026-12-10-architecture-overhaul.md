@@ -1,7 +1,7 @@
 # InterviewBuddy 大重构架构规范与 `/teamwork` 执行计划（v2）
 
 > **代码基线**：`origin/dev` `ed772c6`（Wave 1 已经 PR #244 合入）
-> **设计规格**：[通用 Harness × 两级插件 × Local+Cloud 卡片上行](../specs/2026-12-10-generic-harness-and-plugin-packs-design.md)（本计划所有接口与命名以规格为准）
+> **设计规格**：[通用 Harness × 两级插件 × Local+Cloud 卡片上行](../specs/2026-12-10-generic-harness-and-plugin-packs-design.md) + [数字分身 × 双行业可插拔陪跑 × 语音模拟面（v2 定稿）](../specs/2026-12-11-digital-twin-and-voice-coach-design.md)（本计划所有接口与命名以两份规格为准）
 > **视觉基线**：[Figma · Blueprint II](https://www.figma.com/design/Ut32IePZNTwxDV80P2UdG0)（已在 Wave 1 后更新 Page 01/03/04 并新增 Page 05；Wave 4 前按 T1/T2 + 设备信箱微调 Page 01 并补离线状态条与 5 步 Onboarding）
 > **核心定位**：**有 Claude Code 式通用感的 AI 面试 Agent（社招王牌作品）+ 万物皆插件的开源引擎 + 2C2G 轻云端（手机刷题/听题 + 非技术岗零安装）× 本地 CLI 算力设备**
 > **v2 相对 v1 的变化**：① 新增 Wave 2「通用 Harness 内核」为全计划主轴；② NL 配置“留 2 砍 15+”改为“设置注册表 + 通用工具 + 策略引擎”；③ 拓扑收敛为 T1（云端+CLI，必注册）与 T2（完全自托管），用 `DEPLOYMENT_PROFILE` 取代 `APP_RUNTIME_MODE`，能力只由设备配对决定；④ 源码重活统一迁入 `packages/codekit/`，数据按“服务器唯一事实源（仅提炼物，300 MB 配额，播客进 OSS 30 天）+ CLI 设备重原件（SQLite + 文件目录）”分工，云端经 9 类设备任务信箱驱动本地；⑤ 新增链接一键导入（认证阶梯 + 浏览器插件 + 手机截图）、项目透彻度 × 分身上下文、MCP 拉满、作者层文件化、记忆编辑 + Dreaming（100 万 Token/人/晚）、声明式创造模式，计划定稿为 6 波。
@@ -207,7 +207,7 @@ flowchart TD
 #### Track W4-A · Pack 协议、加载器与 Composer 集成 + 技能收敛（Owner: Harness Architect Worker）
 - **文件归属**：新增 `server/app/ai/packs/`（`schema.py`、`loader.py`、`registry.py`、`resolver.py`，零 `domains` 导入）、`server/app/models/workspace.py`（`pack_id` + 幂等迁移）、`server/app/api/v1/packs.py`、`server/app/ai/harness/tools/toolset.py`、`server/app/domains/study/grill_engine.py`、`server/app/domains/bank/taxonomy.py`、`server/app/domains/study/builtin_skills.py`、`builtin_skills_v1.json`、`skill_directives/`、`web/src/interview/chat/builtinSkills.ts`、`SkillLauncherPopover.tsx`
 - **精确设计**：
-  1. Pack 目录契约：`pack.json`（元数据、`tracks`、`allowed_tools`、`workflows`、`pack_skills`、`settings_defaults`、`ui_capabilities`、`project_dimensions`）、`competencies.json`、`rubrics/`、`grill_trees/`、`skills/*.md`、`starter_bank.json`；启动 Pydantic v2 严格校验，坏包启动失败；`allowed_tools` 只能引用已注册的 Tier A 工具名。
+  1. Pack 目录契约：`pack.json`（元数据、`tracks`、`allowed_tools`、`workflows`、`pack_skills`、`settings_defaults`、`ui_capabilities`、`project_dimensions`、以及按 `2026-12-11-digital-twin-and-voice-coach-design.md` §5 新增的 `twin_coaching` 分身契约块）、`competencies.json`、`rubrics/`、`grill_trees/`、`coaching/delivery_habits.json`、`coaching/asr_hotwords.txt`、`skills/*.md`、`starter_bank.json`；启动 Pydantic v2 严格校验，坏包启动失败；`allowed_tools` 只能引用已注册的 Tier A 工具名。
   2. `toolset.compose` 增加 `pack.allowed_tools` 交集；技能索引 = Core 技能 + Pack 技能（Pack 可覆写 Core 技能指令）。
   3. `grill_engine.py` 改为读取 `grill_trees/*.json` 的阶段、追问目标、卡壳教学触发与复测判据，删除硬编码分支；`grill` 作为 `run_workflow("grill")` 暴露。
   4. 11 → 5 Core 技能：`/exam`（含考后失分复盘）、`/grill`、`/mianjing`、`/review`（合并 `/star` `/feynman` `/postmortem` `/drill`）、`/plan`；旧斜杠命令在解析层映射。
@@ -240,6 +240,10 @@ flowchart TD
   4. 截图：多图上传 → 视觉模型逐图提取 → 跨图去重合并 → 预览确认；Android PWA 注册 Share Target。
 - **单测**：`test_captures_api.py`（令牌 scope、体积上限、密钥二次扫描）、`test_screenshot_merge.py`（重叠截图去重）、`packages/extension/tests/`（无 `capture_id` 不抓取）。
 
+#### Track W4-F · 手机 3 分钟长说 + 前端分句流式 TTS + 语音通话舱 `VoiceCallPod`（Owner: Voice Coach Worker，按 `2026-12-11-digital-twin-and-voice-coach-design.md` §5 & §7.1–7.3, §7.7）
+- **文件归属**：修改 `server/app/platform/asr.py`（确定性热词同音/近音替换 `normalize_hotwords`）、`server/app/api/v1/audio.py`（新增 `POST /api/v1/audio/speech` 单句口语合成端点，复用 `platform/tts.py`）、`server/app/domains/study/plugin.py`（注册 `voice.daily_mock_limit` 设置，平台额度默认每日 2 场、BYOK/`self_hosted` 不限）、`packs/ai-engineering/coaching/`（5 条工程 `delivery_habits.json` + `asr_hotwords.txt`）、`packs/management-consulting/coaching/`（5 条咨询 `delivery_habits.json` + `asr_hotwords.txt` + 预制计分 Case Exhibit 与答案键）；前端修改 `web/src/interview/voice/useVoiceRecorder.ts`（`24kbps` 单声道 Opus，支持按住说与上滑锁定免提 180s）、新增 `web/src/interview/voice/useSentenceTts.ts`（基于现有 live snapshot 前端分句、口语清洗、双缓冲队列、≤150ms Barge-in 打断、3s 超时/`spend_fuse` 无缝降级 `window.speechSynthesis`）与 `web/src/interview/voice/VoiceCallPod.tsx`（`390px` 全屏通话舱：手势内解锁 `AudioContext`、压力档位语速联动、毛玻璃盲听字幕开关、舱内 Exhibit/代码卡悬浮投影、切后台/断网恢复、「我卡住了」按钮、「先看转写再发送」开关）；日常聊天消息气泡增加 `🔊 听口语要点` 点播按钮（默认静音）。
+- **单测**：`test_asr_hotwords.py`、`test_audio_speech_api.py`（含口语清洗与 `spend_fuse` 降级）、前端语音分句队列与打断单测。
+
 #### Wave 4 验收门禁
 - `packs/` Schema 校验测试；Pack 切换前后工具数与 Schema Token 对比；咨询工作区内 `code_*` 工具不下发；
 - 端到端（`1440px` + `390px`）：新建咨询工作区 → 上传脱敏测试 `.pptx` → `/case`、`/pei`、`/exam`（含失分复盘）、`/mianjing`、手机播客；**由咨询顾问本人试用一次并记录反馈**；
@@ -266,17 +270,17 @@ flowchart TD
 
 #### Track W5-B · 记忆 Dreaming（Owner: Memory Worker）
 - **文件归属**：新增 `server/app/ai/memory/long_term/dreaming.py`、`server/app/entrypoints/workers/dream_jobs.py`（接入 `project_worker` 认领循环）、`server/app/domains/learning/dream_report.py`；前端 `web/src/interview/chat/DreamReportCard.tsx`
-- **精确设计**（规格 §17）：空闲 ≥ 2 小时且当日未运行时入队；① 去重合并/NLI 冲突消解/衰减 ② 从当天会话与考试提炼薄弱点 → 记忆与复测任务提案 ③ 预生成明日复测题与播客稿 ④ 梦境晨报；全部改动经 `PolicyEngine`（`required` 时晨报批量审批卡）；不碰证据层；设置 `dreaming.enabled`（T1 云端默认 `false`、T2 自托管默认 `true`）、`dreaming.nightly_token_budget`（默认 1,000,000/人/晚；T1 云端开启须 BYOK），并受全站熔断约束。
-- **单测**：`test_dreaming.py`（预算触顶即停、`required` 下零直接写入、证据层零变化、同日幂等）。
+- **精确设计**（规格 §17 + `2026-12-11-digital-twin-and-voice-coach-design.md` §6.6–6.7）：空闲 ≥ 2 小时且当日未运行时入队；① 去重合并/NLI 冲突消解/衰减 ② 从当天会话与考试提炼薄弱点 → 记忆与复测任务提案 ③ 归纳用户高效理解结构更新工作区 `agent.md` 的 `## 对内讲解风格`（固定双区块、每区 ≤8 条去重覆盖，不降级 `## 对外考场标尺`，走 `T1` 审计附撤销）并维护 `delivery_habit` 有机会场次干净计数 ④ 预生成明日复测题与播客稿 ⑤ 梦境晨报；全部改动经 `PolicyEngine`；不碰证据层；设置 `dreaming.enabled`（T1 云端默认 `false`、T2 自托管默认 `true`）、`dreaming.nightly_token_budget`（默认 1,000,000/人/晚；T1 云端开启须 BYOK），并受全站熔断约束。
+- **单测**：`test_dreaming.py`（预算触顶即停、`required` 下零直接写入、证据层零变化、同日幂等、`agent.md` 双区块长度上限与去重）。
 
-#### Track W5-C · 分身上下文（Owner: Context & Knowledge Worker，与 W5-B 并行，档案卡刷新接口与 W5-B 约定）
-- **文件归属**：新增 `server/app/models/knowledge_link.py` + `server/migrations/<date>_knowledge_links.sql`、`server/app/domains/learning/knowledge_links.py`、`server/app/domains/learning/profile_card.py`、`server/app/domains/project/intake_workflow.py`（注册 `project_intake` 工作流）、`server/app/domains/project/narratives.py`（讲述稿与答案库）、`server/app/ai/harness/context/auto_recall.py`；修改 `server/app/domains/study/chat/prompt_composer.py`、`server/app/ai/rag/pipeline.py`（关联一跳扩展）
-- **精确设计**（规格 §20.2–§20.6）：
-  1. `knowledge_links` 表与 6 种关系；项目分析/资料导入/考试拷打/Dreaming 写入关联；`search_knowledge` 语义召回后沿关联扩展一跳（本地资料集合仅按需经 `knowledge.search` 查询，不塞入每轮自动召回）。
-  2. 反向访谈：读取 W3-B 缺口清单，每轮约 5 题，回答以 `user_statement` 挂到维度并重算完整度与可答率。
-  3. 四层上下文：个人档案卡进稳定前缀（≤ 2k Token，仅在 Dreaming 或用户确认后刷新，新会话生效）；会话工作集与每轮自动召回（3–5 条、~1k Token、带 provenance 标签）进尾部。
-  4. 讲述稿（1/3/10 分钟）与 30 题参考答案（逐条附证据），练习评分回流记忆与计划。
-- **单测**：`test_knowledge_links.py`、`test_profile_card_budget.py`（超预算裁剪、会话内不变）、`test_auto_recall.py`（provenance 标签、条数与 Token 上限）、`test_project_intake.py`。
+#### Track W5-C · 分身上下文 + M1 懂我 + M2 30 分钟语音模拟面 + M3 考后复盘（Owner: Context, Twin & Mock Worker，与 W5-B 并行，严格按 `2026-12-11-digital-twin-and-voice-coach-design.md` §6–§11）
+- **文件归属**：新增 `server/app/models/knowledge_link.py` + `server/migrations/<date>_knowledge_links.sql`、`server/app/domains/learning/knowledge_links.py`、`server/app/domains/learning/profile_card.py`、`server/app/domains/learning/delivery_habits.py`、`server/app/domains/project/intake_workflow.py`（注册 `project_intake` 工作流与 15 分钟冷启动建档）、`server/app/domains/project/debrief_workflow.py`（注册 `interview_debrief` 考后复盘工作流：逐字稿脱敏导入 + 3 分钟语音速记 → 角色对齐互换 → 🟢/🟡 `Missed Flex`/🔴 三色对账 → 回流面经库与 `RETEST`）、`server/app/domains/project/narratives.py`（讲述稿与答案库）、`server/app/ai/harness/context/auto_recall.py`；扩展 `server/app/ai/harness/workflow/mock_graph.py` & `session_mode.py` & `server/app/models/exam.py`（`Exam.KIND_VOICE_MOCK = "voice_mock"`，30 分钟弹性模拟面场控：`probe_deeper|bottom_reached|move_on` 语义信号 + Python 时间预算推进 + 单题上限 6 + 全场 ≥8 问 + 尾部挂钟指令 + 「我卡住了」降级 `ASSISTED` + 标尺母题交卷 `TRANSCRIPT_CONFIRMED` 后经 `rubric_judge` 计分并产出异步战报）；修改 `server/app/domains/study/chat/prompt_composer.py`（四块底牌卡锁入 `messages[0]` + 双态教练契约 + `session.coach_feedback` 频控开关）、`server/app/ai/rag/pipeline.py`（关联一跳扩展）；前端新增 `web/src/interview/settings/TwinProfile.tsx`（`/settings/twin`「分身眼中的你」来源透明与一键纠偏页）、`web/src/interview/chat/CoachRetakeCard.tsx`（改口重练卡 + 60s 遮稿重说 + 消息旁「帮我改口重练」入口）、`web/src/interview/chat/JdBattlegroundCard.tsx`（JD 攻防沙盘卡 P1）
+- **精确设计**（规格 §20.2–§20.6 & 分身语音规格 §6–§8）：
+  1. **M1 懂我（P0）**：15 分钟冷启动建档（空字段显式提示不编造）；四块底牌卡（≤1,200 tokens，会话内锁定不变：求职靶心含活跃 JD Top 3、项目底牌含已知局限、`SkillState` 强弱项与最近 3 次失分点、盯防表达病灶 ≤2 条）；`/settings/twin` 逐条展示 provenance 并支持 `T1` 纠偏与编辑 `agent.md`；免口令双态契约（请教知识时拿用户项目举例并主动点出项目局限与优化点、不弹重练卡；演练作答时防穿帮 + `coach_retake_card`，无当轮原话不渲染表达栏，主动弹卡 ≤3 张/会话）；`delivery_habit` 按「有机会场次」晋升（≥2）与销项（连续 3 次未犯）；`agent.md` 双轨沟通进化（对内讲解舒适区 vs 对外考场目标职级专业度，T1 撤销）。
+  2. **M2 30 分钟语音模拟面与战报（P0/P1）**：`jd_battleground_card`（P1）一键进 `VoiceCallPod`；`StudySession(active_mode="voice_mock")` 承载全量对话与定制深挖，关联只含已审标尺母题（咨询 Case 须引用预制 Exhibit 与答案键）的 `Exam(kind="voice_mock")`，`rubric_judge` 零修改；交卷对标尺题过 `TRANSCRIPT_CONFIRMED` 确认热词替换，未用「我卡住了」的首答更新 `SkillState`；异步生成战报（JD 匹配度、标尺得分、表达病灶统计、90s 本人证据嘴替稿、实测成本、一键排入 `LearningTask` + 1/3/7d `RETEST`）。
+  3. **M3 考后复盘舱（P1）**：逐字稿经浏览器 `privacyRedactor.ts` 脱敏确认后导入（或 3 分钟考后语音速记），服务器零原始长音频落盘；角色对齐 + 三色对账（重点抓 `🟡 Missed Flex` 证据中有但考场未讲的亮点并附证据链接与 90s 嘴替稿）+ `PolicyDecisionCard` 批量回流。
+  4. `knowledge_links` 表与 6 种关系、`project_intake` 反向访谈至可答率 ≥90%、讲述稿（1/3/10 分钟）与 30 题参考答案照常完整交付。
+- **单测**：`test_knowledge_links.py`、`test_profile_card_budget.py`、`test_auto_recall.py`、`test_project_intake.py`、`test_delivery_habits_lifecycle.py`（3 次无关闲聊不销项、3 次有机会场次未犯销项）、`test_voice_mock_director.py`（单题追问 ≥5 层与 6 层硬顶、「我卡住了」降级 `ASSISTED`、`messages[0]` SHA-256 恒定）、`test_interview_debrief.py`（Missed Flex 证据绑定）。
 
 #### Wave 5 验收门禁
 - 在 Claude Code 中接入本地 stdio MCP：用自然语言完成“拷打我这个仓库并把薄弱点加进明天计划”，计划写入触发审批且只能在产品侧批准；技能以斜杠命令出现；

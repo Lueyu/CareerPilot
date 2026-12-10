@@ -414,6 +414,17 @@ export interface ToolProposalDiffField {
   after: string;
 }
 
+export interface ToolProposalFileDiff {
+  file_path: string;
+  resource_kind?: "skill" | "pack" | "profile_doc" | string;
+  op?: "create" | "update" | string;
+  before?: string | null;
+  after: string;
+  before_version?: number | null;
+  after_version?: number | null;
+  truncated?: boolean;
+}
+
 export interface ClientEffect {
   type:
     | "refresh_context"
@@ -494,6 +505,8 @@ export interface ConfigCardPayload {
   approval_channel?: "web" | string | null;
   confirm_phrase?: string | null;
   diff_fields?: ToolProposalDiffField[];
+  file_path?: string | null;
+  file_diff?: ToolProposalFileDiff | null;
   ui_navigate?: string | null;
   secret_field?: "llm_api_key" | "asr_credentials" | "github_pat" | string | null;
   invocation_id?: number | null;
@@ -538,6 +551,8 @@ export interface ToolProposalBlock {
   summary: string;
   preview_fields?: ToolProposalPreviewField[];
   diff_fields?: ToolProposalDiffField[];
+  file_path?: string | null;
+  file_diff?: ToolProposalFileDiff | null;
   risk_tier?: "T1" | "T2" | "T3" | string;
   required_role?: "owner" | string | null;
   confirm_phrase?: string | null;

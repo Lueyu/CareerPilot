@@ -180,7 +180,18 @@ def push_profile(
             )
             raise ProfileConflictError(rel, base_ver, actual_ver, diff=diff)
         resp.raise_for_status()
-        new_ver = int(resp.json().get("version") or (base_ver + 1))
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code == 202 or payload.get("status") == "pending_approval":
+            pushed.append(
+                {
+                    "path": rel,
+                    "status": "pending_approval",
+                    "invocation_id": payload.get("invocation_id"),
+                    "pending_version": payload.get("pending_version", base_ver + 1),
+                }
+            )
+            continue
+        new_ver = int(payload.get("version") or (base_ver + 1))
         versions[rel] = new_ver
         pushed.append({"path": rel, "version": new_ver})
 

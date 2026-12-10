@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import {
+  normalizePackCatalogResponse,
+  resolveActivePack,
+  type PackUiCapabilities,
+} from "../../api/auth";
 import { api, type ExamHistoryPage, type ExamsData } from "../../api/client";
 import type { ProjectProfile, ProjectRecord } from "../../lib/questionWorkshop";
+import {
+  buildRedactedTextFile,
+  isPlainTextUploadFile,
+  serializeRedactionMap,
+} from "../../lib/privacyRedactor";
+import { PrivacyRedactionModal } from "../kit/PrivacyRedactionModal";
 import { UnifiedProse } from "../kit/UnifiedProse";
 import KnowledgeBaseWorkspace from "./KnowledgeBaseWorkspace";
 import Podcasts from "./Podcasts";
@@ -166,10 +177,22 @@ function projectSourceBadge(project: EnrichedProject): string {
   return "项目档案";
 }
 
-export function Projects() {
+export function Projects({
+  packCapabilities,
+}: {
+  packCapabilities?: Partial<PackUiCapabilities>;
+} = {}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
-  const [ingestTab, setIngestTab] = useState<"url" | "paste">("url");
+  const [ingestTab, setIngestTab] = useState<"url" | "paste">(() =>
+    packCapabilities?.repo_scan === false ? "paste" : "url",
+  );
+  const [resolvedPackCaps, setResolvedPackCaps] = useState<PackUiCapabilities | null>(null);
+  const [pendingRedaction, setPendingRedaction] = useState<{
+    file: File;
+    previewText: string | null;
+    isBinaryDeck: boolean;
+  } | null>(null);
   const [scanUrl, setScanUrl] = useState("");
   const [scanConsent, setScanConsent] = useState(false);
   const [pastePlatform, setPastePlatform] = useState("pasted_text");
@@ -189,6 +212,51 @@ export function Projects() {
   const scanAction = useAction();
   const cardAction = useAction();
   const resource = useRead<Items<EnrichedProject>>("/projects");
+
+  useEffect(() => {
+    let active = true;
+    async function loadPackCapabilities() {
+      const [packsRaw, obRaw] = await Promise.all([
+        api.get("/packs").catch(() => null),
+        api.get("/onboarding/state").catch(() => null),
+      ]);
+      if (!active) return;
+      const catalog = normalizePackCatalogResponse(packsRaw);
+      const wsInfo =
+        obRaw && typeof obRaw === "object" && obRaw.workspace && typeof obRaw.workspace === "object"
+          ? (obRaw.workspace as Record<string, unknown>)
+          : {};
+      const matched = resolveActivePack(catalog.packs, {
+        packId: typeof wsInfo.pack_id === "string" ? wsInfo.pack_id : null,
+        activePackId: catalog.activePackId,
+        industryKey: typeof wsInfo.industry_key === "string" ? wsInfo.industry_key : null,
+        showRepoConnector:
+          typeof wsInfo.show_repo_connector === "boolean" ? wsInfo.show_repo_connector : null,
+      });
+      setResolvedPackCaps(matched.ui_capabilities);
+      if (matched.ui_capabilities.repo_scan === false) {
+        setIngestTab("paste");
+      }
+    }
+    void loadPackCapabilities();
+    const onPackChanged = () => {
+      void loadPackCapabilities();
+    };
+    window.addEventListener("interview-pack-changed", onPackChanged);
+    window.addEventListener("interview-context-changed", onPackChanged);
+    return () => {
+      active = false;
+      window.removeEventListener("interview-pack-changed", onPackChanged);
+      window.removeEventListener("interview-context-changed", onPackChanged);
+    };
+  }, []);
+
+  const repoScanEnabled =
+    packCapabilities?.repo_scan ?? resolvedPackCaps?.repo_scan ?? true;
+  const pptxRedactionEnabled =
+    packCapabilities?.pptx_redaction ?? resolvedPackCaps?.pptx_redaction ?? false;
+  const caseExhibitEnabled =
+    packCapabilities?.case_exhibit ?? resolvedPackCaps?.case_exhibit ?? false;
 
   const hasActiveDeepScan = (resource.data?.items ?? []).some((item) =>
     isAutopilotRunActive(item.autopilot?.latest_run?.status),
@@ -286,15 +354,24 @@ export function Projects() {
     });
   }
 
-  function handleEphemeralUpload(fileList: FileList | null) {
-    const file = fileList?.[0];
-    if (!file || scanAction.busy) return;
+  function performEphemeralUpload(
+    file: File,
+    redactionMapJson: string,
+    redactedText?: string,
+  ) {
+    const payloadFile =
+      redactedText !== undefined && isPlainTextUploadFile(file)
+        ? buildRedactedTextFile(file, redactedText)
+        : file;
     setScanWarning("");
     setScanStatus(`正在内存流瞬时分析「${file.name}」，不落盘原文件…`);
     void scanAction.run(async () => {
       try {
         const form = new FormData();
-        form.append("file", file);
+        form.append("file", payloadFile);
+        if (redactionMapJson && redactionMapJson !== "[]") {
+          form.append("redaction_map", redactionMapJson);
+        }
         const res = await api.upload<ProjectScanResponse>("/projects/scan-ephemeral-upload", form);
         const memCount = res.memories_updated?.length ?? 0;
         const count = res.projects?.length || (res.project ? 1 : 0);
@@ -311,6 +388,27 @@ export function Projects() {
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     });
+  }
+
+  function handleEphemeralUpload(fileList: FileList | null) {
+    const file = fileList?.[0];
+    if (!file || scanAction.busy) return;
+    if (pptxRedactionEnabled) {
+      if (isPlainTextUploadFile(file)) {
+        void file
+          .text()
+          .then((txt) => {
+            setPendingRedaction({ file, previewText: txt, isBinaryDeck: false });
+          })
+          .catch(() => {
+            setPendingRedaction({ file, previewText: null, isBinaryDeck: true });
+          });
+      } else {
+        setPendingRedaction({ file, previewText: null, isBinaryDeck: true });
+      }
+      return;
+    }
+    performEphemeralUpload(file, serializeRedactionMap([]));
   }
 
   function handleResync(project: EnrichedProject) {
@@ -370,13 +468,17 @@ export function Projects() {
   return (
     <>
       <PageTitle
-        title="经历与项目库"
-        intro="告别繁琐手工表单：粘贴在线链接或拖入本地简历/代码包，AI 自动提炼项目档案并同步长期记忆。"
+        title={repoScanEnabled ? "经历与项目库" : "商业案例与经历库"}
+        intro={
+          repoScanEnabled
+            ? "告别繁琐手工表单：粘贴在线链接或拖入本地简历/代码包，AI 自动提炼项目档案并同步长期记忆。"
+            : "专为管理咨询与战略分析打造：支持 PPTX / PDF 上传前 NDA 脱敏与零落盘内存解析，自动沉淀案例维度与个人经历。"
+        }
       />
 
       <section className="ial-panel cp-proj-ingest-panel" aria-label="AI 扫描与本地零落盘分析区">
         <div className="cp-proj-ingest-grid">
-          {ingestTab === "url" ? (
+          {repoScanEnabled && ingestTab === "url" ? (
             <form className="cp-proj-url-box" onSubmit={handleUrlScan}>
               <div className="cp-proj-box-head">
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -443,16 +545,18 @@ export function Projects() {
             <div className="cp-proj-url-box" data-testid="project-paste-box">
               <div className="cp-proj-box-head">
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <h3>粘贴经历文本导入</h3>
-                  <button
-                    type="button"
-                    className="ial-button"
-                    data-testid="project-switch-url-tab"
-                    onClick={() => setIngestTab("url")}
-                    style={{ fontSize: 12, padding: "2px 8px" }}
-                  >
-                    返回链接扫描
-                  </button>
+                  <h3>{repoScanEnabled ? "粘贴经历文本导入" : "粘贴 Case / 咨询经历导入"}</h3>
+                  {repoScanEnabled && (
+                    <button
+                      type="button"
+                      className="ial-button"
+                      data-testid="project-switch-url-tab"
+                      onClick={() => setIngestTab("url")}
+                      style={{ fontSize: 12, padding: "2px 8px" }}
+                    >
+                      返回链接扫描
+                    </button>
+                  )}
                 </div>
                 <select
                   aria-label="经历来源平台"
@@ -469,13 +573,19 @@ export function Projects() {
                 </select>
               </div>
               <p className="cp-proj-box-desc">
-                直接复制 LinkedIn、Boss直聘、猎聘、脉脉、拉勾、智联、前程无忧或简历中的项目段落，自动提取技术栈、量化指标并支持一次拆分多个项目。
+                {repoScanEnabled
+                  ? "直接复制 LinkedIn、Boss直聘、猎聘、脉脉、拉勾、智联、前程无忧或简历中的项目段落，自动提取技术栈、量化指标并支持一次拆分多个项目。"
+                  : "直接粘贴已隐去客户实名的商业分析/咨询项目经历，自动提炼问题定义、假设树、关键发现与量化成果。"}
               </p>
               <textarea
                 rows={4}
                 aria-label="项目或简历经历文本"
                 data-testid="project-paste-textarea"
-                placeholder="粘贴 1~6 段项目经历（例如：1. 智能客服 Agent 平台 ... 2. 实时风控网关 ...），至少 20 字"
+                placeholder={
+                  repoScanEnabled
+                    ? "粘贴 1~6 段项目经历（例如：1. 智能客服 Agent 平台 ... 2. 实时风控网关 ...），至少 20 字"
+                    : "粘贴 1~6 段咨询 Case 或战略分析经历（例如：1. 某头部消费品客户A渠道盈利诊断 ...），至少 20 字"
+                }
                 value={pasteText}
                 disabled={scanAction.busy}
                 onChange={(event) => setPasteText(event.target.value)}
@@ -525,19 +635,25 @@ export function Projects() {
               hidden
               data-testid="project-ephemeral-file"
               aria-label="选择本地简历或项目压缩包"
-              accept=".pdf,.docx,.html,.htm,.md,.markdown,.txt,.json,.zip"
+              accept=".pptx,.pdf,.docx,.html,.htm,.md,.markdown,.txt,.json,.zip"
               onChange={(event) => handleEphemeralUpload(event.target.files)}
             />
             <div className="cp-proj-drop-title">
               {scanAction.busy
                 ? "正在内存流瞬时分析文件…"
-                : "拖拽 LinkedIn/招聘站导出简历 或 项目 .zip 到此处上传"}
+                : pptxRedactionEnabled
+                  ? "拖拽 Case PPTX / PDF / 简历到此处（上传前可配置 NDA 脱敏）"
+                  : "拖拽 LinkedIn/招聘站导出简历 或 项目 .zip 到此处上传"}
             </div>
             <p className="cp-proj-drop-formats">
-              支持 PDF · DOCX · HTML · JSON Resume · Markdown · .zip（简历支持自动拆分多项目）
+              {pptxRedactionEnabled
+                ? "支持 PPTX（含演讲者备注）· PDF · DOCX · Markdown · TXT · 支持敏感词替换映射"
+                : "支持 PPTX · PDF · DOCX · HTML · JSON Resume · Markdown · .zip（简历支持自动拆分多项目）"}
             </p>
             <div className="cp-privacy-badge" data-testid="ephemeral-privacy-badge">
-              🔒 仅在内存流瞬时分析并提炼项目与长期记忆，绝不存储用户原文件
+              {pptxRedactionEnabled
+                ? "🛡️ 支持浏览器自定义客户名/金额替换对，服务端纯内存解析与擦除，原文件零落盘"
+                : "🔒 仅在内存流瞬时分析并提炼项目与长期记忆，绝不存储用户原文件"}
             </div>
           </div>
         </div>
@@ -701,7 +817,7 @@ export function Projects() {
                         </p>
                       )}
 
-                      {(() => {
+                      {repoScanEnabled && (() => {
                         const ap = project.autopilot;
                         const run = ap?.latest_run;
                         const activeRun = isAutopilotRunActive(run?.status);
@@ -804,19 +920,27 @@ export function Projects() {
                         >
                           在聊天中深挖 (/grill)
                         </ButtonLink>
-                        {(project.autopilot?.latest_valid_report ||
-                          project.autopilot?.latest_run ||
-                          /github\.com|gitcode\.com/i.test(url)) && (
-                          <button
-                            type="button"
-                            className="ial-button"
-                            data-testid={`project-deep-report-${project.id}`}
-                            onClick={() => setReportDrawerProject(project)}
+                        {caseExhibitEnabled && (
+                          <ButtonLink
+                            to={chatPromptLink(`/case ${project.name}`, { projectId: project.id })}
                           >
-                            📄 深度架构报告
-                          </button>
+                            案例推演 (/case)
+                          </ButtonLink>
                         )}
-                        {url && (
+                        {repoScanEnabled &&
+                          (project.autopilot?.latest_valid_report ||
+                            project.autopilot?.latest_run ||
+                            /github\.com|gitcode\.com/i.test(url)) && (
+                            <button
+                              type="button"
+                              className="ial-button"
+                              data-testid={`project-deep-report-${project.id}`}
+                              onClick={() => setReportDrawerProject(project)}
+                            >
+                              📄 深度架构报告
+                            </button>
+                          )}
+                        {repoScanEnabled && url && (
                           <button
                             type="button"
                             className="ial-button"
@@ -906,6 +1030,24 @@ export function Projects() {
           </div>
         )}
       </section>
+
+      <PrivacyRedactionModal
+        open={Boolean(pendingRedaction)}
+        fileName={pendingRedaction?.file.name ?? ""}
+        previewText={pendingRedaction?.previewText ?? null}
+        isBinaryDeck={Boolean(pendingRedaction?.isBinaryDeck)}
+        onCancel={() => {
+          setPendingRedaction(null);
+          if (fileInputRef.current) fileInputRef.current.value = "";
+        }}
+        onConfirm={({ redactionMapJson, redactedText }) => {
+          const target = pendingRedaction;
+          setPendingRedaction(null);
+          if (target) {
+            performEphemeralUpload(target.file, redactionMapJson, redactedText);
+          }
+        }}
+      />
     </>
   );
 }

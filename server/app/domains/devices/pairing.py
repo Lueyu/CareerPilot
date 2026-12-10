@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 import secrets
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -16,6 +16,8 @@ from app.models.device import Device, DevicePairingCode, DeviceTask
 from app.platform.auth.security import auth_digest
 
 DEVICE_TOKEN_PREFIX = "ib_dev_"
+CAPTURE_WRITE_SCOPE = "capture:write"
+EXTENSION_DEVICE_SCOPES: tuple[str, ...] = (CAPTURE_WRITE_SCOPE,)
 BASE_DEVICE_SCOPES: tuple[str, ...] = ("tasks:pull", "tasks:report", "cards:write", "profile:write")
 BYOK_READ_SCOPE = "byok:read"
 PAIRING_TTL_MINUTES = 10
@@ -157,6 +159,7 @@ async def complete_pairing(
     capabilities: Sequence[str] = (),
     repos: Sequence[Mapping[str, Any]] = (),
     client_key: str = "default",
+    client_type: Literal["cli", "extension"] = "cli",
 ) -> dict[str, Any]:
     now = utcnow()
     await _check_pair_throttle(session, client_key, now=now)
@@ -179,19 +182,32 @@ async def complete_pairing(
 
     raw_token = f"{DEVICE_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     clean_caps = sorted({str(c).strip()[:64] for c in capabilities if str(c).strip()})[:32]
-    if "codekit" not in clean_caps:
-        clean_caps.insert(0, "codekit")
-    scopes = list(pair_row.scopes_json or BASE_DEVICE_SCOPES)
+    if client_type == "extension":
+        if "browser_extension" not in clean_caps:
+            clean_caps.insert(0, "browser_extension")
+        # Browser extensions receive capture:write ONLY — never byok:read or tasks:pull.
+        scopes = list(EXTENSION_DEVICE_SCOPES)
+        byok_consented = False
+        cleaned_repos: list[dict[str, Any]] = []
+        default_name = "Browser Extension"
+    else:
+        if "codekit" not in clean_caps:
+            clean_caps.insert(0, "codekit")
+        scopes = list(pair_row.scopes_json or BASE_DEVICE_SCOPES)
+        byok_consented = bool(pair_row.byok_sync_consented and BYOK_READ_SCOPE in scopes)
+        cleaned_repos = _clean_repos(repos)
+        default_name = "Local Device"
+
     device = Device(
         account_id=pair_row.account_id,
         workspace_id=pair_row.workspace_id,
-        name=(device_name or "Local Device").strip()[:120] or "Local Device",
+        name=(device_name or default_name).strip()[:120] or default_name,
         token_hash=_device_token_digest(raw_token),
         token_prefix=raw_token[:14],
         scopes_json=scopes,
         capabilities_json=clean_caps,
-        repos_json=_clean_repos(repos),
-        byok_sync_consented=bool(pair_row.byok_sync_consented and BYOK_READ_SCOPE in scopes),
+        repos_json=cleaned_repos,
+        byok_sync_consented=byok_consented,
         last_seen_at=now,
     )
     session.add(device)
@@ -204,6 +220,7 @@ async def complete_pairing(
         "workspace_id": device.workspace_id,
         "account_id": device.account_id,
         "name": device.name,
+        "client_type": client_type,
         "device_token": raw_token,
         "scopes": scopes,
         "capabilities": clean_caps,
@@ -337,7 +354,8 @@ async def lookup_workspace_devices(
         stmt = stmt.where(Device.workspace_id == workspace_id)
     elif account_id is not None:
         stmt = stmt.where(Device.account_id == account_id)
-    rows = (await session.scalars(stmt.order_by(Device.id.asc()))).all()
+    all_rows = (await session.scalars(stmt.order_by(Device.id.asc()))).all()
+    rows = [d for d in all_rows if set(d.scopes_json or ()) != {CAPTURE_WRITE_SCOPE}]
     now = utcnow()
     paired = tuple(str(d.id) for d in rows)
     online = tuple(str(d.id) for d in rows if is_device_online(d, now=now))
@@ -354,8 +372,10 @@ async def lookup_workspace_devices(
 __all__ = [
     "BASE_DEVICE_SCOPES",
     "BYOK_READ_SCOPE",
+    "CAPTURE_WRITE_SCOPE",
     "DEVICE_ONLINE_WINDOW_SECONDS",
     "DEVICE_TOKEN_PREFIX",
+    "EXTENSION_DEVICE_SCOPES",
     "PAIRING_TTL_MINUTES",
     "authenticate_device_token",
     "complete_pairing",

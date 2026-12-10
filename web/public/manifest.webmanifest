@@ -1,0 +1,26 @@
+{
+  "name": "InterviewBuddy · 职业进阶平台",
+  "short_name": "InterviewBuddy",
+  "description": "证据驱动的个人职业进阶与面试备考平台：管理目标岗位、私有题库、学习记录与项目经历。",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0a0f1a",
+  "background_color": "#0a0f1a",
+  "share_target": {
+    "action": "/chat?share_capture=1",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "images",
+          "accept": ["image/*"]
+        }
+      ]
+    }
+  }
+}

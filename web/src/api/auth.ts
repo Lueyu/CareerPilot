@@ -192,6 +192,7 @@ export interface OnboardingStatePayload {
     id: number;
     slug: string;
     name: string;
+    pack_id?: string;
     industry_key?: string;
     default_practical_format?: 'code' | 'case_proposal';
     show_repo_connector?: boolean;
@@ -382,12 +383,15 @@ export const authApi = {
       | 'replay_tour'
       | 'reset_all';
     industry_key?: string;
+    pack_id?: string;
+    track_id?: string;
     target_role?: string;
     target_level?: string;
     custom_level_label?: string | null;
     jd_excerpt?: string | null;
     focus_domains?: string[];
   }) => authJson<OnboardingStatePayload>('/onboarding/state', { method: 'PATCH', body: JSON.stringify(body) }),
+  packs: () => fetchDomainPacksCatalog(),
   starterPack: () => authJson<StarterPackPayload>('/onboarding/starter-pack'),
   generateStarterPack: (body: { count?: number; force?: boolean } = {}) =>
     authJson<StarterPackPayload>('/onboarding/starter-pack/generate', {
@@ -422,3 +426,381 @@ export const authApi = {
       body: JSON.stringify(body),
     }),
 };
+
+export interface PackUiCapabilities {
+  code_ide: boolean;
+  repo_scan: boolean;
+  docker_sandbox: boolean;
+  sandbox?: boolean;
+  case_exhibit: boolean;
+  pptx_redaction: boolean;
+  voice_asr: boolean;
+  online_podcast: boolean;
+}
+
+export interface PackTrackItem {
+  id: string;
+  name: string;
+  zh_name?: string;
+  en_name?: string;
+  description?: string;
+  zh_desc?: string;
+  en_desc?: string;
+  role_suggestions?: IndustryRoleSuggestion[];
+  focus_directions?: string[];
+}
+
+export interface DomainPackItem {
+  id: string;
+  name: string;
+  zh_name?: string;
+  en_name?: string;
+  description?: string;
+  zh_desc?: string;
+  en_desc?: string;
+  industry_key: string;
+  legacy_industry_aliases?: string[];
+  default_practical_format: 'code' | 'case_proposal';
+  is_default?: boolean;
+  tracks: PackTrackItem[];
+  workflows?: string[];
+  pack_skills?: string[];
+  project_dimensions?: string[];
+  ui_capabilities: PackUiCapabilities;
+}
+
+export interface PacksCatalogResult {
+  packs: DomainPackItem[];
+  activePackId: string | null;
+  fromApi: boolean;
+}
+
+export const FALLBACK_DOMAIN_PACKS: ReadonlyArray<DomainPackItem> = [
+  {
+    id: 'ai-engineering',
+    name: 'AI 工程与系统研发',
+    zh_name: '互联网技术 / AI',
+    en_name: 'Tech & AI Engineering',
+    zh_desc: '后端、全栈、AI Agent、大模型应用、数据与算法研发',
+    en_desc: 'Backend, Full-stack, AI Agent, LLM apps, Data & ML',
+    industry_key: 'tech_ai',
+    legacy_industry_aliases: ['general'],
+    default_practical_format: 'code',
+    is_default: true,
+    tracks: [
+      {
+        id: 'ai_agent',
+        name: 'AI Agent 应用开发工程师',
+        zh_name: 'AI Agent 应用开发工程师',
+        en_name: 'AI Agent Application Engineer',
+        focus_directions: ['Agent 编排与工具调用', 'RAG 与知识检索架构', '评估体系与线上可观测'],
+      },
+      {
+        id: 'backend_distributed',
+        name: '后端 / 分布式系统工程师',
+        zh_name: '后端 / 分布式系统工程师',
+        en_name: 'Backend & Distributed Systems Engineer',
+        focus_directions: ['系统架构与高并发设计', '核心代码实现与工程质量', '生产稳定性与故障排障'],
+      },
+      {
+        id: 'fullstack',
+        name: '全栈 / 前端研发工程师',
+        zh_name: '全栈 / 前端研发工程师',
+        en_name: 'Full-Stack / Frontend Engineer',
+        focus_directions: ['核心代码实现与工程质量', '系统架构与高并发设计', '生产稳定性与故障排障'],
+      },
+    ],
+    workflows: ['exam', 'grill', 'mock', 'import', 'ingest', 'project_deep_dive'],
+    pack_skills: ['sysdesign', 'repo'],
+    ui_capabilities: {
+      code_ide: true,
+      repo_scan: true,
+      docker_sandbox: true,
+      sandbox: true,
+      case_exhibit: false,
+      pptx_redaction: false,
+      voice_asr: true,
+      online_podcast: true,
+    },
+  },
+  {
+    id: 'management-consulting',
+    name: '管理咨询与战略商分',
+    zh_name: '管理咨询',
+    en_name: 'Management Consulting',
+    zh_desc: '战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报',
+    en_desc: 'Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis',
+    industry_key: 'management_consulting',
+    legacy_industry_aliases: [
+      'consulting',
+      'finance_consulting',
+      'finance',
+      'product_design',
+      'product',
+      'marketing_sales',
+      'corporate_functions',
+      'law',
+      'design',
+      'healthcare_bio',
+      'medical',
+      'hardware_supply',
+      'public_education',
+    ],
+    default_practical_format: 'case_proposal',
+    is_default: false,
+    tracks: [
+      {
+        id: 'consulting_upgrade',
+        name: '管理咨询（MBB / 精品战略咨询）',
+        zh_name: '管理咨询顾问',
+        en_name: 'Management Consultant',
+        focus_directions: ['MECE 商业案例拆解', '市场规模测算 (Sizing)', '高管汇报与金字塔表达'],
+      },
+      {
+        id: 'tech_strategy_ba',
+        name: '大厂战略 / 商业分析（Strategy & BA）',
+        zh_name: '战略与商业分析顾问',
+        en_name: 'Strategy & Business Analyst',
+        focus_directions: ['商业尽调与增长诊断', '行业竞争格局与终局研判', '财务三表与估值建模'],
+      },
+    ],
+    workflows: ['exam', 'grill', 'mock', 'import', 'ingest', 'case'],
+    pack_skills: ['case', 'pei'],
+    project_dimensions: ['问题定义', '假设树', '分析方法', '关键发现', '建议与落地', '客户影响', '个人角色'],
+    ui_capabilities: {
+      code_ide: false,
+      repo_scan: false,
+      docker_sandbox: false,
+      sandbox: false,
+      case_exhibit: true,
+      pptx_redaction: true,
+      voice_asr: true,
+      online_podcast: true,
+    },
+  },
+];
+
+const _LEGACY_PACK_BY_INDUSTRY: Record<string, string> = {
+  tech_ai: 'ai-engineering',
+  general: 'ai-engineering',
+  management_consulting: 'management-consulting',
+  consulting: 'management-consulting',
+  finance_consulting: 'management-consulting',
+  finance: 'management-consulting',
+  product_design: 'management-consulting',
+  product: 'management-consulting',
+  marketing_sales: 'management-consulting',
+  corporate_functions: 'management-consulting',
+  law: 'management-consulting',
+  design: 'management-consulting',
+  healthcare_bio: 'management-consulting',
+  medical: 'management-consulting',
+  hardware_supply: 'management-consulting',
+  public_education: 'management-consulting',
+};
+
+function normalizePackRecord(raw: unknown): DomainPackItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  if (!id) return null;
+  const fallback = FALLBACK_DOMAIN_PACKS.find((p) => p.id === id) ?? FALLBACK_DOMAIN_PACKS[0];
+  const rawCaps =
+    obj.ui_capabilities && typeof obj.ui_capabilities === 'object'
+      ? (obj.ui_capabilities as Record<string, unknown>)
+      : {};
+  const rawTracks = Array.isArray(obj.tracks) ? obj.tracks : fallback.tracks;
+  const tracks: PackTrackItem[] = rawTracks
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+    .map((t) => {
+      const tZh = typeof t.name_zh === 'string' && t.name_zh.trim()
+        ? t.name_zh.trim()
+        : typeof t.zh_name === 'string' && t.zh_name.trim()
+          ? t.zh_name.trim()
+          : undefined;
+      const tEn = typeof t.name_en === 'string' && t.name_en.trim()
+        ? t.name_en.trim()
+        : typeof t.en_name === 'string' && t.en_name.trim()
+          ? t.en_name.trim()
+          : undefined;
+      const tDesc = typeof t.description_zh === 'string' && t.description_zh.trim()
+        ? t.description_zh.trim()
+        : typeof t.description === 'string'
+          ? t.description
+          : undefined;
+      return {
+        id: String(t.id || ''),
+        name: String(tZh || t.name || t.id || ''),
+        zh_name: tZh,
+        en_name: tEn,
+        description: tDesc,
+        focus_directions: Array.isArray(t.focus_directions)
+          ? t.focus_directions.filter((x): x is string => typeof x === 'string')
+          : undefined,
+      };
+    })
+    .filter((t) => Boolean(t.id));
+
+  const apiZhName =
+    typeof obj.name_zh === 'string' && obj.name_zh.trim()
+      ? obj.name_zh.trim()
+      : typeof obj.zh_name === 'string' && obj.zh_name.trim()
+        ? obj.zh_name.trim()
+        : '';
+  const apiEnName =
+    typeof obj.name_en === 'string' && obj.name_en.trim()
+      ? obj.name_en.trim()
+      : typeof obj.en_name === 'string' && obj.en_name.trim()
+        ? obj.en_name.trim()
+        : '';
+  const apiDescZh =
+    typeof obj.description_zh === 'string' && obj.description_zh.trim()
+      ? obj.description_zh.trim()
+      : typeof obj.zh_desc === 'string' && obj.zh_desc.trim()
+        ? obj.zh_desc.trim()
+        : typeof obj.description === 'string'
+          ? obj.description
+          : '';
+  const apiDescEn =
+    typeof obj.description_en === 'string' && obj.description_en.trim()
+      ? obj.description_en.trim()
+      : typeof obj.en_desc === 'string' && obj.en_desc.trim()
+        ? obj.en_desc.trim()
+        : '';
+  const apiName = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : apiZhName;
+  return {
+    ...fallback,
+    id,
+    name: apiName || fallback.name,
+    zh_name: apiZhName || apiName || fallback.zh_name,
+    en_name: apiEnName || fallback.en_name,
+    description: apiDescZh || fallback.description,
+    zh_desc: apiDescZh || fallback.zh_desc,
+    en_desc: apiDescEn || fallback.en_desc,
+    industry_key:
+      typeof obj.industry_key === 'string' && obj.industry_key.trim()
+        ? obj.industry_key.trim()
+        : fallback.industry_key,
+    legacy_industry_aliases: Array.isArray(obj.legacy_industry_aliases)
+      ? obj.legacy_industry_aliases.filter((x): x is string => typeof x === 'string')
+      : fallback.legacy_industry_aliases,
+    default_practical_format:
+      obj.default_practical_format === 'case_proposal' || obj.default_practical_format === 'code'
+        ? obj.default_practical_format
+        : fallback.default_practical_format,
+    is_default: typeof obj.is_default === 'boolean' ? obj.is_default : fallback.is_default,
+    tracks: tracks.length > 0 ? tracks : fallback.tracks,
+    workflows: Array.isArray(obj.workflows)
+      ? obj.workflows.filter((x): x is string => typeof x === 'string')
+      : fallback.workflows,
+    pack_skills: Array.isArray(obj.pack_skills)
+      ? obj.pack_skills.filter((x): x is string => typeof x === 'string')
+      : fallback.pack_skills,
+    project_dimensions: Array.isArray(obj.project_dimensions)
+      ? obj.project_dimensions.filter((x): x is string => typeof x === 'string')
+      : fallback.project_dimensions,
+    ui_capabilities: {
+      code_ide:
+        typeof rawCaps.code_ide === 'boolean' ? rawCaps.code_ide : fallback.ui_capabilities.code_ide,
+      repo_scan:
+        typeof rawCaps.repo_scan === 'boolean' ? rawCaps.repo_scan : fallback.ui_capabilities.repo_scan,
+      docker_sandbox:
+        typeof rawCaps.docker_sandbox === 'boolean'
+          ? rawCaps.docker_sandbox
+          : fallback.ui_capabilities.docker_sandbox,
+      sandbox:
+        typeof rawCaps.sandbox === 'boolean' ? rawCaps.sandbox : fallback.ui_capabilities.sandbox,
+      case_exhibit:
+        typeof rawCaps.case_exhibit === 'boolean'
+          ? rawCaps.case_exhibit
+          : fallback.ui_capabilities.case_exhibit,
+      pptx_redaction:
+        typeof rawCaps.pptx_redaction === 'boolean'
+          ? rawCaps.pptx_redaction
+          : fallback.ui_capabilities.pptx_redaction,
+      voice_asr:
+        typeof rawCaps.voice_asr === 'boolean' ? rawCaps.voice_asr : fallback.ui_capabilities.voice_asr,
+      online_podcast:
+        typeof rawCaps.online_podcast === 'boolean'
+          ? rawCaps.online_podcast
+          : fallback.ui_capabilities.online_podcast,
+    },
+  };
+}
+
+export function normalizePackCatalogResponse(payload: unknown): PacksCatalogResult {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? (payload as Record<string, unknown>).items ??
+        (payload as Record<string, unknown>).packs ??
+        []
+      : [];
+  const parsed = Array.isArray(rawList)
+    ? rawList.map(normalizePackRecord).filter((p): p is DomainPackItem => p !== null)
+    : [];
+  const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+  const activePackId =
+    obj && typeof obj.active_pack_id === 'string' && obj.active_pack_id.trim()
+      ? obj.active_pack_id.trim()
+      : obj && typeof obj.activePackId === 'string' && obj.activePackId.trim()
+        ? obj.activePackId.trim()
+        : null;
+  if (parsed.length === 0) {
+    return {
+      packs: [...FALLBACK_DOMAIN_PACKS],
+      activePackId,
+      fromApi: false,
+    };
+  }
+  return {
+    packs: parsed,
+    activePackId,
+    fromApi: true,
+  };
+}
+
+export async function fetchDomainPacksCatalog(): Promise<PacksCatalogResult> {
+  try {
+    const res = await localFetch('/packs', { cache: 'no-store' });
+    if (!res.ok) {
+      return { packs: [...FALLBACK_DOMAIN_PACKS], activePackId: null, fromApi: false };
+    }
+    const data = (await res.json()) as unknown;
+    return normalizePackCatalogResponse(data);
+  } catch {
+    return { packs: [...FALLBACK_DOMAIN_PACKS], activePackId: null, fromApi: false };
+  }
+}
+
+export function resolveActivePack(
+  packs: ReadonlyArray<DomainPackItem>,
+  opts: {
+    packId?: string | null;
+    activePackId?: string | null;
+    industryKey?: string | null;
+    showRepoConnector?: boolean | null;
+  } = {},
+): DomainPackItem {
+  const list = packs.length > 0 ? packs : FALLBACK_DOMAIN_PACKS;
+  for (const candidateId of [opts.packId, opts.activePackId]) {
+    if (candidateId) {
+      const hit = list.find((p) => p.id === candidateId);
+      if (hit) return hit;
+    }
+  }
+  const cleanInd = (opts.industryKey || '').trim().toLowerCase();
+  if (cleanInd) {
+    const mappedId = _LEGACY_PACK_BY_INDUSTRY[cleanInd];
+    const hit =
+      list.find((p) => p.industry_key === cleanInd) ??
+      list.find((p) => p.legacy_industry_aliases?.includes(cleanInd)) ??
+      (mappedId ? list.find((p) => p.id === mappedId) : undefined);
+    if (hit) return hit;
+  }
+  if (opts.showRepoConnector === false) {
+    const mc = list.find((p) => p.ui_capabilities.repo_scan === false || p.id === 'management-consulting');
+    if (mc) return mc;
+  }
+  return list.find((p) => p.is_default) ?? list[0];
+}

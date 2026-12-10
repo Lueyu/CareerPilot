@@ -189,6 +189,7 @@ export default function Composer({
   fileInputRef,
   activeSkill: controlledSkill,
   activeSkills: controlledSkills,
+  availableSkills: availableSkillsProp,
   skillParams: controlledSkillParams,
   skillParamsById: controlledSkillParamsById,
   onSelectSkill,
@@ -244,6 +245,7 @@ export default function Composer({
   fileInputRef?: MutableRefObject<HTMLInputElement | null>;
   activeSkill?: BuiltinSkillSpec | null;
   activeSkills?: BuiltinSkillSpec[];
+  availableSkills?: readonly BuiltinSkillSpec[];
   skillParams?: Record<string, string>;
   skillParamsById?: Record<string, Record<string, string>>;
   onSelectSkill?: (skill: BuiltinSkillSpec) => void;
@@ -379,16 +381,17 @@ export default function Composer({
   const skillOpen = palette || slashActive;
   const contextOpen = addContextOpen;
 
+  const skillCatalog = availableSkillsProp ?? BUILTIN_SKILLS;
   const visibleSkills = useMemo(() => {
-    if (!slashQuery) return BUILTIN_SKILLS;
-    return BUILTIN_SKILLS.filter(
+    if (!slashQuery) return skillCatalog;
+    return skillCatalog.filter(
       (skill) =>
         skill.id.includes(slashQuery) ||
-        skill.command.slice(1).startsWith(slashQuery) ||
+        skill.command.slice(1).toLowerCase().startsWith(slashQuery) ||
         skill.titleZh.toLowerCase().includes(slashQuery) ||
         skill.titleEn.toLowerCase().includes(slashQuery),
     );
-  }, [slashQuery]);
+  }, [slashQuery, skillCatalog]);
 
   const matchingRoles = useMemo(() => {
     if (!slashQuery) return [];
@@ -550,7 +553,7 @@ export default function Composer({
       if (skill.id === "exam") {
         if (onToggleExam) onToggleExam();
         else open("exam");
-      } else if (skill.id === "mock") {
+      } else if (skill.id === "grill" && localSkillParamsById[skill.id]?.mode === "mock") {
         if (onStartMock) onStartMock();
         else start("mock");
       } else if (skill.panelIntent) {
@@ -1160,7 +1163,7 @@ export default function Composer({
               className={`ia-composer-toolbar-pill${skillOpen || activeSkills.length > 0 ? " is-active" : ""}`}
               data-testid="composer-skills-trigger"
               aria-expanded={skillOpen}
-              aria-label={label("打开 11 项内置面试技能（支持多选）", "Open 11 built-in interview skills (multi-select)")}
+              aria-label={label("打开面试技能（支持多选）", "Open interview skills (multi-select)")}
               title={label("面试与备战技能（支持多选，也可输入 /）", "Interview & prep skills (multi-select, or type /)")}
               disabled={disabled || running}
               onClick={() => {

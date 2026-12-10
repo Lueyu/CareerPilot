@@ -13,6 +13,7 @@ import { getWorkspace } from '../../api/client';
 import './onboarding.css';
 
 export interface SaveProfilePayload {
+  pack_id?: string;
   industry_key?: string;
   target_role: string;
   target_level: string;
