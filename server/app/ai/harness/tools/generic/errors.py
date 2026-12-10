@@ -275,6 +275,7 @@ def build_secret_form_response(
         "secret_field": secret_field,
         "setting_path": setting_path,
         "ui_navigate": nav,
+        "link_to": nav,
         "approval_channel": "web",
         "can_approve": decision.can_approve,
     }

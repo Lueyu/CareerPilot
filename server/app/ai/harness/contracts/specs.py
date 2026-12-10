@@ -90,6 +90,7 @@ class SettingSpec:
     secret_field: str | None = None
     confirm_phrase: Callable[[Mapping[str, Any]], str] | None = None
     synonyms: tuple[str, ...] = ()
+    options_provider: Callable[[AsyncSession, Any], Awaitable[Sequence[str]]] | None = None
 
 
 @dataclass(frozen=True)

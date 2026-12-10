@@ -148,7 +148,7 @@ LEARNING_PLUGIN = CapabilityPlugin(
     resources=(
         ResourceKind(
             kind="memory",
-            description="工作区 3-Tier 长期/核心/短期记忆条目（受记忆审批策略控制，系统实证记忆受保护）。",
+            description="个人 3-Tier 记忆（帮我记住/我做过某经历/求职目标/可用时间/偏好等个人记忆增删改查，受 memory.edit_approval 控制；系统实证记忆受保护）。",
             item_model=MemoryItemModel,
             list_handler=list_memories_res,
             get_handler=get_memory_res,

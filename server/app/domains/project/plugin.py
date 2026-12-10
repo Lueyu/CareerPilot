@@ -9,11 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.contracts import CapabilityPlugin, OpSpec, ResourceKind, WorkflowSpec
-from app.ai.harness.subagents.project_deep_dive import (
-    _ACTIVE_SUBAGENT_SESSION_FACTORY,
-    run_project_deep_dive_subagent,
-)
-from app.ai.harness.tools.registry import AgentToolContext
 from app.domains.project.code_bridge import ProjectCodeSourceBridge
 from app.domains.project.context import project_kind, project_profile
 from app.domains.project.ephemeral_scanner import scan_external_project_url
@@ -226,6 +221,12 @@ async def undo_update_dossier(session: AsyncSession, ctx: Any, before: dict[str,
 
 
 async def deep_dive_start_wf(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
+    from app.ai.harness.subagents.project_deep_dive import (
+        _ACTIVE_SUBAGENT_SESSION_FACTORY,
+        run_project_deep_dive_subagent,
+    )
+    from app.ai.harness.tools.registry import AgentToolContext
+
     args = params if isinstance(params, DeepDiveStartArgs) else DeepDiveStartArgs.model_validate(params)
     sf = _ACTIVE_SUBAGENT_SESSION_FACTORY.get()
     if sf is None:
@@ -256,7 +257,7 @@ PROJECT_PLUGIN = CapabilityPlugin(
     resources=(
         ResourceKind(
             kind="project",
-            description="个人经历与代码仓库项目档案（支持查询、导入与档案补充）。",
+            description="代码仓库与完整项目技术档案（仅在用户明确要求导入仓库 URL 或将多段落项目经历入库项目列表时使用；简短“帮我记下来/我做过…”优先写入 memory 资源）。",
             item_model=ProjectItemModel,
             list_handler=list_projects_res,
             get_handler=get_project_res,

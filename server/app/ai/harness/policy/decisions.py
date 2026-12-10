@@ -50,6 +50,7 @@ class PolicyDecision:
             payload["confirm_phrase"] = self.confirm_phrase
         if self.ui_navigate is not None:
             payload["ui_navigate"] = self.ui_navigate
+            payload["link_to"] = self.ui_navigate
         if self.secret_field is not None:
             payload["secret_field"] = self.secret_field
         if self.extra:

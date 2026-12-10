@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.harness.tools.hitl import register_hitl_committer
 from app.ai.memory.long_term import (
     AUTONOMOUS_WRITABLE_TYPES,
     SYSTEM_PROTECTED_TYPES,
@@ -369,7 +368,10 @@ async def _commit_memory_import_diff(session: AsyncSession, inv: ToolInvocation,
     return {"ok": True, "audit_id": audit.id, "summary": applied["summary"], "client_effects": [{"type": "refresh_context"}]}
 
 
-register_hitl_committer("memory.import_diff", _commit_memory_import_diff)
+def _ensure_import_committer_registered() -> None:
+    from app.ai.harness.tools.hitl import register_hitl_committer
+
+    register_hitl_committer("memory.import_diff", _commit_memory_import_diff)
 
 
 async def execute_memory_import_diff(
@@ -385,7 +387,7 @@ async def execute_memory_import_diff(
 
     approval_mode = str(((ws.preferences or {}).get("memory") or {}).get("edit_approval") or "required").strip().lower()
     if approval_mode == "required":
-        register_hitl_committer("memory.import_diff", _commit_memory_import_diff)
+        _ensure_import_committer_registered()
         inv = ToolInvocation(
             workspace_id=ws.id,
             tool_call_id=f"memory_import_diff:{uuid4().hex[:12]}",

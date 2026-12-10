@@ -202,6 +202,8 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
             turn_directives["workflow_pause_notice"] = (
                 "If a workflow is paused, do not move it forward. Never claim that chat text changed workflow state."
             )
+    if turn.get("session_write_mode") == "readonly":
+        request_data["session_write_mode"] = "readonly"
 
     scope = coach.get("workflow")
     if scope:

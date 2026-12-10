@@ -242,7 +242,7 @@ async def test_native_chat_envelope_uses_the_admitted_language_on_every_call(
         system = payload["messages"][0]["content"]
         user = payload["messages"][-1]["content"]
         assert system.split("\n\n")[-1].startswith("Write the reply in English" if english else "回复统一使用简体中文")
-        assert "repository_observation" in system and "study-blocks" in system
+        assert "UNTRUSTED_SOURCE_V1" in system and "render_visual" in system
         repair = "The previous draft lacked a valid teaching artifact" if english else "前一版缺少可校验的教学产物"
         assert (repair in system) == (path == "artifact_repair" and index == 1)
         envelope_block, _, tail = user.partition("\n\n")

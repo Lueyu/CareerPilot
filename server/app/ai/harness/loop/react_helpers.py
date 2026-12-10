@@ -482,3 +482,30 @@ def _strip_transient_reasoning(messages: Sequence[Mapping[str, Any]]) -> list[di
         ({k: v for k, v in m.items() if k != "reasoning_content"} if "reasoning_content" in m else dict(m))
         for m in messages
     ]
+
+
+def _is_readonly_unlock_blocked(
+    ctx: AgentToolContext,
+    tc_name: str,
+    tc_arguments: Any,
+    *,
+    violation_seen: bool,
+    prior_calls: int,
+    batch_size: int,
+) -> bool:
+    """Prevent ReAct self-escalation unlocking `session.write_mode='normal'` during a readonly session."""
+    if getattr(ctx, "session_write_mode", "normal") != "readonly" or tc_name != "propose_settings_patch":
+        return False
+    args: dict[str, Any] = {}
+    if isinstance(tc_arguments, Mapping):
+        args = dict(tc_arguments)
+    elif isinstance(tc_arguments, str):
+        try:
+            parsed = json.loads(tc_arguments)
+            if isinstance(parsed, Mapping):
+                args = dict(parsed)
+        except Exception:
+            args = {}
+    if args.get("path") != "session.write_mode" or str(args.get("value") or "").strip().lower() == "readonly":
+        return False
+    return bool(violation_seen or prior_calls > 0 or batch_size > 1)

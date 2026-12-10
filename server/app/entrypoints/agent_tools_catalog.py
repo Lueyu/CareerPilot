@@ -19,11 +19,10 @@ def register_default_agent_tools() -> None:
         max_blocks=MAX_VISUAL_BLOCKS,
     )
     register_default_mcp_evidence_tools()
-    try:
-        ensure_plugins_bootstrapped()
-    except Exception:
-        # Standalone unit tests may clear or mock HarnessRegistry plugins cleanly.
-        pass
+    ensure_plugins_bootstrapped()
+    from app.domains.learning.memory_export import _ensure_import_committer_registered
+
+    _ensure_import_committer_registered()
 
 
 __all__ = ["register_default_agent_tools"]

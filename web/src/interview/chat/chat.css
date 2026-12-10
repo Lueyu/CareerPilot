@@ -6111,10 +6111,11 @@
 }
 
 .cp-cfg-card {
-  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  border: 1px solid var(--cp-border-default, var(--border, rgba(148, 163, 184, 0.25)));
   border-radius: 12px;
   padding: 12px 14px;
-  background: var(--surface-2, rgba(15, 23, 42, 0.03));
+  background: var(--cp-bg-surface, var(--surface-2, rgba(15, 23, 42, 0.03)));
+  color: var(--cp-text-primary, inherit);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -6233,9 +6234,9 @@
 .cp-hitl-confirm-box input {
   padding: 7px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border, rgba(148, 163, 184, 0.35));
-  background: var(--surface, #fff);
-  color: inherit;
+  border: 1px solid var(--cp-border-default, var(--border, rgba(148, 163, 184, 0.35)));
+  background: var(--cp-bg-surface, var(--surface, #fff));
+  color: var(--cp-text-primary, inherit);
   font-size: 12.5px;
 }
 
@@ -6363,9 +6364,9 @@
 
 /* Unified PolicyDecisionCard — light, dark, and 390px mobile responsive */
 .cp-pdc-card {
-  border: 1px solid var(--cp-border, rgba(148, 163, 184, 0.28));
-  background: var(--cp-surface-2, var(--surface-card, rgba(255, 255, 255, 0.85)));
-  color: var(--cp-ink, inherit);
+  border: 1px solid var(--cp-border-default, var(--border, rgba(148, 163, 184, 0.28)));
+  background: var(--cp-bg-elevated, var(--surface-2, #ffffff));
+  color: var(--cp-text-primary, var(--text, inherit));
   border-radius: 12px;
   padding: 12px 14px;
   display: flex;
@@ -6378,11 +6379,11 @@
 
 .cp-pdc-card--deny,
 .cp-pdc-card--deny_with_link {
-  border-color: rgba(220, 38, 38, 0.35);
+  border-color: rgba(220, 38, 38, 0.4);
 }
 
 .cp-pdc-card--confirm_phrase {
-  border-color: rgba(220, 38, 38, 0.45);
+  border-color: rgba(220, 38, 38, 0.48);
 }
 
 .cp-pdc-badge,
@@ -6393,8 +6394,8 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: var(--cp-surface-3, rgba(148, 163, 184, 0.16));
-  color: var(--cp-ink-muted, inherit);
+  background: var(--cp-bg-well, var(--surface-3, rgba(148, 163, 184, 0.16)));
+  color: var(--cp-text-secondary, var(--text-2, inherit));
 }
 
 .cp-pdc-diff {
@@ -6403,7 +6404,8 @@
   gap: 6px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--cp-surface-1, rgba(148, 163, 184, 0.08));
+  border: 1px solid var(--cp-border-subtle, rgba(148, 163, 184, 0.16));
+  background: var(--cp-bg-surface, var(--card, rgba(148, 163, 184, 0.08)));
 }
 
 .cp-pdc-diff__row {
@@ -6412,10 +6414,12 @@
   justify-content: space-between;
   gap: 6px;
   font-size: 12px;
+  color: var(--cp-text-primary, inherit);
 }
 
 .cp-pdc-diff__label {
   font-weight: 600;
+  color: var(--cp-text-secondary, inherit);
 }
 
 .cp-pdc-diff__vals {
@@ -6427,13 +6431,14 @@
 
 .cp-pdc-diff__before {
   text-decoration: line-through;
-  opacity: 0.65;
+  color: var(--cp-text-muted, inherit);
+  opacity: 0.72;
 }
 
 .cp-pdc-diff__after {
   text-decoration: none;
   font-weight: 600;
-  color: var(--cp-accent, #0f766e);
+  color: var(--cp-accent-text, var(--accent, #0f766e));
 }
 
 .cp-pdc-approval {
@@ -6450,17 +6455,17 @@
   gap: 8px;
   font-size: 12px;
   font-weight: 600;
-  color: #047857;
+  color: var(--cp-status-pass-fg, #047857);
 }
 
 .cp-pdc-result--rejected {
-  color: #dc2626;
+  color: var(--cp-status-fail-fg, #dc2626);
 }
 
 .cp-pdc-channel-hint {
   margin: 0;
   font-size: 12px;
-  opacity: 0.85;
+  color: var(--cp-text-secondary, inherit);
 }
 
 .cp-pdc-repos {
@@ -6484,19 +6489,37 @@
 .cp-pdc-status {
   margin: 0;
   font-size: 12px;
-  color: #047857;
+  color: var(--cp-status-pass-fg, #047857);
 }
 
 .cp-pdc-error {
   margin: 0;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--cp-status-fail-fg, #dc2626);
+}
+
+:root[data-theme="dark"] .cp-pdc-result,
+:root[data-theme="dark"] .cp-pdc-status,
+:root[data-theme="dark"] .cp-cfg-card__status,
+:root[data-theme="dark"] .cp-cfg-card--audit_receipt .cp-cfg-card__badge {
+  color: #34d399;
+}
+
+:root[data-theme="dark"] .cp-pdc-result--rejected,
+:root[data-theme="dark"] .cp-pdc-error,
+:root[data-theme="dark"] .cp-cfg-card__error {
+  color: #f87171;
+}
+
+:root[data-theme="dark"] .cp-cfg-card--secret_form .cp-cfg-card__badge,
+:root[data-theme="dark"] .cp-cfg-card--guarded_link .cp-cfg-card__badge {
+  color: #fbbf24;
 }
 
 .cp-pdc-card button:focus-visible,
 .cp-pdc-card input:focus-visible,
 .cp-pdc-card a:focus-visible {
-  outline: 2px solid var(--cp-accent, #2563eb);
+  outline: 2px solid var(--cp-accent-solid, #2563eb);
   outline-offset: 2px;
 }
 

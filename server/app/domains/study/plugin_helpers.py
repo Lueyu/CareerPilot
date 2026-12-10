@@ -69,6 +69,11 @@ async def _require_study_session(session: AsyncSession, ctx: Any) -> StudySessio
 
 async def _known_available_models(session: AsyncSession, ws_id: int) -> set[str]:
     known: set[str] = set()
+    rt_settings = get_settings()
+    default_prov = (
+        os.environ.get("LLM_PROVIDER")
+        or str(getattr(rt_settings, "llm_provider", "") or "")
+    ).strip().lower()
     for scope_id in (ws_id, None):
         try:
             reg = await get_llm_registry(workspace_id=scope_id, session=session)
@@ -81,14 +86,22 @@ async def _known_available_models(session: AsyncSession, ws_id: int) -> set[str]
                         known.add(str(m["id"]).strip())
                     if m.get("model"):
                         known.add(str(m["model"]).strip())
-    env_model = os.environ.get("LLM_MODEL", "").strip()
-    env_provider = os.environ.get("LLM_PROVIDER", "").strip().lower()
-    if env_model:
-        known.add(env_model)
-        if env_provider:
-            known.add(f"{env_provider}::{env_model}")
+    for var_name in ("LLM_MODEL", "STUDY_STRONG_MODEL", "STUDY_FALLBACK_MODEL", "RSI_JUDGE_MODEL"):
+        m_val = os.environ.get(var_name, "").strip()
+        if not m_val:
+            continue
+        known.add(m_val)
+        if default_prov and "::" not in m_val:
+            known.add(f"{default_prov}::{m_val}")
+    for attr_name in ("llm_model", "study_strong_model", "study_fallback_model"):
+        s_val = str(getattr(rt_settings, attr_name, "") or "").strip()
+        if not s_val:
+            continue
+        known.add(s_val)
+        if default_prov and "::" not in s_val:
+            known.add(f"{default_prov}::{s_val}")
     try:
-        cfg = resolve_llm_config(get_settings())
+        cfg = resolve_llm_config(rt_settings)
         if isinstance(cfg, dict) and cfg.get("model"):
             m_name = str(cfg["model"]).strip()
             known.add(m_name)
@@ -97,6 +110,12 @@ async def _known_available_models(session: AsyncSession, ws_id: int) -> set[str]
     except Exception:
         pass
     return known
+
+
+async def list_available_session_models(session: AsyncSession, ctx: Any) -> list[str]:
+    known = await _known_available_models(session, _ctx_ws(ctx))
+    canonical = sorted(m for m in known if "::" in m)
+    return canonical or sorted(known)
 
 
 async def get_session_model(session: AsyncSession, ctx: Any) -> str | None:
@@ -310,7 +329,7 @@ async def import_wf_advance(session: AsyncSession, ctx: Any, params: Any) -> dic
     cur_idx = int(raw.get("active_index", 0))
     next_idx: int | None = None
     open_commit = args.open_commit_card
-    if args.question_number is not None:
+    if args.question_number is not None and not (args.mark_current_covered and args.question_number - 1 == cur_idx):
         next_idx = max(0, min(n - 1, args.question_number - 1))
     elif not open_commit:
         if cur_idx + 1 < n:

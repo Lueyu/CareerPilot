@@ -328,6 +328,7 @@ async def execute_study_react_turn(
         session_write_mode="readonly" if turn.get("session_write_mode") == "readonly" else "normal",
         spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
         paired_devices=tuple(turn.get("paired_devices") or ()),
+        settings_values=dict(turn.get("settings_values") or {}),
         has_ephemeral_code_upload=bool(turn.get("has_ephemeral_code_upload")),
         web_search_enabled=bool(turn.get("web_search_enabled")),
     )

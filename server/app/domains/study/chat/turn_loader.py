@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.platform.i18n.core import message as localized_message
 from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
+from app.models.workspace import Workspace
 from app.ai.llm.billing import BillingScope
 from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history, teaching_action
 from app.domains.study.chat.grill_turn import apply_persisted_grill_skill, resolve_turn_grill_state
@@ -321,28 +322,29 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     )
     paired_devices = tuple(str(d) for d in (sess_ctx.get("paired_devices") or []) if d)
     has_ephemeral_code_upload = bool(sess_ctx.get("ephemeral_code_upload") or sess_ctx.get("authorized_folder"))
-    session_write_mode = "readonly" if sess_ctx.get("session_write_mode") == "readonly" else "normal"
+    session_write_mode = "readonly" if (sess_ctx.get("write_mode") == "readonly" or sess_ctx.get("session_write_mode") == "readonly") else "normal"
+    ws_row = await session.get(Workspace, row.workspace_id)
+    ws_prefs = ws_row.preferences if ws_row is not None and isinstance(ws_row.preferences, dict) else {}
+    mem_prefs = ws_prefs.get("memory") if isinstance(ws_prefs.get("memory"), dict) else {}
+    is_demo_ws = bool((ws_row.is_demo if ws_row is not None else False) or sess_ctx.get("is_demo", False))
+    settings_values = {
+        "memory.edit_approval": str(mem_prefs.get("edit_approval") or "required").strip().lower(),
+        "session.write_mode": session_write_mode,
+    }
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
             "has_unarchived_projects": has_unarchived_projects, "project_relevant": project_relevant,
-            "is_project_import_turn": is_project_import_turn,
-            "inline_urls": inline_urls_found,
+            "is_project_import_turn": is_project_import_turn, "inline_urls": inline_urls_found,
             "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
-            "nl_ambiguous_projects": nl_ambiguous_projects,
-            "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
-            "grill_state": grill_state,
-            "exam_review": exam_review,
-            "sources": sources, "coach": coach,
-            "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
-            "effective_agent_role": effective_role,
-            "authored_agent_md": str(authored_agent_md or ""),
-            "authored_agent_md_to_pin": authored_agent_md_to_pin,
-            "web_search_enabled": web_search_enabled,
-            "paired_devices": paired_devices,
-            "has_ephemeral_code_upload": has_ephemeral_code_upload,
-            "session_write_mode": session_write_mode,
-            "is_demo": bool(sess_ctx.get("is_demo", False))}
+            "nl_ambiguous_projects": nl_ambiguous_projects, "skip_repo_urls": skip_repo_urls,
+            "active_skills": active_skill_ids, "grill_state": grill_state, "exam_review": exam_review,
+            "sources": sources, "coach": coach, "report_evidence": report_evidence,
+            "hybrid_decision": hybrid_decision, "effective_agent_role": effective_role,
+            "authored_agent_md": str(authored_agent_md or ""), "authored_agent_md_to_pin": authored_agent_md_to_pin,
+            "web_search_enabled": web_search_enabled, "paired_devices": paired_devices,
+            "has_ephemeral_code_upload": has_ephemeral_code_upload, "session_write_mode": session_write_mode,
+            "settings_values": settings_values, "is_demo": is_demo_ws}
 
 
 from app.domains.study.chat.turn_memory import (

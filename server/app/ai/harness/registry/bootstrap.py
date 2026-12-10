@@ -217,7 +217,7 @@ def get_harness_registry() -> HarnessRegistry:
 
 def ensure_plugins_bootstrapped(reset: bool = False) -> HarnessRegistry:
     global _PLUGINS_BOOTSTRAPPED
-    if _PLUGINS_BOOTSTRAPPED and not reset:
+    if _PLUGINS_BOOTSTRAPPED and not reset and _DEFAULT_HARNESS_REGISTRY.list_plugins():
         return _DEFAULT_HARNESS_REGISTRY
     _PLUGINS_BOOTSTRAPPED = True
     mod = importlib.import_module("app.entrypoints.capability_plugins")

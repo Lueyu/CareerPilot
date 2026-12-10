@@ -126,6 +126,7 @@ def fit_candidate_with_tools(
             paired_devices=tuple(turn.get("paired_devices") or ()),
             session_write_mode="readonly" if turn.get("session_write_mode") == "readonly" else "normal",
             spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
+            settings_values=dict(turn.get("settings_values") or {}),
         )
         raw_full_tools, fp = ToolsetComposer().pin_session_toolset(sess_ctx, runtime)
         turn["toolset_fingerprint"] = fp
@@ -138,9 +139,11 @@ def fit_candidate_with_tools(
         full_tools = tool_filter(raw_full_tools) if tool_filter is not None else raw_full_tools
         fit_meta["total_available_tools"] = len(full_tools or [])
         fit_meta["tools_pruned_reason"] = tool_filter_reason
-        msgs, allow, active_tools, full_tok = _try(full_tools)
-        no_tool_tok = messages_tokens_fn(msgs, tools=None, provider=provider, model=model)
-        full_tools_tok = max(0, full_tok - no_tool_tok)
+        msgs, allow, active_tools, _full_tok = _try(full_tools)
+        probe_msg = [{"role": "user", "content": "x"}]
+        probe_with = messages_tokens_fn(probe_msg, tools=full_tools, provider=provider, model=model)
+        probe_without = messages_tokens_fn(probe_msg, tools=None, provider=provider, model=model)
+        full_tools_tok = max(0, probe_with - probe_without)
         fit_meta["tools_tokens_est"] = full_tools_tok
         fit_meta["headroom_guard_triggered"] = False
         fit_meta["saved_tool_tokens_est"] = 0

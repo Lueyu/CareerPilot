@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -134,15 +134,12 @@ def _collect_effects(res: Any, default_effect: str | None) -> list[dict[str, Any
     return effects
 
 
-def _coerce_setting(value_model: type[Any], value: Any) -> Any:
-    if isinstance(value_model, type) and issubclass(value_model, bool):
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, str) and value.strip().lower() in ("true", "false", "1", "0"):
-            return value.strip().lower() in ("true", "1")
+def _coerce_setting(value_model: Any, value: Any) -> Any:
+    if isinstance(value, bool) and value_model is not bool:
+        raise ValueError(f"Boolean value cannot coerce to {value_model!r}")
     if value_model is Any:
         return value
-    return value_model(value)
+    return TypeAdapter(value_model).validate_python(value)
 
 
 async def _commit_generic_invocation(
@@ -364,8 +361,14 @@ async def approve_tool_invocation(
     if effective_write_mode == "normal" and inv.session_id is not None:
         sess = await session.get(StudySession, inv.session_id)
         if sess is not None and isinstance(sess.context, Mapping):
-            if sess.context.get("session_write_mode") == "readonly":
+            if sess.context.get("write_mode") == "readonly" or sess.context.get("session_write_mode") == "readonly":
                 effective_write_mode = "readonly"
+
+    mem_approval = "required"
+    if isinstance(ws.preferences, Mapping):
+        mem_pref = ws.preferences.get("memory")
+        if isinstance(mem_pref, Mapping) and mem_pref.get("edit_approval"):
+            mem_approval = str(mem_pref["edit_approval"]).strip().lower()
 
     effective_owner = True if is_owner is None else bool(is_owner)
     principal = PolicyPrincipal(
@@ -379,6 +382,10 @@ async def approve_tool_invocation(
     runtime = RuntimeCapabilities(
         session_write_mode="readonly" if effective_write_mode == "readonly" else "normal",
         spend_fuse_tripped=bool(spend_fuse_tripped),
+        settings_values={
+            "memory.edit_approval": mem_approval,
+            "session.write_mode": "readonly" if effective_write_mode == "readonly" else "normal",
+        },
     )
     reg = resolve_harness_registry()
     pack = reg.packs.get(pack_id) if pack_id else None

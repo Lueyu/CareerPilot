@@ -19,7 +19,7 @@ from app.domains.config_control.benchmark_targets import inspect_benchmark_state
 from app.domains.learning.daily_plan import AGENT_INTERVIEW_SPRINT, DEFAULT_CAPACITY, PREFERENCE_KEY, next_workday
 from app.domains.learning.memory import LEARNING_TYPES, invalidate_memory_dependents
 from app.domains.learning.personal_daily_plan import DEFAULT_DEADLINE
-from app.models import MemoryItem, Workspace
+from app.models import JdSource, MemoryItem, Workspace
 
 _LOCAL_TZ = timezone(timedelta(hours=8))
 
@@ -36,7 +36,21 @@ class MemoryItemModel(BaseModel):
 class MemoryCreateArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=2, max_length=2000)
-    mtype: str = Field(default="EpisodicNote", min_length=2, max_length=32)
+    mtype: Literal[
+        "CareerGoal",
+        "EpisodicNote",
+        "Feedback",
+        "Identity",
+        "KnowledgeGapSignal",
+        "LearningPreference",
+        "Preference",
+        "ProjectDecision",
+        "StandingRule",
+        "WorkingFocus",
+    ] = Field(
+        default="EpisodicNote",
+        description="Canonical writable memory category (defaults to 'EpisodicNote'; use 'CareerGoal' for job goals, 'Preference' for habits/schedule, 'ProjectDecision' for engineering decisions).",
+    )
     tier: Literal["auto", "core", "long_term", "short_term"] = "auto"
     slot_key: str | None = Field(default=None, max_length=64)
     ttl_days: int | None = Field(default=None, ge=1, le=90)
@@ -196,6 +210,16 @@ async def set_target_jd(session: AsyncSession, ctx: Any, value: Any) -> dict[str
     else:
         onb["target_jd"] = clean
         prefs["target_jd"] = clean
+        jd_row = JdSource(
+            workspace_id=ws.id,
+            title=(ws.target_role or "目标岗位 JD")[:255],
+            role=ws.target_role,
+            level=ws.target_level,
+            source_type="paste",
+            raw_text=clean,
+            status="RAW",
+        )
+        session.add(jd_row)
     prefs["onboarding"] = onb
     ws.preferences = prefs
     await session.flush()

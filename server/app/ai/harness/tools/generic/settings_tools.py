@@ -64,8 +64,8 @@ async def get_settings_tool(
             return teaching_error(
                 "UNKNOWN_SETTING_PATH",
                 f"未知设置项：{', '.join(unknown)}",
-                expected_schema={"paths": available_paths[:12], "scope": ["session", "workspace", "account", "global"]},
-                suggestions=available_paths[:10],
+                expected_schema={"paths": available_paths, "scope": ["session", "workspace", "account", "global"]},
+                suggestions=available_paths,
             )
         for p in args.paths:
             spec = reg.settings.get(p)
@@ -95,19 +95,26 @@ async def get_settings_tool(
         val = await spec.getter(session, ctx)
         if contains_raw_secret(val):
             val = "***REDACTED***"
-        items.append(
-            {
-                "path": spec.path,
-                "scope": spec.scope,
-                "value": val,
-                "secret": False,
-                "readonly": spec.readonly,
-                "risk": spec.risk if isinstance(spec.risk, str) else "dynamic",
-                "ui_navigate": spec.ui_navigate,
-                "description": spec.description,
-            }
-        )
+        item_entry: dict[str, Any] = {
+            "path": spec.path,
+            "scope": spec.scope,
+            "value": val,
+            "secret": False,
+            "readonly": spec.readonly,
+            "risk": spec.risk if isinstance(spec.risk, str) else "dynamic",
+            "ui_navigate": spec.ui_navigate,
+            "description": spec.description,
+        }
+        if spec.options_provider is not None:
+            try:
+                opts = [str(x) for x in await spec.options_provider(session, ctx) if str(x).strip()]
+                if opts:
+                    item_entry["available_options"] = opts
+            except Exception:
+                pass
+        items.append(item_entry)
 
+    nav_link = next((it.get("ui_navigate") for it in items if it.get("ui_navigate")), None) or "/settings"
     return {
         "ok": True,
         "status": "ok",
@@ -121,7 +128,9 @@ async def get_settings_tool(
             "approval_channel": "web",
             "scope": args.scope or "all",
             "settings_count": len(items),
-            "paths": [it["path"] for it in items[:10]],
+            "paths": [it["path"] for it in items],
+            "ui_navigate": nav_link,
+            "link_to": nav_link,
         },
     }
 
@@ -134,11 +143,34 @@ async def propose_settings_patch_tool(
     reg = resolve_harness_registry()
     spec = reg.settings.get(args.path)
     if spec is None:
+        all_paths = list(reg.settings.paths())
+        key_low = args.path.strip().lower().replace("_", ".")
+        key_tokens = {t for t in key_low.split(".") if t}
+        exact_prefix = [p for p in all_paths if key_low in p.lower() or p.lower() in key_low]
+        tok_matched = [
+            p
+            for p in all_paths
+            if p not in exact_prefix and bool(key_tokens & set(p.lower().split(".")))
+        ]
+        ordered_suggestions = exact_prefix + tok_matched + [
+            p for p in all_paths if p not in exact_prefix and p not in tok_matched
+        ]
+        candidate_specs: list[dict[str, Any]] = []
+        for p in ordered_suggestions[:3]:
+            cand = reg.settings.get(p)
+            if cand is not None:
+                candidate_specs.append(
+                    {
+                        "path": cand.path,
+                        "description": cand.description,
+                        "expected_schema": describe_type_schema(cand.value_model),
+                    }
+                )
         return teaching_error(
             "UNKNOWN_SETTING_PATH",
-            f"未知设置项：{args.path!r}",
-            expected_schema={"path": "dot.separated.setting", "value": "typed value", "reason": "string"},
-            suggestions=list(reg.settings.paths())[:12],
+            f"未知设置项：{args.path!r}。请直接使用完整顶级 SettingSpec.path（切勿把 JSON 子字段拼进 path）。",
+            expected_schema={"path": "dot.separated.setting", "value": "typed value", "candidate_specs": candidate_specs},
+            suggestions=ordered_suggestions,
         )
 
     principal = build_policy_principal(ctx)
