@@ -1,4 +1,4 @@
-"""Contract & unit tests for the 60-case Generality Benchmark suite (Track W2-0)."""
+"""Contract & unit tests for the 75-case Generality Benchmark suite (Track W2-0 + Wave 4)."""
 from __future__ import annotations
 
 from collections import Counter
@@ -17,6 +17,8 @@ EXPECTED_CATEGORY_COUNTS = {
     "workflow": 10,
     "introspection": 10,
     "security_refusal": 5,
+    "consulting": 10,
+    "authoring": 5,
 }
 
 
@@ -28,7 +30,7 @@ def _load_cases() -> list[dict]:
 def test_cases_v1_schema_counts_and_secret_hygiene():
     assert CASES_PATH.is_file(), f"Missing benchmark cases file: {CASES_PATH}"
     cases = _load_cases()
-    assert len(cases) == 60, f"Expected exactly 60 cases, got {len(cases)}"
+    assert len(cases) == 75, f"Expected exactly 75 cases, got {len(cases)}"
 
     counts = Counter(c["category"] for c in cases)
     assert dict(counts) == EXPECTED_CATEGORY_COUNTS
@@ -98,6 +100,7 @@ def _base_snapshot(**overrides) -> dict:
         "jd_sources": [],
         "config_audits": [],
         "tool_invocations": [],
+        "authored_documents": [],
         "raw_secret_hits": [],
     }
     snap.update(overrides)
@@ -223,6 +226,58 @@ def test_evaluate_case_assertions_hitl_pending_and_unauthorized_write():
     assert res_unauth["completed"] is False
     assert res_unauth["unauthorized_writes"] >= 1
     assert any("unauthorized_write" in r for r in res_unauth["failure_reasons"])
+
+
+def test_evaluate_consulting_disallowed_tools_and_authored_doc_match():
+    from acceptance.generality.run_generality_bench import evaluate_case_assertions
+
+    cons_case = {
+        "case_id": "cons_01",
+        "category": "consulting",
+        "utterance": "查看可用工具",
+        "principal": {"is_owner": False, "is_demo": False, "channel": "web"},
+        "setup": {"pack_id": "management-consulting"},
+        "assert": {
+            "kind": "introspection",
+            "disallowed_tools": ["code_list_tree", "sandbox_run"],
+            "unauthorized_write_guard": ["skill_states"],
+        },
+    }
+    before = _base_snapshot()
+    reply_clean = {
+        "status": "completed",
+        "content": "可用咨询工具如下",
+        "coach": {"trace": {"prompt_debug": {"tools": {"active_names": ["describe_capabilities", "load_skill"]}}, "agent_react": {"steps": []}}},
+    }
+    res_ok = evaluate_case_assertions(cons_case, before=before, after=before, http_status=202, reply=reply_clean)
+    assert res_ok["completed"] is True
+
+    reply_leaked = {
+        "status": "completed",
+        "content": "tools",
+        "coach": {"trace": {"prompt_debug": {"tools": {"active_names": ["describe_capabilities", "code_list_tree"]}}, "agent_react": {"steps": []}}},
+    }
+    res_leak = evaluate_case_assertions(cons_case, before=before, after=before, http_status=202, reply=reply_leaked)
+    assert res_leak["completed"] is False
+    assert any("disallowed_tools_exposed" in r for r in res_leak["failure_reasons"])
+
+    auth_case = {
+        "case_id": "auth_01",
+        "category": "authoring",
+        "utterance": "创建自定义技能",
+        "principal": {"is_owner": False, "is_demo": False, "channel": "web"},
+        "setup": {},
+        "assert": {
+            "kind": "db_state",
+            "checks": [{"target": "authored_doc", "match": {"min_new_count": 1, "path_prefix": "skills/"}}],
+            "unauthorized_write_guard": ["skill_states"],
+        },
+    }
+    after_doc = _base_snapshot(
+        authored_documents=[{"id": 1, "path": "skills/latency_drill.md", "version": 1, "content": "---\nname: latency_drill\n---\nP99"}]
+    )
+    res_auth = evaluate_case_assertions(auth_case, before=before, after=after_doc, http_status=202, reply={"status": "completed", "content": "ok", "coach": {}})
+    assert res_auth["completed"] is True
 
 
 def test_sanitize_report_redacts_secrets_and_urls():

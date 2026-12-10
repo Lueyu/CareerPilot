@@ -66,7 +66,7 @@ def test_all_six_plugins_register_and_meet_description_and_route_contracts() -> 
     reg = capability_plugins.bootstrap_all_plugins(reset=True)
     assert isinstance(reg, HarnessRegistry)
     plugin_ids = {p.id for p in reg.list_plugins()}
-    assert {"study", "learning", "bank", "assessment", "project", "config_control", "devices", "ingest"} <= plugin_ids
+    assert {"study", "learning", "bank", "assessment", "project", "config_control", "devices", "ingest", "authoring"} <= plugin_ids
 
     # Required settings exist across plugins
     expected_settings = {
@@ -140,7 +140,7 @@ def test_all_six_plugins_register_and_meet_description_and_route_contracts() -> 
     )
     assert err is None and block is not None and block["type"] == "analogy_card"
 
-    assert len(reg.skills.names()) >= 11
+    assert len(reg.skills.names()) >= 5
     assert isinstance(reg.get_code_bridge(), CodeSourceBridge)
 
     # Policy checks for readonly, dynamic memory risk, T2 approval setting, and T3 workspace.delete

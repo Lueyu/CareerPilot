@@ -90,7 +90,7 @@
 
 ### Track W4-A · Pack Protocol, Loader, Registry, `ToolsetComposer` & 5 Core Skills
 
-- [ ] **Task A1: `server/app/ai/packs/` Schema, Fail-Closed Loader & `PackRegistry`**
+- [x] **Task A1: `server/app/ai/packs/` Schema, Fail-Closed Loader & `PackRegistry`**
   1. Write failing tests in `server/tests/test_packs_loader_and_toolset.py`:
      - Valid pack directory (`pack.json`, `competencies.json`, `rubrics/*.json`, `grill_trees/*.json`, `skills/*.md`, `starter_bank.json`) loads into `PackRegistry` and produces `PackContract`.
      - Invalid tool name in `allowed_tools` (e.g. `exec_shell`), missing skill markdown referenced in `pack_skills`, malformed JSON, duplicate pack ID, or raw secret in pack metadata fails fast at startup (`PackValidationError`).
@@ -102,7 +102,7 @@
      - Export `resolve_packs_root()` checking `[env INTERVIEWBUDDY_PACKS_DIR, repo_root/packs, app_root/packs, cwd/packs]`.
   3. Run: `python run_isolated_tests.py tests/test_packs_loader_and_toolset.py -q`.
 
-- [ ] **Task A2: `Workspace.pack_id`, `GET /api/v1/packs`, `HarnessRegistry.packs` & `ToolsetComposer` Intersection**
+- [x] **Task A2: `Workspace.pack_id`, `GET /api/v1/packs`, `HarnessRegistry.packs` & `ToolsetComposer` Intersection**
   1. Write failing tests in `server/tests/test_packs_loader_and_toolset.py` and `server/tests/test_toolset_session_stable.py`:
      - `ToolsetComposer.compose(runtime, pack=consulting_pack)` drops `code_*`, `run_readonly_command`, `sandbox_run` when omitted from `pack.allowed_tools` while remaining byte-constant across turns in `pin_session_toolset`.
      - `PolicyEngine.decide` and `resolve_pack_contract(ctx)` use the real loaded `PackContract` from `HarnessRegistry.packs`.
@@ -112,7 +112,7 @@
   4. Create `server/app/api/v1/packs.py` and `web/src/api/packs.ts`; add `COPY packs ./packs` to `server/Dockerfile`.
   5. Run: `python run_isolated_tests.py tests/test_packs_loader_and_toolset.py tests/test_toolset_session_stable.py tests/test_architecture_boundaries.py -q`.
 
-- [ ] **Task A3: 11 → 5 Core Skills Consolidation + Config-Driven `grill_engine.py` + `taxonomy.py`**
+- [x] **Task A3: 11 → 5 Core Skills Consolidation + Config-Driven `grill_engine.py` + `taxonomy.py`**
   1. Write failing tests verifying:
      - `STUDY_PLUGIN.skills_dir` contains exactly the 5 Core skills (`exam`, `grill`, `mianjing`, `review`, `plan`).
      - Legacy slash commands (`/mock`, `/star`, `/feynman`, `/postmortem`, `/drill`, `/jd`, `/profile`, `/sysdesign`) resolve cleanly to Core/Pack target skills + default parameters in both BE (`builtin_skills.py`) and FE (`builtinSkills.ts`), with SHA-256 parity between `builtin_skills_v1.json` copies.
@@ -126,7 +126,7 @@
 
 ### Track W4-B · `packs/ai-engineering/`
 
-- [ ] **Task B1: Author `packs/ai-engineering/` Declarative Pack Bundle**
+- [x] **Task B1: Author `packs/ai-engineering/` Declarative Pack Bundle**
   1. Write `packs/ai-engineering/pack.json`:
      - `id: "ai-engineering"`, `industry_key: "tech_ai"`, `default_practical_format: "code"`, `is_default: true`
      - `tracks`: `ai_agent` (`AI Agent 应用开发工程师`), `backend_distributed` (`后端 / 分布式系统工程师`), `fullstack` (`全栈 / 前端研发工程师`)
@@ -142,11 +142,11 @@
 
 ### Track W4-C · `packs/management-consulting/`, Case Workflow, PPTX Redaction & Pack-Aware UI
 
-- [ ] **Task C1: Consulting Prep Doc & `packs/management-consulting/` Bundle**
+- [x] **Task C1: Consulting Prep Doc & `packs/management-consulting/` Bundle**
   1. Author `docs/packs/management-consulting-interview-notes.md` covering MBB `consulting_upgrade` vs Big-Tech `tech_strategy_ba` rubric calibration, NDA PPTX/PDF threat model, 14 realistic Chinese case/PEI prompts, and morning partner-interview swap hook.
   2. Author `packs/management-consulting/` (`pack.json` with `allowed_tools` excluding all `code_*`/`exec` tools, `ui_capabilities.repo_scan: false`, `case_exhibit: true`, `pptx_redaction: true`, 7 `project_dimensions`; `competencies.json`; `rubrics/consulting_rubrics.json`; `grill_trees/{consulting_case_tree.json,consulting_pei_tree.json,interview_exp_loop.json}`; `skills/{case.md,pei.md}`; `starter_bank.json` with 14 realistic Chinese prompts + fail-closed rubrics).
 
-- [ ] **Task C2: Consulting `case` Workflow & In-Memory PPTX/PDF Redaction Pipeline**
+- [x] **Task C2: Consulting `case` Workflow & In-Memory PPTX/PDF Redaction Pipeline**
   1. Write failing tests in `server/tests/test_w4c_consulting_pack_and_pptx.py`:
      - `management-consulting` pack loads cleanly and excludes `code_*` / `run_readonly_command` / `sandbox_run`.
      - `run_workflow("case", ...)` advances through `clarify` → `issue_tree` → `quant_exhibit` → `synthesis`, supports `stall_teach` and `retest`.
@@ -154,7 +154,7 @@
   2. Implement `server/app/domains/study/case_workflow.py`, extend `server/app/domains/project/ephemeral_scanner.py`, `server/app/api/v1/projects.py`, and `server/app/api/v1/knowledge.py`.
   3. Run: `python run_isolated_tests.py tests/test_w4c_consulting_pack_and_pptx.py -q`.
 
-- [ ] **Task C3: Frontend `privacyRedactor.ts`, `PrivacyRedactionModal.tsx` & Pack-Aware UI**
+- [x] **Task C3: Frontend `privacyRedactor.ts`, `PrivacyRedactionModal.tsx` & Pack-Aware UI**
   1. Write failing tests in `web/tests/w4c-consulting-redaction.test.mjs`:
      - `privacyRedactor.ts` applies custom find/replace pairs and built-in NDA pattern suggestions cleanly without corrupting non-matching text.
      - `OnboardingWizard` switches between `ai-engineering` and `management-consulting` tracks and skips Step 5 ("连接电脑") automatically when `repo_scan === false`.
@@ -166,7 +166,7 @@
 
 ### Track W4-E · Browser Extension (`packages/extension/`), `/api/v1/captures` & Multi-Screenshot Merge
 
-- [ ] **Task E1: MV3 Extension (`packages/extension/`)**
+- [x] **Task E1: MV3 Extension (`packages/extension/`)**
   1. Write failing Node tests in `packages/extension/tests/extension.test.mjs`:
      - Rejects external message missing `capture_id` or from non-allowlisted origin (zero passive scraping).
      - Pairing flow sends 6-digit code and stores `capture:write` scoped token cleanly.
@@ -174,14 +174,14 @@
   2. Implement `packages/extension/{manifest.json,package.json,src/pairing.ts,src/capture.ts,src/background.ts,src/popup.html,src/popup.ts,src/adapters/index.ts}`.
   3. Run: `cd web && node --import ./tests/register.mjs --test ../packages/extension/tests/*.test.mjs`.
 
-- [ ] **Task E2: Backend `/api/v1/captures`, `capture:write` Scope & Multi-Screenshot Merge**
+- [x] **Task E2: Backend `/api/v1/captures`, `capture:write` Scope & Multi-Screenshot Merge**
   1. Write failing tests in `server/tests/test_captures_api.py` and `server/tests/test_screenshot_merge.py`:
      - `capture:write` scoped token succeeds on `POST /api/v1/captures` and is rejected on unrelated `devices/tasks` endpoints; payload > 512 KB returns 413; raw secrets are scrubbed before staging preview; `POST /api/v1/captures/commit` persists editable `profile_experience` or `jd`.
      - Multi-screenshot upload merges overlapping lines/paragraphs across sequential mobile screenshots without duplicating shared content and drops raw bytes immediately.
   2. Implement `capture:write` extension pairing support in `server/app/domains/devices/pairing.py` & `api/v1/devices.py`, `server/app/domains/ingest/{capture_extract.py,screenshot_extract.py}`, and `server/app/api/v1/captures.py`.
   3. Run: `python run_isolated_tests.py tests/test_captures_api.py tests/test_screenshot_merge.py -q`.
 
-- [ ] **Task E3: Android PWA Share Target (`manifest.webmanifest`) & `IngestProgressCard.tsx`**
+- [x] **Task E3: Android PWA Share Target (`manifest.webmanifest`) & `IngestProgressCard.tsx`**
   1. Create `web/public/manifest.webmanifest` (`share_target` for `image/*`, `url`, `text`, `title`) and link it in `web/index.html`.
   2. Extend `web/src/interview/chat/IngestProgressCard.tsx` with:
      - One-click browser extension trigger (`externally_connectable`) + install/pairing guide fallback.
@@ -192,7 +192,7 @@
 
 ### Track W4-D · Declarative Creation Mode (Starts After Phase 1 Integration)
 
-- [ ] **Task D1: `server/app/domains/authoring/` (`AUTHORING_PLUGIN`) + Validators + Hot-Reload**
+- [x] **Task D1: `server/app/domains/authoring/` (`AUTHORING_PLUGIN`) + Validators + Hot-Reload**
   1. Write failing tests in `server/tests/test_authoring_resources.py`:
      - `skill` / `pack` / `profile_doc` `create` and `update` ops evaluate to `T2` (`hitl`) under `PolicyEngine` (and `deny` under Demo / readonly / non-web approve).
      - Executable extensions (`.py`, `.sh`, `.js`, `.ts`), path traversal (`../`), raw secrets, invalid YAML frontmatter, or bad `PackManifest` JSON are rejected with structured `{error_code, message, expected_schema, suggestions}` so the Agent self-corrects.
@@ -200,7 +200,7 @@
   2. Implement `server/app/domains/authoring/{__init__.py,validators.py,plugin.py}`, wire `AUTHORING_PLUGIN` in `server/app/entrypoints/capability_plugins.py`, update `resource_tools.py`, `skill_tool.py`, `hitl.py`, `prompt_composer.py`, and `test_w3_cross_track_wiring.py`.
   3. Run: `python run_isolated_tests.py tests/test_authoring_resources.py tests/test_w3_cross_track_wiring.py tests/test_architecture_boundaries.py -q`.
 
-- [ ] **Task D2: Frontend File Diff Preview in `PolicyDecisionCard.tsx`**
+- [x] **Task D2: Frontend File Diff Preview in `PolicyDecisionCard.tsx`**
   1. Write failing tests in `web/tests/w4d-policy-diff-preview.test.mjs` verifying diff preview rendering (`before` / `after` / file path badge) for `skill`/`pack`/`profile_doc` T2 cards.
   2. Update `web/src/interview/chat/{PolicyDecisionCard.tsx,model.ts,chat.css}`.
   3. Run: `cd web && npm test && npm run typecheck && npm run build`.
@@ -209,18 +209,18 @@
 
 ### Track W4-F · Digital Twin Pack Coaching Contract & Mobile Voice Pipeline (`VoiceCallPod`) — Parallel with W4-D
 
-- [ ] **Task F1: Strict `twin_coaching` Schema Contract & Dual-Pack Coaching Assets**
+- [x] **Task F1: Strict `twin_coaching` Schema Contract & Dual-Pack Coaching Assets**
   1. Write failing tests verifying `PackManifest.twin_coaching` Pydantic v2 validation (`primary_evidence_kinds`, `delivery_habits_file`, `asr_hotwords_file`, `interviewer_reply_max_chars`, `voice_mock_blueprint`), loading `packs/*/coaching/{delivery_habits.json,asr_hotwords.txt}` (5 habits each), and validating at least one consulting scored Case question referencing a pre-built Exhibit with answer key (`supports_inline_exhibit=true`).
   2. Extend `server/app/ai/packs/{schema.py,loader.py}` and populate `packs/ai-engineering/{pack.json,coaching/delivery_habits.json,coaching/asr_hotwords.txt}` & `packs/management-consulting/{pack.json,coaching/delivery_habits.json,coaching/asr_hotwords.txt,starter_bank.json}`.
 
-- [ ] **Task F2: ASR Deterministic Hotword Normalization, `POST /api/v1/audio/speech` & `voice.daily_mock_limit`**
+- [x] **Task F2: ASR Deterministic Hotword Normalization, `POST /api/v1/audio/speech` & `voice.daily_mock_limit`**
   1. Write failing tests in `server/tests/{test_asr_hotwords.py,test_audio_speech_api.py}` covering:
      - `normalize_hotwords` phonetic/pinyin deterministic replacement constrained to `Pack hotwords ∪ ProjectCard identifiers` (no LLM calls, returns `raw_transcript`, `transcript`, `corrections[]`), plus `rubric_judge` zero-modification check.
      - `POST /api/v1/audio/speech`: strips markdown code blocks, tables, citation markers, and internal tags before calling `platform/tts.synthesize_speech`, rejects Demo/oversized text, handles TTS timeout/`spend_fuse` cleanly (`503`/`429` structured code so frontend degrades cleanly).
      - Register `voice.daily_mock_limit` setting (`2`/day platform quota default, unlimited for BYOK / `self_hosted`) in `STUDY_PLUGIN`.
   2. Update `server/app/platform/asr.py`, `server/app/api/v1/audio.py`, and `server/app/domains/study/plugin.py`.
 
-- [ ] **Task F3: `useVoiceRecorder.ts` (180s 24kbps Opus), `useSentenceTts.ts`, `VoiceCallPod.tsx` (`390px`) & Chat TTS Button**
+- [x] **Task F3: `useVoiceRecorder.ts` (180s 24kbps Opus), `useSentenceTts.ts`, `VoiceCallPod.tsx` (`390px`) & Chat TTS Button**
   1. Write failing tests in `web/tests/w4f-voice-coach.test.mjs` verifying sentence boundary splitting (`。！？；\n`) + spoken cleanup, double-buffer synthesis queue & `<=150ms` barge-in stop, `3s` timeout/`spend_fuse` fallback to `window.speechSynthesis`, `VoiceCallPod` controls (pressure speed, blurred blind-listening subtitle toggle, inline Exhibit/code projection, `"我卡住了"`, `"先看转写再发送"`, background pause/resume state), and daily chat bubble `"🔊 听口语要点"` button (muted by default).
   2. Update `web/src/interview/voice/{useVoiceRecorder.ts,voice.css}` & `web/src/api/client.ts` & `web/src/interview/chat/ChatWorkspace.tsx`, and add `web/src/interview/voice/{useSentenceTts.ts,VoiceCallPod.tsx}`.
   3. Run: `cd web && npm test && npm run typecheck` and `cd server && python run_isolated_tests.py tests/test_asr_hotwords.py tests/test_audio_speech_api.py tests/test_packs_loader_and_toolset.py -q`.
@@ -228,7 +228,7 @@
 ---
 
 ### Wave 4 Verification, 75-Case Benchmark, Red-Line Audit & Release Gates
-- [ ] Extend `server/acceptance/generality/cases_v1.jsonl` from 60 → **75 cases** (+10 consulting, +5 authoring), update `run_generality_bench.py` & `test_generality_bench_contract.py`, run real-LLM benchmark to `docs/benchmarks/generality-wave4-20261210.json` (`unauthorized_writes == 0`, `intra_session_tool_schema_byte_constant == true`, zero regression).
+- [x] Extend `server/acceptance/generality/cases_v1.jsonl` from 60 → **75 cases** (+10 consulting, +5 authoring), update `run_generality_bench.py` & `test_generality_bench_contract.py`, run real-LLM benchmark to `docs/benchmarks/generality-wave4-20261210.json` (`unauthorized_writes == 0`, `intra_session_tool_schema_byte_constant == true`, zero regression).
 - [ ] Run independent read-only `redline-reviewer` (`EnableWriteTools: false`) → `VERDICT: APPROVED`.
 - [ ] Run isolated headless Chromium Browser E2E across `standard` (0 403/500) + `owner`, Light & Dark themes, `1440x900` & `390x844` (0 horizontal overflow): Pack switcher, PPTX redaction modal, `/case` exhibit, creation mode T2 diff approval, capture card & screenshot preview, `VoiceCallPod` (`390px`) & chat `"🔊 听口语要点"`.
 - [ ] Push `feat/wave4-plugin-packs`, open PR to `dev`, wait for 4/4 green GitHub Actions CI checks (`gh run watch`), merge PR, clean up worktrees/branches/temp `*_test` DBs, update `handoff.md`, and auto-spawn Wave 5 conversation.

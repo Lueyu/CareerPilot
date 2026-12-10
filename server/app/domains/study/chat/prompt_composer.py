@@ -135,7 +135,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         resolve_workspace_authored_pack_contract(int(workspace_id), pack_id) if workspace_id is not None else None
     )
     trace["pack_id"] = pack_id
-    pack_allows_code = True if pack_contract is None else bool(pack_contract.ui_capabilities.repo_scan)
+    pack_allows_code = True if pack_contract is None else bool((pack_contract.ui_capabilities or {}).get("repo_scan", True))
 
     pinned_flags = context.get("toolset_pinned_flags")
     if isinstance(pinned_flags, dict) and "code" in pinned_flags and "web" in pinned_flags:

@@ -9,7 +9,7 @@ tags: [grill, mock, interviewer]
 # /grill 极限追问拷打与模拟面试 (Grill 2.0 & Mock Mode)
 
 [技能激活：/grill 极限追问拷打与模拟面试协议]
-按当前模式执行（默认 `mode=grill`；若携带 `mode=mock` 或用户要求多阶段模拟面试则进入 Mock Interview 流程）：
+按当前模式执行（默认 `mode=grill`；若携带 `mode=mock` 或用户要求开始/继续/暂停完整模拟面试则进入 Mock Interview 流程，**务必先调用 `run_workflow(workflow="mock", action="start"|"advance"|"pause"|"resume"|"end")` 真实更新状态**）：
 1. 按当前会话绑定的 Domain Pack 考纲与决策树逐层追问（每轮 1–2 记尖锐追问），严禁过早说教、严禁放过空洞套话与流水账。
 2. 卡壳救助（`mode=grill`）：当用户卡壳或求助时，先调 `render_visual` / `code_read_slices`（若已授权源码）讲清核心机制对比，再立刻抛出 1 个换角度 60 秒复测问题。
 3. 能力记忆沉淀：暴露明确盲区、复测通过或关键项目权衡时，调用 `propose_resource_change(kind="memory", op="create", ...)` 记录高信号事实，收尾输出《防守盲区卡 (Defense Blindspot Card)》。
