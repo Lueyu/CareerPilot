@@ -374,7 +374,7 @@
 }
 
 .interview-app .cp-chrono-bezel {
-  stroke: rgba(255, 255, 255, 0.14);
+  stroke: var(--border-hairline, #ddd7c8);
   stroke-width: 1.5;
 }
 
@@ -383,31 +383,31 @@
 }
 
 .interview-app .cp-chrono-tick {
-  stroke: rgba(255, 255, 255, 0.22);
+  stroke: var(--border-hairline, #ddd7c8);
   stroke-width: 1;
   stroke-linecap: round;
 }
 
 .interview-app .cp-chrono-tick.is-major {
-  stroke: rgba(255, 255, 255, 0.36);
+  stroke: var(--border-strong, #c5bda9);
   stroke-width: 1.5;
 }
 
 .interview-app .cp-chrono-tick.is-active {
-  stroke: #9e9af9;
+  stroke: var(--text-accent, #2a5568);
 }
 
 .interview-app .cp-chrono.is-warning .cp-chrono-tick.is-active {
-  stroke: #fbbf24;
+  stroke: var(--text-seal, #a8382b);
 }
 
 .interview-app .cp-chrono-track {
-  stroke: rgba(255, 255, 255, 0.1);
+  stroke: var(--border-hairline, #ddd7c8);
   stroke-width: 4;
 }
 
 .interview-app .cp-chrono-progress {
-  stroke: #746ff5;
+  stroke: var(--text-accent, #2a5568);
   stroke-width: 4.5;
   stroke-linecap: round;
   transition:
@@ -416,7 +416,7 @@
 }
 
 .interview-app .cp-chrono.is-warning .cp-chrono-progress {
-  stroke: #f59e0b;
+  stroke: var(--text-seal, #a8382b);
 }
 
 .interview-app .cp-chrono-center {
@@ -435,24 +435,24 @@
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.12em;
-  color: rgba(244, 244, 246, 0.65);
+  color: var(--text-muted, #666057);
 }
 
 .interview-app .cp-chrono-time {
   font-size: 26px;
   font-weight: 700;
   line-height: 1.1;
-  color: #f4f4f6;
+  color: var(--text-primary, #1c1a17);
 }
 
 .interview-app .cp-chrono.is-warning .cp-chrono-time {
-  color: #fcd34d;
+  color: var(--text-seal, #a8382b);
 }
 
 .interview-app .cp-chrono-answered {
   font-size: 11px;
   font-weight: 500;
-  color: rgba(244, 244, 246, 0.72);
+  color: var(--text-secondary, #57524a);
 }
 
 /* -------------------------------------------------------------------------- */

@@ -12,12 +12,18 @@ import './exam.css';
 export { ExamConfiguration } from './ExamConfiguration';
 
 type AttemptSummary = {
-  id: number; title: string; status: string; origin_session_id?: number | null; interview_agent?: boolean;
+  id: number;
+  title: string;
+  status: string;
+  question_count?: number;
+  origin_session_id?: number | null;
+  interview_agent?: boolean;
 };
 
 function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: string }) {
   const copy = useCopy();
   const [attempts, setAttempts] = useState<AttemptSummary[]>();
+  const [activeAttempt, setActiveAttempt] = useState<AttemptSummary | null>(null);
   const [error, setError] = useState<ErrorLike>(null);
   const [retry, setRetry] = useState(0);
   const [voicePodOpen, setVoicePodOpen] = useState(false);
@@ -26,8 +32,23 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
     api.get<{ history: AttemptSummary[] }>('/exams').then(
       data => {
         if (ignore) return;
-        setAttempts(data.history.filter(attempt => attempt.interview_agent &&
-          (!sessionId || attempt.origin_session_id === sessionId)).slice(0, 8));
+        const history = data.history ?? [];
+        const activeMatch =
+          history.find(
+            attempt =>
+              attempt.status === 'ACTIVE' &&
+              (!sessionId || attempt.origin_session_id === sessionId),
+          ) ?? null;
+        setActiveAttempt(activeMatch);
+        setAttempts(
+          history
+            .filter(
+              attempt =>
+                (attempt.interview_agent || attempt.status === 'ACTIVE') &&
+                (!sessionId || attempt.origin_session_id === sessionId),
+            )
+            .slice(0, 8),
+        );
         setError(null);
       },
       err => { if (!ignore) setError(normalizeError(err, errorMessage(err))); },
@@ -73,6 +94,41 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
         packId="ai-engineering"
         onClose={() => setVoicePodOpen(false)}
       />
+    ) : null}
+    {activeAttempt ? (
+      <section
+        className="cp-active-frozen-exam-card"
+        data-testid="active-frozen-exam-card"
+        aria-label={copy('进行中的闭卷定级考', 'Active Frozen Exam')}
+      >
+        <div className="ib-v5-page-title-block">
+          <span className="ib-v5-kicker is-seal">
+            {copy('ACTIVE FROZEN EXAM · 进行中的闭卷定级考', 'ACTIVE FROZEN EXAM · RESUME NOW')}
+          </span>
+          <h2 className="ib-v5-section-title">
+            {activeAttempt.title} · #{activeAttempt.id}
+          </h2>
+          <p className="ib-v5-section-sub">
+            {copy(
+              `当前工作区有一份尚未交卷的闭卷定级答卷${
+                activeAttempt.question_count ? `（共 ${activeAttempt.question_count} 题）` : ''
+              }，草稿已自动冻结保护，点击即可一键进入续答。`,
+              `An active closed-book paper${
+                activeAttempt.question_count ? ` (${activeAttempt.question_count} questions)` : ''
+              } is in progress. Click to resume immediately.`,
+            )}
+          </p>
+        </div>
+        <div className="ib-v5-hub-toolbar">
+          <Link
+            className="ib-v5-btn ib-v5-btn--primary"
+            data-testid="resume-active-exam-btn"
+            to={examHref(activeAttempt.id, false)}
+          >
+            {copy(`继续作答 #${activeAttempt.id} →`, `Resume Exam #${activeAttempt.id} →`)}
+          </Link>
+        </div>
+      </section>
     ) : null}
     <ExamConfiguration sessionId={sessionId} topic={topic} />
     {(attempts?.length || error) ? <details className="ia-exam-card ia-exam-recent" open>

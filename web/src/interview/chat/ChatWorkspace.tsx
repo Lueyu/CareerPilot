@@ -2567,17 +2567,27 @@ function Conversation({
                         type="button"
                         className="cp-voice-pod-launch-btn"
                         data-testid="hero-voice-call-pod-btn"
+                        style={{
+                          background: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          border: "1px solid var(--border-hairline)",
+                        }}
                         onClick={() => setVoiceCallOpen(true)}
                       >
-                        <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
+                        <span>{label("启动语音模拟面", "Start Voice Mock")}</span>
                       </button>
                       <button
                         type="button"
                         className="cp-voice-pod-launch-btn"
                         data-testid="hero-debrief-panel-btn"
+                        style={{
+                          background: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          border: "1px solid var(--border-hairline)",
+                        }}
                         onClick={() => setDebriefOpen(true)}
                       >
-                        <span>🧭 {label("真题复盘审核", "Interview Debrief")}</span>
+                        <span>{label("真题复盘审核", "Interview Debrief")}</span>
                       </button>
                     </div>
                   </section>

@@ -1155,11 +1155,12 @@ test("shell rail, topbar, drawer, and command palette support full zh-CN / en bi
   try {
     const view = await env.mount();
 
-    // Minimal 3-control topbar: Cmd+K, Task Center trigger, Theme toggle
+    // Unified topbar: Cmd+K, Task Center trigger, and single Xuan-Paper/Pine-Soot theme pill (no duplicate legacy .ia-theme)
     const topTools = view.root.findByProps({ className: "ia-top-tools" });
     assert.equal(topTools.findAllByProps({ className: "ia-cmdk-trigger" }).length, 1);
     assert.equal(topTools.findAllByProps({ "data-testid": "task-center-trigger" }).length, 1);
-    assert.equal(topTools.findAllByProps({ className: "ia-theme" }).length, 1);
+    assert.equal(topTools.findAllByProps({ "data-testid": "workspace-theme-pill" }).length, 1);
+    assert.equal(topTools.findAllByProps({ className: "ia-theme" }).length, 0);
 
     let out = JSON.stringify(view.toJSON());
     assert.ok(out.includes("费曼伴学台"));

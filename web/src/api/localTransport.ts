@@ -109,26 +109,32 @@ export function selectLocalWorkspace(slug: string) {
   globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
 }
 
-export function switchLocalWorkspace(slug: string) {
+export function switchLocalWorkspace(slug: string, options?: { silent?: boolean }) {
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
   globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
   browserWorkspace = slug;
-  notifySessionChanged();
+  if (!options?.silent) {
+    notifySessionChanged();
+  }
 }
 
 export function localFetch(path: string, options: RequestInit = {}) {
   const acct = localAccountScope();
+  const ws = localWorkspace();
   const isCookieSession = Boolean(acct && acct !== 'pat');
+  const rawToken = globalThis.sessionStorage?.getItem?.('cp-login-token') || '';
   const tokenHeader: Record<string, string> = isCookieSession
     ? {}
-    : { 'X-Api-Token': globalThis.sessionStorage?.getItem?.('cp-login-token') || '' };
+    : ws === 'demo' && !rawToken
+      ? {}
+      : { 'X-Api-Token': rawToken };
 
   return fetch(resolveDefaultApiBase() + path, {
     credentials: 'include',
     ...options,
     headers: {
       ...tokenHeader,
-      'X-Workspace': localWorkspace(),
+      'X-Workspace': ws,
       'Accept-Language': getLocale(),
       ...options.headers,
     },

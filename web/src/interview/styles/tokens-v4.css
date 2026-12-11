@@ -48,6 +48,8 @@
   --text-amber-bg: #f6ecd8;
   --border-hairline: #ddd7c8;
   --border-strong: #c5bda9;
+  --bg-cta-primary: #1c1a17;
+  --text-on-primary: #fffefa;
 
   /* Warm Xuan-Paper Light Surfaces (100% Opaque — Zero Bleed) */
   --cp-bg-canvas: #f6f3ec;
@@ -174,6 +176,8 @@
   --text-amber-bg: #302617;
   --border-hairline: #35312a;
   --border-strong: #4a443a;
+  --bg-cta-primary: #f2efe9;
+  --text-on-primary: #141311;
 
   /* Pine-Soot Chalk Dark Surfaces (100% Opaque — Zero Bleed) */
   --cp-bg-canvas: #141311;

@@ -506,7 +506,7 @@
   position: sticky;
   z-index: 20;
   top: 0;
-  padding: 0 28px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--cp-border-subtle);
   background: var(--cp-bg-glass);
   backdrop-filter: var(--cp-glass-blur);
@@ -515,23 +515,32 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .ia-location,
 .ia-top-tools {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .ia-location {
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 13.5px;
   color: var(--cp-text-primary);
 }
 
 .ia-location strong {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -539,9 +548,18 @@
 
 .ia-mobile-menu-btn {
   display: none;
+  flex-shrink: 0;
 }
 
 .ia-top-tools {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ia-top-tools .cp-topbar-tour-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -2987,7 +3005,9 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .interview-app .cp-pack-pill {
@@ -2995,7 +3015,9 @@
   align-items: center;
   gap: 5px;
   height: 28px;
-  max-width: 170px;
+  min-width: 0;
+  max-width: 158px;
+  overflow: hidden;
   padding: 0 9px;
   border-radius: var(--cp-radius-full);
   border: 1px solid var(--cp-border-default);
@@ -3019,6 +3041,7 @@
 }
 
 .interview-app .cp-pack-pill-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3089,9 +3112,10 @@
 
 @media (max-width: 768px) {
   .interview-app .cp-pack-pill {
-    max-width: 112px;
-    padding: 0 7px;
-    font-size: 11.5px;
+    max-width: 88px;
+    height: 26px;
+    padding: 0 6px;
+    font-size: 11px;
   }
 }
 

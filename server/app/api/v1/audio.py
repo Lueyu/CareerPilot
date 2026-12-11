@@ -149,6 +149,24 @@ async def _collect_workspace_hotwords(session: AsyncSession, ws: Workspace) -> l
     return words
 
 
+@router.get("/capabilities")
+async def get_audio_capabilities(
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, bool]:
+    """Report whether server-side Cloud TTS / ASR are configured so browsers can fall back cleanly without 503s."""
+    is_demo = bool(ws.is_demo or ws.slug == "demo")
+    tts_cfg = resolve_tts_config()
+    asr_cfg = await resolve_asr_config(session, ws.id)
+    tts_key = str((tts_cfg.get("api_key") if isinstance(tts_cfg, dict) else getattr(tts_cfg, "api_key", "")) or "").strip()
+    asr_key = str((asr_cfg.get("api_key") if isinstance(asr_cfg, dict) else getattr(asr_cfg, "api_key", "")) or "").strip()
+    return {
+        "tts_configured": (not is_demo) and bool(tts_key),
+        "asr_configured": (not is_demo) and bool(asr_key),
+        "browser_fallback": True,
+    }
+
+
 @router.post("/transcribe")
 async def transcribe_audio(
     file: Annotated[UploadFile, File(...)],

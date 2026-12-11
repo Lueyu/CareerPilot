@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { authApi } from "../../api/auth";
 import { api, getWorkspace, type ExamHistoryPage } from "../../api/client";
-import type { PodcastLibrary } from "../../api/podcasts";
+import { podcastApi, type PodcastEpisode, type PodcastLibrary } from "../../api/podcasts";
+import { useLocale } from "../../i18n";
 import { DegradedNoLlmBanner } from "../kit/EditorialProvenance";
 import { LiveWaveform } from "../kit/MotionFeedback";
 import { useOnboarding } from "../onboarding/OnboardingContext";
@@ -18,7 +19,7 @@ import LongTermMemorySection, {
   type MemoryListPayload,
 } from "./LongTermMemorySection";
 import { ButtonLink, Icon, PageTitle, type Items, useRead } from "./ui";
-import { duration, readyEpisodes } from "../../podcasts/library/model";
+import { canPreview, duration, readyEpisodes } from "../../podcasts/library/model";
 
 const sections = [
   {
@@ -66,12 +67,15 @@ const sections = [
 ] as const;
 
 function LibraryHome() {
+  const english = useLocale() === "en";
   const { state: obState } = useOnboarding();
   const [generatingPack, setGeneratingPack] = useState(false);
   const [packMsg, setPackMsg] = useState<string | null>(null);
   const [selectedGraphIdx, setSelectedGraphIdx] = useState(0);
   const [synthesizingPodcast, setSynthesizingPodcast] = useState(false);
   const [podcastStatus, setPodcastStatus] = useState<string | null>(null);
+  const [speakingEpisodeId, setSpeakingEpisodeId] = useState<number | null>(null);
+  const [scriptSummaryByEp, setScriptSummaryByEp] = useState<Record<number, string>>({});
   const [podcastDegraded, setPodcastDegraded] = useState<{
     generation_mode?: string | null;
     degraded?: boolean | null;
@@ -90,7 +94,9 @@ function LibraryHome() {
   const coreMemoryCount = durableMemories.filter(
     (item) => resolveMemoryTier(item) === "core",
   ).length;
-  const ready = readyEpisodes(podcasts.data?.episodes ?? []);
+  const allEpisodes = podcasts.data?.episodes ?? [];
+  const ready = readyEpisodes(allEpisodes);
+  const previewable = allEpisodes.filter(canPreview);
 
   const notesCount =
     admitted.data && !admitted.error
@@ -102,7 +108,7 @@ function LibraryHome() {
 
   const materialsCount =
     materials.data && !materials.error && podcasts.data && !podcasts.error
-      ? materials.data.items.length + ready.length
+      ? materials.data.items.length + previewable.length
       : undefined;
 
   const counts: Record<string, number | undefined> = {
@@ -118,11 +124,94 @@ function LibraryHome() {
     (episode) =>
       episode.position_seconds > 0 && episode.position_seconds < episode.duration_seconds,
   );
-  const episode = resumed ?? ready[0];
+  const episode = resumed ?? ready[0] ?? previewable[0];
+  const episodeHasMp3 = Boolean(episode && episode.status === "ready" && !episode.audio_expired);
   const episodeProgress =
     episode && episode.duration_seconds > 0
       ? Math.min(1, Math.max(0, episode.position_seconds / episode.duration_seconds))
       : 0;
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!episode || episodeHasMp3 || scriptSummaryByEp[episode.id]) return;
+    let cancelled = false;
+    void podcastApi
+      .script(episode.id)
+      .then((res) => {
+        if (cancelled || !res?.script) return;
+        const cleaned = res.script
+          .replace(/[#*`>_~]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (cleaned) {
+          setScriptSummaryByEp((prev) => ({ ...prev, [episode.id]: cleaned }));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [episode, episodeHasMp3, scriptSummaryByEp]);
+
+  async function handleToggleScriptSpeech(target: PodcastEpisode) {
+    if (speakingEpisodeId === target.id) {
+      if (typeof window !== "undefined" && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+      setSpeakingEpisodeId(null);
+      return;
+    }
+
+    let scriptText = scriptSummaryByEp[target.id] || "";
+    if (!scriptText) {
+      const fetched = await podcastApi.script(target.id).catch(() => null);
+      if (fetched?.script) {
+        scriptText = fetched.script
+          .replace(/[#*`>_~]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (scriptText) {
+          setScriptSummaryByEp((prev) => ({ ...prev, [target.id]: scriptText }));
+        }
+      }
+    }
+    const spoken = (scriptText || `${target.title}。${target.topic || ""}`).slice(0, 1800);
+    if (
+      typeof window !== "undefined" &&
+      window.speechSynthesis &&
+      typeof SpeechSynthesisUtterance !== "undefined"
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(spoken);
+        utt.lang = english ? "en-US" : "zh-CN";
+        utt.rate = 1.04;
+        utt.onend = () => setSpeakingEpisodeId((cur) => (cur === target.id ? null : cur));
+        utt.onerror = () => setSpeakingEpisodeId((cur) => (cur === target.id ? null : cur));
+        setSpeakingEpisodeId(target.id);
+        window.speechSynthesis.speak(utt);
+        return;
+      } catch {
+        /* fallback status update below */
+      }
+    }
+    setSpeakingEpisodeId(target.id);
+  }
 
   const badgeFor = (id: string): { label: string; tone: "pass" | "partial" | "neutral" } | null => {
     if (id === "memory") {
@@ -143,8 +232,8 @@ function LibraryHome() {
       if (resumed) {
         return { label: `${duration(resumed.position_seconds)} 待续听`, tone: "pass" };
       }
-      if (podcasts.data && !podcasts.error && ready.length > 0) {
-        return { label: `${ready.length} 集播客`, tone: "neutral" };
+      if (podcasts.data && !podcasts.error && previewable.length > 0) {
+        return { label: `${previewable.length} 集播客`, tone: "neutral" };
       }
       return { label: "笔记 + 播客", tone: "neutral" };
     }
@@ -325,8 +414,12 @@ function LibraryHome() {
       <section className="ib-v5-card" data-testid="library-knowledge-graph">
         <div className="ib-v5-section-head">
           <div>
-            <span className="ib-v5-kicker">KNOWLEDGE_LINKS · 知识图谱与双链笔记</span>
-            <h2 className="ib-v5-section-title">考点因果关联图谱与错题双链切片</h2>
+            <span className="ib-v5-kicker">
+              {english ? "Knowledge Causal Graph · 双链错题切片" : "知识因果关联图谱 · 双链错题切片"}
+            </span>
+            <h2 className="ib-v5-section-title">
+              {english ? "Knowledge Causal Graph & Bi-Directional Notes" : "知识因果关联图谱与错题双链切片"}
+            </h2>
           </div>
           <ButtonLink to="/library/notes">打开双链笔记与真题库</ButtonLink>
         </div>
@@ -337,7 +430,7 @@ function LibraryHome() {
               width="100%"
               height="190"
               role="img"
-              aria-label="knowledge_links 考点关联图谱"
+              aria-label={english ? "Knowledge Causal Graph" : "知识因果关联图谱"}
             >
               <line x1="110" y1="64" x2="290" y2="44" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
               <line x1="290" y1="44" x2="470" y2="68" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
@@ -381,7 +474,9 @@ function LibraryHome() {
           <div className="ib-v5-card">
             <div className="ib-v5-section-head">
               <strong>{activeGraphNode?.label}</strong>
-              <span className="ib-v5-prov-badge is-code">knowledge_links 已关联</span>
+              <span className="ib-v5-prov-badge is-code">
+                {english ? "Knowledge Causal Graph" : "知识因果关联图谱"}
+              </span>
             </div>
             <p className="ib-v5-section-sub">{activeGraphNode?.summary}</p>
             <div className="ib-v5-hub-toolbar">
@@ -434,7 +529,7 @@ function LibraryHome() {
           <div className="ial-podcast-home-row cp-lib-podcast-row">
             <div className="cp-lib-wave-wrap">
               <LiveWaveform
-                playing={false}
+                playing={speakingEpisodeId === episode.id}
                 bars={18}
                 progress={episodeProgress}
                 ariaLabel={`${episode.title} 播放进度`}
@@ -443,12 +538,40 @@ function LibraryHome() {
             <div>
               <strong>{episode.title}</strong>
               <small className="cp-tabular">
-                {[episode.topic, duration(episode.duration_seconds)].filter(Boolean).join(" · ")}
+                {[
+                  episode.topic,
+                  episode.duration_seconds > 0
+                    ? duration(episode.duration_seconds)
+                    : "双人播客文稿已就绪",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </small>
+              {!episodeHasMp3 && scriptSummaryByEp[episode.id] ? (
+                <p className="ib-v5-section-sub" style={{ marginTop: 4 }}>
+                  {scriptSummaryByEp[episode.id].slice(0, 118)}
+                  {scriptSummaryByEp[episode.id].length > 118 ? "…" : ""}
+                </p>
+              ) : null}
             </div>
-            <ButtonLink to={`/library/podcasts?episode=${episode.id}`} primary>
-              {resumed ? "继续听" : "播放这集"}
-            </ButtonLink>
+            <div className="ib-v5-hub-toolbar">
+              {!episodeHasMp3 ? (
+                <button
+                  type="button"
+                  className="ib-v5-btn ib-v5-btn--primary"
+                  data-testid="library-podcast-script-tts-btn"
+                  aria-pressed={speakingEpisodeId === episode.id}
+                  onClick={() => void handleToggleScriptSpeech(episode)}
+                >
+                  {speakingEpisodeId === episode.id
+                    ? "■ 停止试听双人播客文稿"
+                    : "▶ 试听双人播客文稿"}
+                </button>
+              ) : null}
+              <ButtonLink to={`/library/podcasts?episode=${episode.id}`} primary={episodeHasMp3}>
+                {episodeHasMp3 ? (resumed ? "继续听" : "播放这集") : "查看完整文稿"}
+              </ButtonLink>
+            </div>
           </div>
         ) : (
           <div className="ial-toolbar">

@@ -63,8 +63,8 @@ export function ExamChronometer({
       <svg viewBox="0 0 192 192" width={safeSize} height={safeSize} aria-hidden="true">
         <defs>
           <radialGradient id={faceGradId} cx="50%" cy="38%" r="65%">
-            <stop offset="0%" stopColor="#1E2136" />
-            <stop offset="100%" stopColor="#0E101C" />
+            <stop offset="0%" stopColor="var(--bg-surface, #FFFEFA)" />
+            <stop offset="100%" stopColor="var(--bg-canvas, #FAF8F3)" />
           </radialGradient>
         </defs>
 
@@ -73,7 +73,7 @@ export function ExamChronometer({
           cx={CHRONO_CENTER}
           cy={CHRONO_CENTER}
           r={90}
-          fill={`url(#${faceGradId})`}
+          fill="var(--bg-surface, #FFFEFA)"
         />
 
         <g className="cp-chrono-ticks">

@@ -50,7 +50,7 @@ function RoutedAppSwitch() {
   const wantsDemo = params.get('demo') === '1';
   if (wantsDemo && localWorkspace() !== 'demo') {
     try {
-      switchLocalWorkspace('demo');
+      switchLocalWorkspace('demo', { silent: true });
     } catch {
       /* ignore storage errors */
     }

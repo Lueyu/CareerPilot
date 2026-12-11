@@ -394,6 +394,7 @@ export function CodeEditor({
       <div
         className="ib-v5-card"
         data-testid="mobile-spoken-reasoning-only"
+        style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
       >
         <div className="ib-v5-hub-toolbar">
           <span className="ib-v5-prov-badge is-oral">
@@ -595,6 +596,7 @@ export function CodeEditor({
           className="ib-v5-wasm-box"
           data-testid="pyodide-wasm-output"
           data-wasm-mode={wasmResult.mode}
+          style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
         >
           <div className="ib-v5-wasm-head">
             <span className={`ib-v5-prov-badge ${wasmResult.ok ? "is-llm" : "is-oral"}`}>

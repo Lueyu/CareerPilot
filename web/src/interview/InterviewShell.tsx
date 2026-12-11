@@ -20,7 +20,6 @@ import { BrandEmblem } from "./kit/BrandEmblem";
 import { Icon } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
 import GettingStartedChecklist from "./onboarding/GettingStartedChecklist";
-import { DeviceStatusBar } from "./layout/DeviceStatusBar";
 import { EdgeStatusCapsule } from "./layout/EdgeStatusCapsule";
 import { useOnboarding } from "./onboarding/OnboardingContext";
 import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
@@ -1034,24 +1033,9 @@ function InterviewShellInner() {
               >
                 <Icon name="more" size={20} />
               </button>
-              <button
-                type="button"
-                className="ia-theme"
-                onClick={toggleTheme}
-                aria-label={label(
-                  dark ? "切换到宣纸浅色" : "切换到松烟深色",
-                  dark ? "Switch to Xuan-Paper light" : "Switch to Pine-Soot dark",
-                )}
-              >
-                <Icon name={dark ? "sun" : "moon"} size={16} />
-                <span className="ia-theme-label">
-                  {dark ? label("宣纸", "Paper") : label("松烟", "Soot")}
-                </span>
-              </button>
             </div>
           </div>
         </header>
-        <DeviceStatusBar />
         <main className="ia-stage" data-page={page?.icon}>
           <Outlet />
         </main>

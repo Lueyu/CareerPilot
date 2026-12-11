@@ -431,7 +431,30 @@ async def test_demo_workspace_allows_reads_and_blocks_writes_for_non_owner_and_o
         await owner_c.post("/api/v1/auth/claim-owner", json={"api_token": get_settings().api_token})
         await user_c.post("/api/v1/auth/register", json={"username": "demo_viewer", "password": "viewerpassphrase"})
 
-        # GET works on demo for Non-Owner, Cookie Owner, and PAT Owner
+        # GET works on demo for Anonymous (no cookie, stale cookie, stale PAT), Non-Owner, Cookie Owner, and PAT Owner
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as anon_c:
+            me_anon = await anon_c.get("/api/v1/auth/me", headers={"X-Workspace": "demo"})
+            assert me_anon.status_code == 200, me_anon.text
+            assert me_anon.json()["authenticated"] is False
+            assert me_anon.json()["workspace"]["slug"] == "demo"
+            assert me_anon.json()["workspace"]["is_demo"] is True
+
+            # Even with a stale/expired browser cookie or stale invalid X-Api-Token, safe GET on demo resolves anon-demo
+            anon_c.cookies.set("cp_session", "stale-expired-cookie-value")
+            me_stale_cookie = await anon_c.get("/api/v1/auth/me", headers={"X-Workspace": "demo"})
+            assert me_stale_cookie.status_code == 200, me_stale_cookie.text
+            assert me_stale_cookie.json()["workspace"]["slug"] == "demo"
+
+            me_stale_tok = await anon_c.get(
+                "/api/v1/auth/me",
+                headers={"X-Workspace": "demo", "X-Api-Token": "invalid-stale-pat"},
+            )
+            assert me_stale_tok.status_code == 200, me_stale_tok.text
+            assert me_stale_tok.json()["workspace"]["slug"] == "demo"
+
+            # Non-demo workspace with stale cookie STILL fails closed with 401
+            assert (await anon_c.get("/api/v1/auth/me", headers={"X-Workspace": "personal"})).status_code == 401
+
         assert (await user_c.get("/api/v1/settings/overview", headers={"X-Workspace": "demo"})).status_code == 200
         assert (await owner_c.get("/api/v1/settings/overview", headers={"X-Workspace": "demo"})).status_code == 200
         assert (

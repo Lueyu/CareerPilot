@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Lock, Mic, Pause, Play, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { api, workspaceStorageKey, type AsrHotwordCorrection } from "../../api/client";
 import {
@@ -19,6 +19,47 @@ import {
   useVoiceRecorder,
 } from "./useVoiceRecorder";
 import "./voice.css";
+
+function renderFormattedSubtitle(raw: string): ReactNode {
+  if (!raw) return null;
+  const normalized = raw
+    .replace(/```[\s\S]*?```/g, (block) => {
+      const inner = block.replace(/^```[a-zA-Z0-9_-]*\s*/, "").replace(/```$/, "").trim();
+      return inner ? `\`${inner.slice(0, 120)}\`` : "";
+    })
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/|\/)[^)]+\)/g, "$1");
+
+  const lines = normalized
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*>\s+/, "")
+        .replace(/^\s*[-*]\s+/, "• ")
+        .trim(),
+    )
+    .filter(Boolean);
+
+  const tokenRe = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+
+  return lines.map((line, lineIdx) => {
+    const parts = line.split(tokenRe).filter(Boolean);
+    return (
+      <Fragment key={`sub-line-${lineIdx}`}>
+        {lineIdx > 0 ? <br /> : null}
+        {parts.map((part, partIdx) => {
+          if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+            return <strong key={`b-${partIdx}`}>{part.slice(2, -2).replace(/\*\*/g, "")}</strong>;
+          }
+          if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+            return <code key={`c-${partIdx}`}>{part.slice(1, -1)}</code>;
+          }
+          return <Fragment key={`t-${partIdx}`}>{part.replace(/\*\*/g, "").replace(/`/g, "")}</Fragment>;
+        })}
+      </Fragment>
+    );
+  });
+}
 
 export interface VoiceCallPodExhibit {
   type: "table" | "chart" | "code_block" | string;
@@ -822,11 +863,12 @@ export function VoiceCallPod({
             </span>
           </div>
           <p className="cp-voice-pod__subtitle-text">
-            {effectiveInterviewerText.trim() ||
-              label(
-                "开始后，面试官针对你真实代码与项目证据的压力追问将在此雾化呈现。",
-                "Interviewer follow-up prompts grounded in your code evidence appear here.",
-              )}
+            {effectiveInterviewerText.trim()
+              ? renderFormattedSubtitle(effectiveInterviewerText.trim())
+              : label(
+                  "开始后，面试官针对你真实代码与项目证据的压力追问将在此雾化呈现。",
+                  "Interviewer follow-up prompts grounded in your code evidence appear here.",
+                )}
           </p>
         </section>
 

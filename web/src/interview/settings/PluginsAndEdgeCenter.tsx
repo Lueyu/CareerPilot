@@ -511,7 +511,12 @@ export function PluginsAndEdgeCenter({
           ) : null}
 
           {devices.length > 1 && (
-            <div className="ib-v5-pill-strip" role="tablist" aria-label={label("选择边缘设备", "Select edge device")}>
+            <div
+              className="ib-v5-pill-strip"
+              role="tablist"
+              aria-label={label("选择边缘设备", "Select edge device")}
+              style={{ display: "flex", flexWrap: "wrap", gap: 8, maxWidth: "100%", minWidth: 0 }}
+            >
               {devices.map((dev) => (
                 <button
                   key={dev.id}
@@ -519,6 +524,7 @@ export function PluginsAndEdgeCenter({
                   role="tab"
                   aria-selected={selectedDeviceId === dev.id}
                   className={`ib-v5-tab-pill ${selectedDeviceId === dev.id ? "is-active" : ""}`}
+                  style={{ maxWidth: "100%", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}
                   onClick={() => void handleSelectDevice(dev.id)}
                 >
                   {dev.name} {dev.online ? "●" : "○"}

@@ -207,6 +207,15 @@ function AuthGateCore({
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
 
+  const wantsDemo = new URLSearchParams(nav.search).get('demo') === '1';
+  if (wantsDemo && localWorkspace() !== 'demo') {
+    try {
+      switchLocalWorkspace('demo', { silent: true });
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
   const initialReady = !requiresLocalLogin || hasStoredPatSession();
   const [ready, setReady] = useState(initialReady);
   const [checking, setChecking] = useState(() => requiresLocalLogin && !initialReady);
@@ -278,6 +287,9 @@ function AuthGateCore({
   }, [syncWorkspaceAndPodcast]);
 
   useEffect(() => {
+    if (wantsDemo) {
+      setActiveWorkspace((prev) => (prev === 'demo' ? prev : 'demo'));
+    }
     let active = true;
     if (!requiresLocalLogin) {
       setChecking(false);
@@ -310,10 +322,12 @@ function AuthGateCore({
       } catch {
         if (!active) return;
         if (!initialReady) {
-          try {
-            clearLocalSession();
-          } catch {
-            /* ignore storage errors */
+          if (!wantsDemo) {
+            try {
+              clearLocalSession();
+            } catch {
+              /* ignore storage errors */
+            }
           }
           setSession(null);
           setReady(false);
@@ -331,7 +345,7 @@ function AuthGateCore({
     return () => {
       active = false;
     };
-  }, [initialReady, syncWorkspaceAndPodcast]);
+  }, [initialReady, syncWorkspaceAndPodcast, wantsDemo]);
 
   const signOut = useCallback(() => {
     if (!requiresLocalLogin) return;
@@ -422,9 +436,9 @@ function AuthGateCore({
             style={{
               padding: '6px 14px',
               fontSize: '12px',
-              background: 'var(--cp-accent-tint, rgba(37, 99, 235, 0.08))',
-              color: 'var(--cp-accent-text, inherit)',
-              borderBottom: '1px solid var(--cp-border-subtle, rgba(148, 163, 184, 0.2))',
+              background: 'var(--bg-canvas, #faf8f3)',
+              color: 'var(--text-accent, #2a5568)',
+              borderBottom: '1px solid var(--border-hairline, #ddd7c8)',
               textAlign: 'center',
             }}
           >

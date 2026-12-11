@@ -795,8 +795,8 @@ test("ExamChronometer formats time, renders exact 60 ticks, warning boundary, cl
       const grad = timer.findByType("radialGradient");
       assert.match(grad.props.id, /^[a-zA-Z0-9_-]+$/);
       const stops = grad.findAllByType("stop");
-      assert.ok(stops.some((s) => s.props.stopColor === "#1E2136"));
-      assert.ok(stops.some((s) => s.props.stopColor === "#0E101C"));
+      assert.ok(stops.some((s) => s.props.stopColor === "var(--bg-surface, #FFFEFA)"));
+      assert.ok(stops.some((s) => s.props.stopColor === "var(--bg-canvas, #FAF8F3)"));
       return grad.props.id;
     });
     assert.equal(new Set(gradIds).size, gradIds.length);

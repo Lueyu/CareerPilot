@@ -822,6 +822,7 @@ export function TimedExam({
                   <div
                     className="cp-exam-sandbox-bar ib-v5-wasm-box"
                     data-testid="exam-sandbox-panel"
+                    style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
                   >
                     <div className="ib-v5-wasm-head">
                       <div className="ib-v5-hub-toolbar">
