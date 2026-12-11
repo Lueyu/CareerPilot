@@ -1,39 +1,63 @@
-"""InterviewBuddy host-native CLI entrypoint (`pair`, `agent`, `tasks`, `grill`, `push`, `profile`, `byok`, `selfhost`)."""
+"""InterviewBuddy v3 host-native 8-command CLI (`pair`, `daemon`, `policy`, `research`, `plugin`, `byok`, `mcp`, `selfhost`)."""
 from __future__ import annotations
 
 import argparse
+import asyncio
 import getpass
 import json
-from pathlib import Path
+import os
 import socket
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
 
 import httpx
 from rich.console import Console
-from rich.table import Table
 
 from interviewbuddy_cli.byok_sync import (
+    NoModelKeyError,
     clear_local_key,
     resolve_model_execution_plan,
     set_local_key,
     sync_cloud_byok,
 )
-from interviewbuddy_cli.device_agent import DeviceAgentWorker
-from interviewbuddy_cli.grill import push_project_card, run_grill
+from interviewbuddy_cli.daemon_ws import (
+    EdgeDaemonWsClient,
+    install_daemon_autostart,
+    read_daemon_state,
+    start_daemon_background,
+    stop_daemon,
+)
+from interviewbuddy_cli.grill import push_project_card, run_research
 from interviewbuddy_cli.keychain import KeychainStore
-from interviewbuddy_cli.local_policy import evaluate_task_policy
-from interviewbuddy_cli.profile_sync import pull_profile, push_profile
+from interviewbuddy_cli.local_policy import (
+    PrivacyBlocklistError,
+    add_policy_root,
+    get_policy_status,
+    remove_policy_root,
+    set_policy_mode,
+)
+from interviewbuddy_cli.mcp_bridge import install_mcp_config, run_mcp_stdio_server
+from interviewbuddy_cli.plugin_host import LocalPluginError, LocalPluginHost
 from interviewbuddy_cli.selfhost import run_selfhost_down, run_selfhost_status, run_selfhost_up
 from interviewbuddy_cli.state_db import (
-    DeviceStateDB,
     ensure_ib_layout,
     load_config,
     load_device_policy,
     save_config,
-    save_device_policy,
 )
 
 console = Console()
+
+EIGHT_COMMAND_GROUPS: tuple[str, ...] = (
+    "pair",
+    "daemon",
+    "policy",
+    "research",
+    "plugin",
+    "byok",
+    "mcp",
+    "selfhost",
+)
 
 
 def _load_auth(ib_home: Path) -> tuple[str, str, KeychainStore]:
@@ -44,19 +68,26 @@ def _load_auth(ib_home: Path) -> tuple[str, str, KeychainStore]:
     return server_url, tok, kc
 
 
-def _cmd_pair(args: argparse.Namespace, ib_home: Path) -> int:
+def _cmd_pair(args: argparse.Namespace, ib_home: Path, *, http_client: httpx.Client | None = None) -> int:
     code = (args.code_opt or args.code_pos or "").strip()
     if not code:
-        console.print("[red]Missing 6-digit pairing code (--code 123456 or positional 123456).[/red]")
+        console.print("[red]Missing 6-digit pairing code (e.g. `interviewbuddy pair 123456`).[/red]")
         return 2
     server_url = (args.server or str(load_config(ib_home).get("server_url") or "http://127.0.0.1:8000")).rstrip("/")
     dev_name = args.name or socket.gethostname() or "Local-Device"
     policy = load_device_policy(ib_home)
     repos = [{"alias": alias} for alias in (policy.get("repos") or {})]
-    with httpx.Client(base_url=server_url, timeout=15.0) as client:
+    own_client = http_client is None
+    client = http_client or httpx.Client(base_url=server_url, timeout=15.0)
+    try:
         resp = client.post(
             "/api/v1/devices/pair/complete",
-            json={"code": code, "device_name": dev_name, "capabilities": ["codekit", "git"], "repos": repos},
+            json={
+                "code": code,
+                "device_name": dev_name,
+                "capabilities": ["codekit", "git", "wss", "local_plugins"],
+                "repos": repos,
+            },
         )
         resp.raise_for_status()
         data = resp.json()
@@ -75,188 +106,333 @@ def _cmd_pair(args: argparse.Namespace, ib_home: Path) -> int:
         )
         if data.get("byok_sync_consented"):
             sync_cloud_byok(client, device_token=data["device_token"], keychain=kc)
+    finally:
+        if own_client:
+            client.close()
     console.print(f"[green]Paired device #{data['device_id']} ({data['name']}) with {server_url}[/green]")
     return 0
 
 
-def _cmd_agent(args: argparse.Namespace, ib_home: Path) -> int:
-    server_url, tok, kc = _load_auth(ib_home)
-    if not tok:
-        console.print("[red]Device not paired yet. Run `interviewbuddy pair --code <code>` first.[/red]")
-        return 2
-    worker = DeviceAgentWorker(ib_home=ib_home, server_url=server_url, device_token=tok, keychain=kc)
-    try:
-        if args.once:
-            worker.poll_once(wait=args.wait)
-        else:
-            console.print(f"[cyan]Device agent listening on {server_url} (IB_HOME={ib_home})...[/cyan]")
-            worker.run_forever(wait=args.wait)
-    finally:
-        worker.close()
-    return 0
-
-
-def _cmd_tasks(args: argparse.Namespace, ib_home: Path) -> int:
-    db = DeviceStateDB(ib_home / "device.sqlite")
-    action = args.tasks_action or "list"
-    if action == "list":
-        rows = db.list_task_mirrors(status=args.status)
-        table = Table(title="Device Tasks (Local Mirror)")
-        table.add_column("ID")
-        table.add_column("Kind")
-        table.add_column("Status")
-        table.add_column("Updated")
-        for r in rows:
-            table.add_row(r["id"], r["kind"], r["status"], r["updated_at"])
-        console.print(table)
+def _cmd_daemon(args: argparse.Namespace, ib_home: Path) -> int:
+    act = args.daemon_action
+    if act == "status":
+        state = read_daemon_state(ib_home)
+        console.print_json(data=state)
+        return 0
+    if act == "stop":
+        state = stop_daemon(ib_home)
+        console.print_json(data=state)
+        return 0
+    if act == "install-autostart":
+        res = install_daemon_autostart(ib_home)
+        console.print_json(data=res)
         return 0
 
-    task = db.get_task_mirror(args.task_id)
-    if task is None:
-        console.print(f"[red]Task {args.task_id} not found in local mirror.[/red]")
+    server_url, tok, _kc = _load_auth(ib_home)
+    if not tok:
+        console.print("[red]Device not paired yet. Run `interviewbuddy pair <code>` first.[/red]")
+        return 2
+    if args.once:
+        client = EdgeDaemonWsClient(ib_home=ib_home, server_url=server_url, device_token=tok)
+        ack = asyncio.run(client.run_once())
+        console.print_json(data={"ok": True, "mode": "once", "ack": ack})
+        return 0
+    if args.foreground:
+        client = EdgeDaemonWsClient(ib_home=ib_home, server_url=server_url, device_token=tok)
+        try:
+            asyncio.run(client.run_forever())
+        except KeyboardInterrupt:
+            pass
+        return 0
+    state = start_daemon_background(ib_home)
+    console.print_json(data=state)
+    return 0
+
+
+def _cmd_policy(args: argparse.Namespace, ib_home: Path) -> int:
+    act = args.policy_action
+    try:
+        if act == "status":
+            console.print_json(data=get_policy_status(ib_home))
+            return 0
+        if act == "mode":
+            console.print_json(data=set_policy_mode(ib_home, args.mode))
+            return 0
+        if act == "add":
+            console.print_json(data=add_policy_root(ib_home, args.path, alias=args.alias))
+            return 0
+        if act == "remove":
+            console.print_json(data=remove_policy_root(ib_home, args.target))
+            return 0
+    except PrivacyBlocklistError as exc:
+        console.print_json(data={"ok": False, "error_code": exc.error_code, "message": str(exc)})
+        return 3
+    except (KeyError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
         return 1
-    pol = load_device_policy(ib_home)
-    decision = evaluate_task_policy(task, policy=pol, state_db=db)
-    db.record_approval(task["id"], task["kind"], decision.scope_key, decision="approved" if action == "approve" else "rejected")
-    console.print(f"[green]Recorded local decision={action} for task {task['id']}[/green]")
+    return 1
+
+
+def _cmd_research(args: argparse.Namespace, ib_home: Path, *, http_client: httpx.Client | None = None) -> int:
+    try:
+        res = run_research(
+            args.target,
+            ib_home=ib_home,
+            attach_files=args.attach or (),
+            deep=bool(args.deep),
+            allow_excerpts=bool(args.allow_excerpts),
+            export_card_path=args.export_card,
+        )
+    except PrivacyBlocklistError as exc:
+        console.print_json(data={"ok": False, "error_code": exc.error_code, "message": str(exc)})
+        return 3
+    except (PermissionError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+
+    output: dict[str, Any] = {
+        "ok": True,
+        "generation_mode": res["generation_mode"],
+        "elapsed_ms": res["elapsed_ms"],
+        "preview": res["preview"],
+        "attachments": res["attachments"],
+        "grounding": res["grounding"],
+        "exported_path": res["exported_path"],
+    }
+    if args.push:
+        server_url, tok, _kc = _load_auth(ib_home)
+        if not tok:
+            console.print("[red]Device not paired yet; cannot `--push` ProjectCard.[/red]")
+            return 2
+        push_out = push_project_card(
+            res["card"],
+            server_url=server_url,
+            device_token=tok,
+            confirm_fn=lambda _prev: True if args.confirm_push else input("Push redacted ProjectCard to cloud? [y/N]: ").strip().lower() in ("y", "yes"),
+            client=http_client,
+        )
+        output["pushed"] = bool(push_out.get("pushed"))
+        output["push_response"] = push_out.get("response")
+    console.print_json(data=output)
     return 0
 
 
-def _cmd_grill(args: argparse.Namespace, ib_home: Path) -> int:
-    export_path = args.export_card
-    if args.export_card_flag and export_path is None:
-        export_path = str(Path(args.repo_path).resolve() / "project-card.v1.json")
-    res = run_grill(
-        args.repo_path,
-        deep=args.deep,
-        allow_excerpts=args.allow_excerpts,
-        export_card_path=export_path,
-        index_db_path=ib_home / "index" / f"{Path(args.repo_path).resolve().name}.sqlite",
-    )
-    console.print_json(data=res["preview"])
-    if res["exported_path"]:
-        console.print(f"[green]Exported ProjectCard v1 -> {res['exported_path']}[/green]")
-    return 0
+def _cmd_plugin(args: argparse.Namespace, ib_home: Path) -> int:
+    host = LocalPluginHost(ib_home)
+    act = args.plugin_action
+    try:
+        if act == "list":
+            items = host.export_public_manifests()
+            console.print_json(data={"items": items, "total_count": len(items)})
+            return 0
+        if act == "add":
+            added = host.add_plugin(args.path)
+            console.print_json(data={"ok": True, "plugin_id": added["plugin_id"], "tools": [t["name"] for t in added["tools"]]})
+            return 0
+        if act == "remove":
+            host.remove_plugin(args.plugin_id)
+            console.print_json(data={"ok": True, "removed": args.plugin_id})
+            return 0
+        if act == "enable":
+            updated = host.set_enabled(args.plugin_id, True)
+            console.print_json(data={"ok": True, "plugin_id": updated["plugin_id"], "enabled": True})
+            return 0
+        if act == "disable":
+            updated = host.set_enabled(args.plugin_id, False)
+            console.print_json(data={"ok": True, "plugin_id": updated["plugin_id"], "enabled": False})
+            return 0
+    except PrivacyBlocklistError as exc:
+        console.print_json(data={"ok": False, "error_code": exc.error_code, "message": str(exc)})
+        return 3
+    except LocalPluginError as exc:
+        console.print_json(data={"ok": False, "error_code": exc.error_code, "message": str(exc)})
+        return 1
+    return 1
 
 
-def _cmd_push(args: argparse.Namespace, ib_home: Path) -> int:
-    card_path = Path(args.card_path).expanduser().resolve()
-    card = json.loads(card_path.read_text(encoding="utf-8"))
-    server_url, tok, _kc = _load_auth(ib_home)
-    if not tok:
-        console.print("[red]Device not paired yet.[/red]")
-        return 2
-
-    def _confirm(preview: dict) -> bool:
-        console.print("[bold]ProjectCard Redaction Preview:[/bold]")
-        console.print_json(data=preview)
-        if args.confirm_push:
-            return True
-        ans = input("Push this redacted ProjectCard to cloud? [y/N]: ").strip().lower()
-        return ans in ("y", "yes")
-
-    res = push_project_card(card, server_url=server_url, device_token=tok, confirm_fn=_confirm)
-    console.print(res)
-    return 0 if res.get("pushed") else 1
-
-
-def _cmd_profile(args: argparse.Namespace, ib_home: Path) -> int:
-    server_url, tok, _kc = _load_auth(ib_home)
-    if not tok:
-        console.print("[red]Device not paired yet.[/red]")
-        return 2
-    with httpx.Client(base_url=server_url, timeout=20.0) as client:
-        if args.profile_action == "pull":
-            console.print(pull_profile(client, ib_home=ib_home, device_token=tok))
-        else:
-            console.print(push_profile(client, ib_home=ib_home, device_token=tok, paths=args.paths or None))
-    return 0
-
-
-def _cmd_byok(args: argparse.Namespace, ib_home: Path) -> int:
+def _cmd_byok(args: argparse.Namespace, ib_home: Path, *, http_client: httpx.Client | None = None) -> int:
     server_url, tok, kc = _load_auth(ib_home)
     act = args.byok_action
+    prov = (args.provider_opt or args.provider_pos or "openai_compatible").strip()
     if act == "sync":
         if not tok:
             console.print("[red]Device not paired yet.[/red]")
             return 2
-        with httpx.Client(base_url=server_url, timeout=15.0) as client:
-            console.print(sync_cloud_byok(client, device_token=tok, keychain=kc))
+        own = http_client is None
+        client = http_client or httpx.Client(base_url=server_url, timeout=15.0)
+        try:
+            console.print_json(data=sync_cloud_byok(client, device_token=tok, keychain=kc))
+        finally:
+            if own:
+                client.close()
         return 0
     if act == "set":
-        api_key = getpass.getpass(f"Enter API key for {args.provider}: ")
-        set_local_key(kc, provider=args.provider, api_key=api_key, base_url=args.base_url or "", model=args.model or "")
-        console.print(f"[green]Stored local Plan A override key for {args.provider} in keychain.[/green]")
+        api_key = (args.api_key or os.environ.get("IB_BYOK_API_KEY") or "").strip()
+        if not api_key:
+            api_key = getpass.getpass(f"Enter API key for {prov}: ").strip()
+        if not api_key:
+            console.print("[red]API key must not be empty.[/red]")
+            return 2
+        set_local_key(kc, provider=prov, api_key=api_key, base_url=args.base_url or "", model=args.model or "")
+        console.print_json(data={"ok": True, "plan": "A", "provider": prov, "base_url": args.base_url or None, "model": args.model or None})
         return 0
     if act == "clear":
-        clear_local_key(kc, provider=args.provider)
-        console.print(f"[green]Cleared local override key for {args.provider}.[/green]")
+        clear_prov = None if (args.provider_opt is None and args.provider_pos is None) else prov
+        clear_local_key(kc, provider=clear_prov)
+        console.print_json(data={"ok": True, "cleared": clear_prov or "all"})
         return 0
-    if act == "relay":
-        cfg = load_config(ib_home)
-        cfg["plan_b_cloud_relay"] = bool(args.enable)
-        save_config(ib_home, cfg)
-        console.print(f"plan_b_cloud_relay={cfg['plan_b_cloud_relay']}")
-        return 0
-    plan = resolve_model_execution_plan(ib_home, kc)
-    console.print({"plan": plan.plan, "source": plan.source, "provider": plan.provider, "model": plan.model, "direct": plan.direct_vendor_call, "warning": plan.warning})
+
+    try:
+        plan = resolve_model_execution_plan(ib_home, kc)
+        console.print_json(
+            data={
+                "configured": True,
+                "plan": plan.plan,
+                "source": plan.source,
+                "provider": plan.provider,
+                "base_url": plan.base_url,
+                "model": plan.model,
+                "direct": plan.direct_vendor_call,
+            }
+        )
+    except NoModelKeyError:
+        console.print_json(data={"configured": False, "generation_mode": "degraded_no_llm"})
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace, ib_home: Path) -> int:
+    if args.mcp_action == "install":
+        res = install_mcp_config(ib_home=ib_home, client=args.client, target_dir=args.target)
+        console.print_json(data=res)
+        return 0
+    return run_mcp_stdio_server(ib_home=ib_home)
+
+
+def _cmd_selfhost(args: argparse.Namespace, ib_home: Path) -> int:
+    if args.selfhost_action == "up":
+        res = run_selfhost_up(
+            server_url=args.url,
+            web_url=args.web_url,
+            ib_home=ib_home,
+            env_file=args.env_file,
+            project_dir=args.project_dir,
+            pairing_code=args.code,
+            hardened=args.hardened,
+            start_agent=args.start_agent,
+            open_browser=args.open_browser,
+            device_name=args.name,
+            wait_seconds=args.wait_seconds,
+        )
+        console.print(
+            f"[green]Self-hosted InterviewBuddy ready[/green] "
+            f"API={res['server_url']} Web={res['onboarding_url']} "
+            f"Device=#{res['device']['device_id']} ({res['device']['name']}) "
+            f"AgentStarted={res['agent_started']}"
+        )
+        console.print(res["mcp_instructions"])
+        return 0
+    if args.selfhost_action == "down":
+        res = run_selfhost_down(
+            env_file=args.env_file,
+            ib_home=ib_home,
+            project_dir=args.project_dir,
+            remove_volumes=args.volumes,
+        )
+        console.print(f"[yellow]Stopped self-hosted services (env={res['env_file']})[/yellow]")
+        return 0
+    res = run_selfhost_status(
+        server_url=args.url,
+        web_url=args.web_url,
+        env_file=args.env_file,
+        ib_home=ib_home,
+        project_dir=args.project_dir,
+    )
+    console.print(
+        f"Ready={res['ready']} Paired={res['paired']} Device={res['device_id']} "
+        f"Profile={res['security_profile']} API={res['server_url']}"
+    )
+    console.print(res["mcp_instructions"])
+    return 0 if res["ready"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="interviewbuddy", description="InterviewBuddy Host-Native Device CLI")
+    p = argparse.ArgumentParser(prog="interviewbuddy", description="InterviewBuddy v3 Host-Native Edge CLI")
     p.add_argument("--ib-home", default=None, help="Override IB_HOME data directory")
     sub = p.add_subparsers(dest="command", required=True)
 
-    p_pair = sub.add_parser("pair", help="Pair this device with a 6-digit pairing code")
+    # 1. pair
+    p_pair = sub.add_parser("pair", help="Pair this host with a 6-digit pairing code")
     p_pair.add_argument("code_pos", nargs="?", default=None)
     p_pair.add_argument("--code", dest="code_opt", default=None)
     p_pair.add_argument("--server", default=None)
     p_pair.add_argument("--name", default=None)
 
-    p_dev = sub.add_parser("device", help="Device subcommands")
-    dev_sub = p_dev.add_subparsers(dest="device_sub", required=True)
-    p_dp = dev_sub.add_parser("pair")
-    p_dp.add_argument("code_pos", nargs="?", default=None)
-    p_dp.add_argument("--code", dest="code_opt", default=None)
-    p_dp.add_argument("--server", default=None)
-    p_dp.add_argument("--name", default=None)
+    # 2. daemon
+    p_daemon = sub.add_parser("daemon", help="Manage outbound persistent Edge WebSocket daemon")
+    daemon_sub = p_daemon.add_subparsers(dest="daemon_action", required=True)
+    p_d_start = daemon_sub.add_parser("start", help="Start outbound Edge WebSocket daemon")
+    p_d_start.add_argument("--foreground", action="store_true")
+    p_d_start.add_argument("--once", action="store_true")
+    daemon_sub.add_parser("stop", help="Stop background Edge WebSocket daemon")
+    daemon_sub.add_parser("status", help="Inspect Edge WebSocket daemon status")
+    daemon_sub.add_parser("install-autostart", help="Generate user-level OS autostart script")
 
-    p_agent = sub.add_parser("agent", help="Run outbound device mailbox worker")
-    p_agent.add_argument("--once", action="store_true")
-    p_agent.add_argument("--wait", type=int, default=25)
+    # 3. policy
+    p_pol = sub.add_parser("policy", help="Configure local-only host access policy (`ask | workspace | global`)")
+    pol_sub = p_pol.add_subparsers(dest="policy_action", required=True)
+    p_pol_mode = pol_sub.add_parser("mode", help="Set local policy mode (`ask | workspace | global`)")
+    p_pol_mode.add_argument("mode", choices=["ask", "workspace", "global"])
+    p_pol_add = pol_sub.add_parser("add", help="Authorize a local workspace root directory")
+    p_pol_add.add_argument("path")
+    p_pol_add.add_argument("--alias", default=None)
+    p_pol_rm = pol_sub.add_parser("remove", help="Remove an authorized workspace root or alias")
+    p_pol_rm.add_argument("target")
+    pol_sub.add_parser("status", help="Display current local policy mode and authorized roots")
 
-    p_tasks = sub.add_parser("tasks", help="Inspect or approve local mirrored device tasks")
-    p_tasks.add_argument("tasks_action", nargs="?", choices=["list", "approve", "reject"], default="list")
-    p_tasks.add_argument("task_id", nargs="?", default=None)
-    p_tasks.add_argument("--status", default=None)
+    # 4. research
+    p_res = sub.add_parser("research", help="Docker-free fast/deep repository & heterogeneous document research")
+    p_res.add_argument("target", help="Local repository path or trusted Git URL")
+    p_res.add_argument("--attach", action="append", default=[], help="Attach .pptx/.pdf/.xlsx/.ipynb/.parquet/.sqlite/.md")
+    p_res.add_argument("--deep", action="store_true", help="Run BYOK OpenAI-compatible deep architectural synthesis")
+    p_res.add_argument("--push", action="store_true", help="Push redacted ProjectCard v1 thick evidence pack to cloud")
+    p_res.add_argument("--yes", dest="confirm_push", action="store_true", default=False)
+    p_res.add_argument("--allow-excerpts", action="store_true", default=False)
+    p_res.add_argument("--export-card", dest="export_card", nargs="?", const="project-card.v1.json", default=None)
 
-    p_grill = sub.add_parser("grill", help="Analyze a local repository and optionally export ProjectCard v1")
-    p_grill.add_argument("repo_path")
-    p_grill.add_argument("--deep", action="store_true")
-    p_grill.add_argument("--allow-excerpts", action="store_true")
-    p_grill.add_argument("--export-card", dest="export_card", nargs="?", const="project-card.v1.json", default=None)
-    p_grill.add_argument("--export-card-flag", action="store_true", help=argparse.SUPPRESS)
+    # 5. plugin
+    p_plug = sub.add_parser("plugin", help="Manage Tier-C zero-cloud local plugins")
+    plug_sub = p_plug.add_subparsers(dest="plugin_action", required=True)
+    p_plug_add = plug_sub.add_parser("add", help="Register a local plugin directory containing plugin.json")
+    p_plug_add.add_argument("path")
+    p_plug_rm = plug_sub.add_parser("remove", help="Unregister a local plugin by ID")
+    p_plug_rm.add_argument("plugin_id")
+    plug_sub.add_parser("list", help="List registered Tier-C local plugins")
+    p_plug_en = plug_sub.add_parser("enable", help="Enable a local plugin")
+    p_plug_en.add_argument("plugin_id")
+    p_plug_dis = plug_sub.add_parser("disable", help="Disable a local plugin")
+    p_plug_dis.add_argument("plugin_id")
 
-    p_push = sub.add_parser("push", help="Preview redaction and push ProjectCard v1 to server")
-    p_push.add_argument("card_path", nargs="?", default="project-card.v1.json")
-    p_push.add_argument("--yes", dest="confirm_push", action="store_true")
-
-    p_prof = sub.add_parser("profile", help="Sync authored profile documents")
-    p_prof.add_argument("profile_action", choices=["pull", "push"])
-    p_prof.add_argument("--path", dest="paths", action="append", default=[])
-
-    p_byok = sub.add_parser("byok", help="Manage Plan C/A/B BYOK sync & overrides")
-    p_byok.add_argument("byok_action", choices=["sync", "set", "clear", "relay", "status"])
-    p_byok.add_argument("provider", nargs="?", default="deepseek")
+    # 6. byok
+    p_byok = sub.add_parser("byok", help="Manage OpenAI-compatible BYOK keys (`set | status | sync | clear`)")
+    p_byok.add_argument("byok_action", choices=["set", "status", "sync", "clear"])
+    p_byok.add_argument("provider_pos", nargs="?", default=None)
+    p_byok.add_argument("--provider", dest="provider_opt", default=None)
     p_byok.add_argument("--base-url", default="")
     p_byok.add_argument("--model", default="")
-    p_byok.add_argument("--enable", action="store_true")
+    p_byok.add_argument("--api-key", dest="api_key", default=None, help=argparse.SUPPRESS)
 
-    p_sh = sub.add_parser("selfhost", help="Self-hosted T2 loopback lifecycle (`up`, `down`, `status`)")
+    # 7. mcp
+    p_mcp = sub.add_parser("mcp", help="Install `.mcp.json` for Claude Code / Cursor or serve stdio MCP bridge")
+    mcp_sub = p_mcp.add_subparsers(dest="mcp_action", required=True)
+    p_mcp_inst = mcp_sub.add_parser("install", help="Write `.mcp.json` for Claude Code or Cursor")
+    p_mcp_inst.add_argument("--client", choices=["claude", "cursor"], default="claude")
+    p_mcp_inst.add_argument("--target", default=None)
+    mcp_sub.add_parser("serve", help="Run stdio MCP server")
+
+    # 8. selfhost
+    p_sh = sub.add_parser("selfhost", help="Self-hosted T2 loopback lifecycle (`up | down | status`)")
     sh_sub = p_sh.add_subparsers(dest="selfhost_action", required=True)
-
-    p_sh_up = sh_sub.add_parser("up", help="Start self-hosted stack, pair host CLI agent, and open onboarding")
+    p_sh_up = sh_sub.add_parser("up", help="Start self-hosted stack, pair host daemon, and open onboarding")
     p_sh_up.add_argument("--url", default="http://127.0.0.1:8000")
     p_sh_up.add_argument("--web-url", default=None)
     p_sh_up.add_argument("--code", default=None)
@@ -268,12 +444,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_sh_up.add_argument("--open-browser", dest="open_browser", action="store_true", default=True)
     p_sh_up.add_argument("--no-browser", dest="open_browser", action="store_false")
     p_sh_up.add_argument("--wait-seconds", type=float, default=60.0)
-
     p_sh_down = sh_sub.add_parser("down", help="Stop self-hosted Docker Compose stack")
     p_sh_down.add_argument("--env-file", default=None)
     p_sh_down.add_argument("--project-dir", default=None)
     p_sh_down.add_argument("--volumes", action="store_true")
-
     p_sh_status = sh_sub.add_parser("status", help="Inspect self-hosted readiness and pairing status")
     p_sh_status.add_argument("--url", default="http://127.0.0.1:8000")
     p_sh_status.add_argument("--web-url", default=None)
@@ -282,71 +456,87 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _normalize_legacy_argv(raw_argv: Sequence[str]) -> tuple[list[str], str | None]:
+    """Rewrite internal legacy `grill` / `push` invocations while keeping `--help` strictly 8 commands."""
+    tokens = list(raw_argv)
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--ib-home":
+            idx += 2
+            continue
+        if tok.startswith("--ib-home="):
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        if tok == "grill":
+            tokens[idx] = "research"
+            return tokens, None
+        if tok == "push":
+            return tokens[:idx] + tokens[idx + 1 :], "legacy_push"
+        break
+    return tokens, None
+
+
+def _run_legacy_push(rest_tokens: list[str], ib_home: Path) -> int:
+    ap = argparse.ArgumentParser(prog="interviewbuddy push")
+    ap.add_argument("--ib-home", default=None)
+    ap.add_argument("card_path", nargs="?", default="project-card.v1.json")
+    ap.add_argument("--yes", dest="confirm_push", action="store_true")
+    p_args = ap.parse_args(rest_tokens)
+    card = json.loads(Path(p_args.card_path).expanduser().resolve().read_text(encoding="utf-8"))
+    server_url, tok, _kc = _load_auth(ib_home)
+    if not tok:
+        console.print("[red]Device not paired yet.[/red]")
+        return 2
+    res = push_project_card(
+        card,
+        server_url=server_url,
+        device_token=tok,
+        confirm_fn=lambda _prev: True if p_args.confirm_push else input("Push redacted ProjectCard? [y/N]: ").strip().lower() in ("y", "yes"),
+    )
+    console.print_json(data=res)
+    return 0 if res.get("pushed") else 1
+
+
+def main(argv: Sequence[str] | None = None, *, http_client: httpx.Client | None = None) -> int:
+    raw_list = list(argv) if argv is not None else None
+    if raw_list is not None:
+        norm_argv, mode = _normalize_legacy_argv(raw_list)
+        if mode == "legacy_push":
+            # Resolve --ib-home if passed before `push`
+            ib_override: str | None = None
+            for i, tok in enumerate(raw_list):
+                if tok == "--ib-home" and i + 1 < len(raw_list):
+                    ib_override = raw_list[i + 1]
+                elif tok.startswith("--ib-home="):
+                    ib_override = tok.split("=", 1)[1]
+            return _run_legacy_push(norm_argv, ensure_ib_layout(ib_override))
+    else:
+        norm_argv = None
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(norm_argv)
     ib_home = ensure_ib_layout(args.ib_home)
     cmd = args.command
-    if cmd == "pair" or (cmd == "device" and args.device_sub == "pair"):
-        return _cmd_pair(args, ib_home)
-    if cmd == "agent":
-        return _cmd_agent(args, ib_home)
-    if cmd == "tasks":
-        return _cmd_tasks(args, ib_home)
-    if cmd == "grill":
-        args.export_card_flag = args.export_card is not None
-        return _cmd_grill(args, ib_home)
-    if cmd == "push":
-        return _cmd_push(args, ib_home)
-    if cmd == "profile":
-        return _cmd_profile(args, ib_home)
+    if cmd == "pair":
+        return _cmd_pair(args, ib_home, http_client=http_client)
+    if cmd == "daemon":
+        return _cmd_daemon(args, ib_home)
+    if cmd == "policy":
+        return _cmd_policy(args, ib_home)
+    if cmd == "research":
+        return _cmd_research(args, ib_home, http_client=http_client)
+    if cmd == "plugin":
+        return _cmd_plugin(args, ib_home)
     if cmd == "byok":
-        return _cmd_byok(args, ib_home)
+        return _cmd_byok(args, ib_home, http_client=http_client)
+    if cmd == "mcp":
+        return _cmd_mcp(args, ib_home)
     if cmd == "selfhost":
-        if args.selfhost_action == "up":
-            res = run_selfhost_up(
-                server_url=args.url,
-                web_url=args.web_url,
-                ib_home=ib_home,
-                env_file=args.env_file,
-                project_dir=args.project_dir,
-                pairing_code=args.code,
-                hardened=args.hardened,
-                start_agent=args.start_agent,
-                open_browser=args.open_browser,
-                device_name=args.name,
-                wait_seconds=args.wait_seconds,
-            )
-            console.print(
-                f"[green]Self-hosted InterviewBuddy ready[/green] "
-                f"API={res['server_url']} Web={res['onboarding_url']} "
-                f"Device=#{res['device']['device_id']} ({res['device']['name']}) "
-                f"AgentStarted={res['agent_started']}"
-            )
-            console.print(res["mcp_instructions"])
-            return 0
-        if args.selfhost_action == "down":
-            res = run_selfhost_down(
-                env_file=args.env_file,
-                ib_home=ib_home,
-                project_dir=args.project_dir,
-                remove_volumes=args.volumes,
-            )
-            console.print(f"[yellow]Stopped self-hosted services (env={res['env_file']})[/yellow]")
-            return 0
-        res = run_selfhost_status(
-            server_url=args.url,
-            web_url=args.web_url,
-            env_file=args.env_file,
-            ib_home=ib_home,
-            project_dir=args.project_dir,
-        )
-        console.print(
-            f"Ready={res['ready']} Paired={res['paired']} Device={res['device_id']} "
-            f"Profile={res['security_profile']} API={res['server_url']}"
-        )
-        console.print(res["mcp_instructions"])
-        return 0 if res["ready"] else 1
+        return _cmd_selfhost(args, ib_home)
     return 1
 
 

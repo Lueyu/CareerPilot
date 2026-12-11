@@ -8,13 +8,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from app.entrypoints import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
+from app.ai.harness.registry import ensure_plugins_bootstrapped
+from app.ai.rag.knowledge_indexer import (
+    recover_interrupted_knowledge_jobs,
+    shutdown_knowledge_tasks,
+)
+from app.ai.rsi.overrides import refresh_active_tier1_experiments, run_tier1_override_refresher
+from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
+from app.api import metrics as metrics_api
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.input_boundary import JsonInputBoundary
-from app.api import metrics as metrics_api
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
@@ -28,7 +35,9 @@ from app.api.v1 import (
     config_actions,
     curation,
     dashboard,
+    debrief,
     devices,
+    dreaming,
     evolution,
     exams,
     feedback,
@@ -38,6 +47,7 @@ from app.api.v1 import (
     learning_feedback,
     learning_memory,
     learning_projects,
+    mcp_http,
     memory,
     model_registry,
     observatory,
@@ -59,9 +69,6 @@ from app.api.v1 import (
     runtime,
     sandbox,
     settings,
-    debrief,
-    dreaming,
-    mcp_http,
     study_chat,
     study_notes,
     study_practice,
@@ -72,23 +79,18 @@ from app.api.v1 import (
     twin,
     voice_mock,
 )
-from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.config import get_settings
 from app.db import SessionLocal, engine
-from app.ai.rsi.overrides import refresh_active_tier1_experiments, run_tier1_override_refresher
-from app.platform.i18n.core import LanguageMiddleware
-from app.models import Base  # noqa: F401  (注册全部模型)
-from app.ai.rag.knowledge_indexer import (
-    recover_interrupted_knowledge_jobs,
-    shutdown_knowledge_tasks,
-)
-from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
 from app.domains.assessment.live_tasks import recover_interrupted as recover_live_exam_tasks
 from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
+from app.domains.devices.install_scripts import render_install_ps1, render_install_sh
 from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
 from app.domains.study.chat import shutdown_active_generations
+from app.entrypoints import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
+from app.models import Base  # noqa: F401  (注册全部模型)
+from app.platform.i18n.core import LanguageMiddleware
 from app.platform.runtime import ensure_oss_local_bootstrap
 from app.platform.runtime.capabilities import set_device_lookup_hook
 from app.platform.runtime.readiness import readiness_response
@@ -154,6 +156,7 @@ async def lifespan(app: FastAPI):
                 try:
                     await asyncio.sleep(3.0)
                     from sqlalchemy import select as _sa_select
+
                     from app.ai.rag import sync_workspace_library_chunks
                     from app.models import Workspace
 
@@ -277,6 +280,27 @@ async def healthz():
 @app.get("/readyz")
 async def readyz():
     return await readiness_response("interviewbuddy-api")
+
+
+def _installer_origin(request: Request) -> str:
+    configured = (get_settings().auth_public_origin or "").strip().rstrip("/")
+    return configured or str(request.base_url).rstrip("/")
+
+
+@app.get("/install.ps1", response_class=PlainTextResponse)
+async def get_install_ps1(request: Request) -> PlainTextResponse:
+    return PlainTextResponse(
+        content=render_install_ps1(server_origin=_installer_origin(request)),
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+@app.get("/install.sh", response_class=PlainTextResponse)
+async def get_install_sh(request: Request) -> PlainTextResponse:
+    return PlainTextResponse(
+        content=render_install_sh(server_origin=_installer_origin(request)),
+        media_type="text/x-shellscript; charset=utf-8",
+    )
 
 
 # 可选静态托管（生产部署：STATIC_DIR 指向前端构建产物目录，如 web/dist）。

@@ -1,21 +1,29 @@
 """Device pairing, 6-digit ephemeral codes, scoped token auth, revocation, and workspace lookup."""
 from __future__ import annotations
 
+import secrets
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-import secrets
 from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.devices.install_scripts import build_pairing_commands
 from app.domains.devices.task_kinds import ACTIVE_TASK_STATUSES
+from app.domains.devices.ws_hub import get_edge_ws_hub
 from app.models.auth import AuthThrottle
 from app.models.device import Device, DevicePairingCode, DeviceTask
 from app.platform.auth.security import auth_digest
 
 DEVICE_TOKEN_PREFIX = "ib_dev_"
+VALID_DEVICE_TOKEN_PREFIXES: tuple[str, ...] = ("ib_dev_", "ibd_")
+
+
+def is_device_token(raw: str | None) -> bool:
+    tok = (raw or "").strip()
+    return bool(tok and tok.startswith(VALID_DEVICE_TOKEN_PREFIXES))
 CAPTURE_WRITE_SCOPE = "capture:write"
 EXTENSION_DEVICE_SCOPES: tuple[str, ...] = (CAPTURE_WRITE_SCOPE,)
 BASE_DEVICE_SCOPES: tuple[str, ...] = ("tasks:pull", "tasks:report", "cards:write", "profile:write")
@@ -40,7 +48,14 @@ def _pair_code_digest(code: str) -> str:
 
 
 def is_device_online(device: Device, *, now: datetime | None = None) -> bool:
-    if device.revoked_at is not None or device.last_seen_at is None:
+    if device.revoked_at is not None:
+        return False
+    hub = get_edge_ws_hub()
+    if hub.is_connected(device.id):
+        return True
+    if hub.was_ws_disconnected(device.id):
+        return False
+    if device.last_seen_at is None:
         return False
     ref = now or utcnow()
     last = device.last_seen_at if device.last_seen_at.tzinfo else device.last_seen_at.replace(tzinfo=timezone.utc)
@@ -49,6 +64,8 @@ def is_device_online(device: Device, *, now: datetime | None = None) -> bool:
 
 def serialize_device(device: Device, *, now: datetime | None = None, queued_count: int = 0) -> dict[str, Any]:
     ref = now or utcnow()
+    hub_meta = get_edge_ws_hub().get_device_telemetry(device.id)
+    online = is_device_online(device, now=ref)
     return {
         "id": device.id,
         "workspace_id": device.workspace_id,
@@ -59,7 +76,12 @@ def serialize_device(device: Device, *, now: datetime | None = None, queued_coun
         "capabilities": list(device.capabilities_json or ()),
         "repos": list(device.repos_json or ()),
         "byok_sync_consented": bool(device.byok_sync_consented),
-        "online": is_device_online(device, now=ref),
+        "online": online,
+        "transport": "wss" if hub_meta["online_wss"] and online else "offline",
+        "rtt_ms": hub_meta["rtt_ms"] if hub_meta["online_wss"] and online else None,
+        "policy_mode": hub_meta["policy_mode"],
+        "authorized_roots": hub_meta["authorized_roots"],
+        "plugins_count": hub_meta["plugins_count"],
         "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
         "revoked_at": device.revoked_at.isoformat() if device.revoked_at else None,
         "created_at": device.created_at.isoformat() if device.created_at else None,
@@ -119,6 +141,7 @@ async def start_pairing(
     workspace_id: int,
     account_id: int | None,
     byok_sync_consented: bool = False,
+    server_origin: str | None = None,
 ) -> dict[str, Any]:
     now = utcnow()
     scopes = list(BASE_DEVICE_SCOPES)
@@ -140,13 +163,14 @@ async def start_pairing(
             )
             session.add(row)
             await session.flush()
+            cmd_bundle = build_pairing_commands(pairing_code=code, server_origin=server_origin)
             return {
                 "pairing_code": code,
                 "expires_at": expires_at.isoformat(),
                 "expires_in_seconds": PAIRING_TTL_MINUTES * 60,
                 "byok_sync_consented": bool(byok_sync_consented),
                 "scopes": scopes,
-                "cli_command": f"interviewbuddy pair --code {code}",
+                **cmd_bundle,
             }
     raise HTTPException(status_code=503, detail="无法生成配对码，请重试。")
 
@@ -237,7 +261,7 @@ async def authenticate_device_token(
     touch_seen: bool = True,
 ) -> Device:
     token = (raw_token or "").strip()
-    if not token or not token.startswith(DEVICE_TOKEN_PREFIX) or len(token) > 256:
+    if not is_device_token(token) or len(token) > 256:
         raise HTTPException(status_code=401, detail={"code": "DEVICE_TOKEN_INVALID", "message": "无效设备令牌。"})
 
     row = await session.scalar(select(Device).where(Device.token_hash == _device_token_digest(token)))
@@ -305,6 +329,7 @@ async def revoke_device(session: AsyncSession, *, workspace_id: int, device_id: 
         t.lease_until = None
         t.error_message = "Device revoked while task was active"
     await session.flush()
+    await get_edge_ws_hub().disconnect_device(row.id, reason="DEVICE_REVOKED")
     return serialize_device(row, now=now)
 
 
@@ -333,6 +358,7 @@ async def update_device_heartbeat(
     repos: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     now = utcnow()
+    get_edge_ws_hub().clear_disconnected_marker(device.id)
     device.last_seen_at = now
     if capabilities is not None:
         device.capabilities_json = sorted({str(c).strip()[:64] for c in capabilities if str(c).strip()})[:32]
@@ -377,9 +403,11 @@ __all__ = [
     "DEVICE_TOKEN_PREFIX",
     "EXTENSION_DEVICE_SCOPES",
     "PAIRING_TTL_MINUTES",
+    "VALID_DEVICE_TOKEN_PREFIXES",
     "authenticate_device_token",
     "complete_pairing",
     "is_device_online",
+    "is_device_token",
     "list_devices",
     "lookup_workspace_devices",
     "revoke_device",

@@ -55,7 +55,8 @@
     "code_read_slices",
     "code_search_text",
     "run_readonly_command",
-    "sandbox_run"
+    "sandbox_run",
+    "call_local_plugin"
   ],
   "workflows": [
     "exam",

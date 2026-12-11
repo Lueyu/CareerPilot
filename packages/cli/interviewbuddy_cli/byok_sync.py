@@ -1,8 +1,8 @@
 """BYOK synchronization and precedence: Plan A (local override) > Plan C (cloud synced) > Plan B (explicit relay)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -104,6 +104,7 @@ def _default_base_url(provider: str) -> str:
     return {
         "deepseek": "https://api.deepseek.com/v1",
         "openai": "https://api.openai.com/v1",
+        "openai_compatible": "https://api.openai.com/v1",
         "anthropic": "https://api.anthropic.com/v1",
     }.get(provider.lower(), "https://api.openai.com/v1")
 
@@ -112,6 +113,7 @@ def _default_model(provider: str) -> str:
     return {
         "deepseek": "deepseek-chat",
         "openai": "gpt-4o-mini",
+        "openai_compatible": "deepseek-v4-flash",
         "anthropic": "claude-3-5-sonnet-latest",
     }.get(provider.lower(), "gpt-4o-mini")
 

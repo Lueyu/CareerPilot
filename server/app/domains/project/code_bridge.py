@@ -1,10 +1,8 @@
 """ProjectCodeSourceBridge implementing CodeSourceBridge over DB ProjectAnalysis snapshots & authorized folders."""
 from __future__ import annotations
 
-import ast
 import asyncio
 from collections.abc import Mapping, Sequence
-import re
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -12,11 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.devices.service import enqueue_device_task
 from app.domains.devices.task_kinds import DeviceTaskKind
-from app.domains.project.sources import (
-    extract_generic_skeleton as _extract_generic_skeleton,
-    extract_python_skeleton as _extract_python_skeleton,
-    is_safe_source_path,
-)
+from app.domains.devices.ws_hub import get_edge_ws_hub
+from app.domains.project.sources import extract_generic_skeleton as _extract_generic_skeleton
+from app.domains.project.sources import extract_python_skeleton as _extract_python_skeleton
+from app.domains.project.sources import is_safe_source_path
 from app.domains.study.authorized_folder import (
     has_authorized_folder,
     list_authorized_folder_files,
@@ -40,7 +37,7 @@ async def _resolve_project_and_analysis(
     ctx: Any,
     repo: str | None = None,
 ) -> tuple[Project | None, ProjectAnalysis | None]:
-    ws_id = int(getattr(ctx, "workspace_id"))
+    ws_id = int(ctx.workspace_id)
     pid = getattr(ctx, "project_id", None)
     stmt = select(Project).where(Project.workspace_id == ws_id, Project.archived_at.is_(None))
     proj: Project | None = None
@@ -101,17 +98,57 @@ async def _dispatch_via_device_mailbox(
     fallback_error_code: str,
     empty_key: str,
 ) -> dict[str, Any]:
-    ws_id = int(getattr(ctx, "workspace_id"))
+    ws_id = int(ctx.workspace_id)
     acct_id = getattr(ctx, "account_id", None)
     caps = await resolve_runtime_capabilities(session, workspace_id=ws_id, account_id=acct_id)
     if not caps.paired_devices:
         return {"ok": False, "error_code": fallback_error_code, empty_key: [], "ui_navigate": "/settings?tab=devices"}
     resolved_repo = (repo or (proj.repo or proj.name if proj is not None else None) or "").strip() or None
     task_params = {**params, **({"repo": resolved_repo} if resolved_repo else {})}
+    hub = get_edge_ws_hub()
+    has_live_wss = any(
+        hub.is_connected(int(d)) for d in caps.online_devices if str(d).isdigit()
+    )
+    if has_live_wss:
+        op_name = str(params.get("op") or "search_text")
+        if op_name == "read_slices":
+            slices_in = params.get("slices") or []
+            out_slices: list[dict[str, Any]] = []
+            for sl in slices_in[:10]:
+                rpc_res = await hub.dispatch_rpc(
+                    workspace_id=ws_id,
+                    method="read_symbol_slice",
+                    params={
+                        "repo": resolved_repo,
+                        "path": sl.get("path"),
+                        "start_line": sl.get("start_line", 1),
+                        "end_line": sl.get("end_line", 80),
+                    },
+                )
+                if not rpc_res.get("ok"):
+                    return rpc_res
+                out_slices.append(rpc_res.get("result") or {})
+            return {"ok": True, "transport": "wss", "slices": out_slices}
+        rpc_res = await hub.dispatch_rpc(
+            workspace_id=ws_id,
+            method="fast_search",
+            params={**task_params, "query": str(params.get("query") or params.get("path") or "*")},
+        )
+        if not rpc_res.get("ok"):
+            return rpc_res
+        res_body = rpc_res.get("result") or {}
+        return {
+            "ok": True,
+            "transport": "wss",
+            "elapsed_ms": rpc_res.get("elapsed_ms", 0),
+            empty_key: res_body.get(empty_key) or res_body.get("matches") or [],
+            **res_body,
+        }
     if not caps.online_devices:
         return {
             "ok": False,
             "error_code": "DEVICE_OFFLINE",
+            "fallback_mode": "thick_evidence_pack",
             "message": "已配对的本地设备当前离线，可排队等待设备上线后自动执行。",
             "queue_supported": True,
             "queue_kind": DeviceTaskKind.KNOWLEDGE_SEARCH.value,
@@ -161,7 +198,7 @@ class ProjectCodeSourceBridge:
             raise ValueError(f"不安全路径前缀：{path!r}")
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
         if proj is None:
-            ws_id = int(getattr(ctx, "workspace_id"))
+            ws_id = int(ctx.workspace_id)
             sid = getattr(ctx, "session_id", None)
             if has_authorized_folder(ws_id, sid):
                 res = list_authorized_folder_files(ws_id, sid, prefix=path or None, limit=limit)
@@ -232,7 +269,7 @@ class ProjectCodeSourceBridge:
                 raise ValueError("单次代码片段读取上限为 150 行。")
             validated.append((p, s_ln, e_ln))
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
-        ws_id = int(getattr(ctx, "workspace_id"))
+        ws_id = int(ctx.workspace_id)
         sid = getattr(ctx, "session_id", None)
         if proj is None:
             if has_authorized_folder(ws_id, sid):
@@ -283,7 +320,7 @@ class ProjectCodeSourceBridge:
         if prefix and (".." in prefix.split("/") or not is_safe_source_path(prefix + "/a.py")):
             raise ValueError(f"不安全路径前缀：{path_prefix!r}")
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
-        ws_id = int(getattr(ctx, "workspace_id"))
+        ws_id = int(ctx.workspace_id)
         sid = getattr(ctx, "session_id", None)
         if proj is None:
             if has_authorized_folder(ws_id, sid):

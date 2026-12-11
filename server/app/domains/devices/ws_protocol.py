@@ -1,0 +1,201 @@
+"""Wire protocol envelopes, zero-code Tier-C manifest validation, and state models for EdgeWsHub."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from fastapi import HTTPException
+
+from app.domains.devices.task_kinds import scrub_payload_secrets
+
+PolicyMode = Literal["ask", "workspace", "global"]
+ApprovalTier = Literal["workspace", "ask"]
+ApprovalDecision = Literal["allow_once", "deny"]
+RpcMethod = Literal[
+    "fast_search",
+    "read_symbol_slice",
+    "git_forensics",
+    "deep_research",
+    "call_local_plugin",
+]
+
+VALID_POLICY_MODES: frozenset[str] = frozenset({"ask", "workspace", "global"})
+VALID_APPROVAL_TIERS: frozenset[str] = frozenset({"workspace", "ask"})
+VALID_APPROVAL_DECISIONS: frozenset[str] = frozenset({"allow_once", "deny"})
+VALID_RPC_METHODS: frozenset[str] = frozenset(
+    {"fast_search", "read_symbol_slice", "git_forensics", "deep_research", "call_local_plugin"}
+)
+FORBIDDEN_PLUGIN_CODE_KEYS: frozenset[str] = frozenset(
+    {
+        "code",
+        "source",
+        "source_code",
+        "script",
+        "entrypoint",
+        "entrypoint_code",
+        "mcp_command",
+        "bytecode",
+        "bundle",
+        "wheel",
+        "tarball",
+        "files",
+    }
+)
+ASK_APPROVAL_TTL_SECONDS = 60
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def offline_error(message: str | None = None) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "error",
+        "error_code": "DEVICE_OFFLINE",
+        "fallback_mode": "thick_evidence_pack",
+        "message": message or "配对的本地边缘守护进程当前离线，已自动降级为最近同步的 ProjectCard 厚证据包模式。",
+    }
+
+
+def ensure_no_plugin_code_keys(payload: Mapping[str, Any]) -> None:
+    """Reject any payload attempting to upload or mutate executable Tier-C plugin code."""
+    offending = sorted(set(payload.keys()) & FORBIDDEN_PLUGIN_CODE_KEYS)
+    if offending:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "CLOUD_PLUGIN_CODE_UPLOAD_FORBIDDEN",
+                "message": f"Tier-C 本地插件遵循零源码上云契约，禁止传输可执行代码字段：{', '.join(offending)}",
+            },
+        )
+
+
+def sanitize_tier_c_plugins(raw_plugins: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    """Validate and scrub Tier-C plugin manifests from daemon `hello` (schemas only, 0 bytes code)."""
+    cleaned: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for raw in (raw_plugins or ())[:64]:
+        if not isinstance(raw, Mapping):
+            continue
+        ensure_no_plugin_code_keys(raw)
+        pid = str(raw.get("plugin_id") or raw.get("id") or "").strip()[:120]
+        if not pid or pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        tools_out: list[dict[str, Any]] = []
+        seen_tools: set[str] = set()
+        for raw_tool in (raw.get("tools") or ())[:64]:
+            if not isinstance(raw_tool, Mapping):
+                continue
+            ensure_no_plugin_code_keys(raw_tool)
+            t_name = str(raw_tool.get("name") or "").strip()[:120]
+            if not t_name or t_name in seen_tools:
+                continue
+            seen_tools.add(t_name)
+            raw_schema = raw_tool.get("input_schema")
+            schema = dict(raw_schema) if isinstance(raw_schema, Mapping) else {"type": "object", "properties": {}}
+            if len(json.dumps(schema, ensure_ascii=False)) > 16_384:
+                schema = {"type": "object", "properties": {}}
+            tools_out.append(
+                {
+                    "name": t_name,
+                    "description": str(scrub_payload_secrets(str(raw_tool.get("description") or "")[:600])),
+                    "input_schema": scrub_payload_secrets(schema),
+                }
+            )
+        cleaned.append(
+            {
+                "plugin_id": pid,
+                "name": str(scrub_payload_secrets(str(raw.get("name") or pid)[:160])),
+                "version": str(raw.get("version") or "0.1.0")[:40],
+                "description": str(scrub_payload_secrets(str(raw.get("description") or "")[:800])),
+                "local_enabled": bool(raw.get("enabled", True)),
+                "tools": tools_out,
+            }
+        )
+    return cleaned
+
+
+@dataclass
+class PendingAskApproval:
+    approval_id: str
+    workspace_id: int
+    device_id: int
+    device_name: str
+    action_kind: str
+    target_summary: str
+    scope_key: str
+    request_id: str | None
+    created_at: datetime
+    expires_at: datetime
+    status: Literal["pending", "approved", "denied", "expired"] = "pending"
+    decision: ApprovalDecision | None = None
+
+    def serialize(self) -> dict[str, Any]:
+        return {
+            "approval_id": self.approval_id,
+            "workspace_id": self.workspace_id,
+            "device_id": self.device_id,
+            "device_name": self.device_name,
+            "action_kind": self.action_kind,
+            "target_summary": self.target_summary,
+            "scope_key": self.scope_key,
+            "request_id": self.request_id,
+            "status": self.status,
+            "decision": self.decision,
+            "created_at": self.created_at.isoformat(),
+            "expires_at": self.expires_at.isoformat(),
+        }
+
+
+@dataclass
+class EdgeWsConnection:
+    conn_token: str
+    device_id: int
+    workspace_id: int
+    account_id: int | None
+    device_name: str
+    send_json: Callable[[dict[str, Any]], Awaitable[None]]
+    close_ws: Callable[[int, str], Awaitable[None]]
+    policy_mode: PolicyMode = "workspace"
+    authorized_roots: list[str] = field(default_factory=list)
+    capabilities: list[str] = field(default_factory=list)
+    rtt_ms: int | None = None
+    connected_at: datetime = field(default_factory=utcnow)
+    last_seen_at: datetime = field(default_factory=utcnow)
+    pending_pings: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class PendingRpc:
+    request_id: str
+    conn_token: str
+    device_id: int
+    future: asyncio.Future[dict[str, Any]]
+    on_progress: Callable[[dict[str, Any]], Any] | None = None
+
+
+__all__ = [
+    "ASK_APPROVAL_TTL_SECONDS",
+    "ApprovalDecision",
+    "ApprovalTier",
+    "EdgeWsConnection",
+    "FORBIDDEN_PLUGIN_CODE_KEYS",
+    "PendingAskApproval",
+    "PendingRpc",
+    "PolicyMode",
+    "RpcMethod",
+    "VALID_APPROVAL_DECISIONS",
+    "VALID_APPROVAL_TIERS",
+    "VALID_POLICY_MODES",
+    "VALID_RPC_METHODS",
+    "ensure_no_plugin_code_keys",
+    "offline_error",
+    "sanitize_tier_c_plugins",
+    "utcnow",
+]

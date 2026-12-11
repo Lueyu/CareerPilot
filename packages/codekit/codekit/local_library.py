@@ -4,57 +4,220 @@ Indexes file path + mtime + redacted extracted text WITHOUT copying original use
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
-import io
-from pathlib import Path, PurePosixPath
+import json
 import re
+import shutil
 import sqlite3
-from typing import Any
-from xml.etree import ElementTree
 import zipfile
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import quote
+from xml.etree import ElementTree
 
 from codekit.sources import _SECRET_NAME, _SKIP_NAMES, _SKIP_PARTS, redact_source
 
 _DOC_EXTENSIONS = frozenset({
     ".md", ".markdown", ".txt", ".rst", ".json", ".yaml", ".yml", ".toml",
     ".py", ".ts", ".tsx", ".js", ".go", ".java", ".sql", ".pdf", ".docx",
+    ".pptx", ".xlsx", ".ipynb", ".parquet", ".sqlite", ".db",
 })
-MAX_LIBRARY_FILE_BYTES = 10 * 1024 * 1024
+MAX_LIBRARY_FILE_BYTES = 512 * 1024 * 1024  # 512 MB streaming cap on local host (>10MB cap lifted)
 
 
-def _extract_document_text(path: Path) -> str | None:
+def _extract_pptx_stream(path: Path) -> str:
+    slides_text: list[str] = []
+    with zipfile.ZipFile(path, "r") as zf:
+        slide_names = sorted(
+            name for name in zf.namelist() if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+        )[:120]
+        for idx, sname in enumerate(slide_names, start=1):
+            with zf.open(sname) as fh:
+                root = ElementTree.parse(fh).getroot()
+            tokens = [n.text.strip() for n in root.iter() if n.text and n.text.strip()]
+            if tokens:
+                slides_text.append(f"[Slide {idx}] " + " ".join(tokens))
+    return "\n".join(slides_text)
+
+
+def _extract_xlsx_stream(path: Path) -> str:
+    sheets_text: list[str] = []
+    with zipfile.ZipFile(path, "r") as zf:
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            with zf.open("xl/sharedStrings.xml") as sfh:
+                sroot = ElementTree.parse(sfh).getroot()
+            for si in sroot:
+                vals = [t.text for t in si.iter() if t.tag.endswith("}t") and t.text]
+                shared.append("".join(vals))
+        sheet_names = sorted(
+            name for name in zf.namelist() if name.startswith("xl/worksheets/sheet") and name.endswith(".xml")
+        )[:32]
+        for idx, sname in enumerate(sheet_names, start=1):
+            with zf.open(sname) as fh:
+                root = ElementTree.parse(fh).getroot()
+            rows_out: list[str] = []
+            for row_el in list(root.iter()):
+                if not row_el.tag.endswith("}row"):
+                    continue
+                cells: list[str] = []
+                for c_el in row_el:
+                    c_type = c_el.attrib.get("t", "")
+                    v_text = ""
+                    for child in c_el:
+                        if child.tag.endswith(("}v", "}t")) and child.text:
+                            v_text += child.text
+                    if c_type == "s" and v_text.isdigit() and int(v_text) < len(shared):
+                        v_text = shared[int(v_text)]
+                    if v_text.strip():
+                        cells.append(v_text.strip())
+                if cells:
+                    rows_out.append(" | ".join(cells))
+                if len(rows_out) >= 200:
+                    break
+            if rows_out:
+                sheets_text.append(f"[Sheet {idx}]\n" + "\n".join(rows_out))
+    return "\n\n".join(sheets_text)
+
+
+def _extract_ipynb_stream(path: Path) -> str:
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        nb = json.load(fh)
+    cells = nb.get("cells") if isinstance(nb, dict) else []
+    parts: list[str] = []
+    for idx, cell in enumerate((cells or [])[:200], start=1):
+        if not isinstance(cell, dict):
+            continue
+        ctype = str(cell.get("cell_type") or "code")
+        src = cell.get("source") or []
+        body = "".join(src) if isinstance(src, list) else str(src)
+        if body.strip():
+            parts.append(f"[{ctype} #{idx}]\n{body.strip()}")
+    return "\n\n".join(parts)
+
+
+def _extract_sqlite_stream(path: Path, *, scratch_dir: Path | None = None) -> str:
+    work_path = path
+    if scratch_dir is not None:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        work_path = scratch_dir / f"ro_{path.name}"
+        shutil.copyfile(path, work_path)
+    uri = f"file:{quote(work_path.as_posix())}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        tables = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 30"
+            ).fetchall()
+        ]
+        blocks: list[str] = []
+        for tbl in tables:
+            safe_tbl = tbl.replace('"', '""')
+            cols = [c[1] for c in conn.execute(f'PRAGMA table_info("{safe_tbl}")').fetchall()]
+            cnt = conn.execute(f'SELECT COUNT(*) FROM "{safe_tbl}"').fetchone()[0]
+            samples = conn.execute(f'SELECT * FROM "{safe_tbl}" LIMIT 5').fetchall()
+            sample_lines = [" | ".join(str(v)[:120] for v in row) for row in samples]
+            blocks.append(f"[Table {tbl}] cols={cols} rows={cnt}\n" + "\n".join(sample_lines))
+        return "\n\n".join(blocks)
+    finally:
+        conn.close()
+
+
+def _extract_parquet_stream(path: Path) -> str:
+    try:
+        import pyarrow.parquet as pq  # type: ignore[import-not-found]
+
+        pf = pq.ParquetFile(path)
+        schema_str = str(pf.schema_arrow)
+        batch = next(pf.iter_batches(batch_size=10), None)
+        preview = batch.to_pydict() if batch is not None else {}
+        return f"[Parquet rows={pf.metadata.num_rows}]\n{schema_str}\nSample: {json.dumps(preview, default=str)[:4000]}"
+    except Exception:
+        pass
+    with path.open("rb") as fh:
+        head = fh.read(4096)
+        size = path.stat().st_size
+        tail = b""
+        if size > 4096:
+            fh.seek(max(0, size - 16384))
+            tail = fh.read(16384)
+    tokens = [m.decode("utf-8", errors="ignore") for m in re.findall(rb"[A-Za-z0-9_./:-]{4,80}", head + b" " + tail)]
+    dedup = list(dict.fromkeys(t for t in tokens if t != "PAR1"))[:120]
+    return f"[Parquet file={path.name} bytes={size}] tokens={' '.join(dedup)}"
+
+
+def extract_heterogeneous_document(path: Path, *, scratch_dir: Path | None = None) -> dict[str, Any]:
+    """Stream-extract redacted text & metadata from heterogeneous host files (>10MB supported)."""
+    st = path.stat()
+    if st.st_size > MAX_LIBRARY_FILE_BYTES:
+        raise ValueError(f"File exceeds {MAX_LIBRARY_FILE_BYTES} byte host limit: {path}")
+    suf = path.suffix.lower()
+    text = _extract_document_text(path, scratch_dir=scratch_dir) or ""
+    return {
+        "name": path.name,
+        "format": suf.lstrip(".") or "text",
+        "size_bytes": int(st.st_size),
+        "line_count": max(1, len(text.splitlines())) if text else 0,
+        "text": text,
+    }
+
+
+def _extract_document_text(path: Path, *, scratch_dir: Path | None = None) -> str | None:
     suf = path.suffix.lower()
     try:
-        if path.stat().st_size > MAX_LIBRARY_FILE_BYTES:
+        st_size = path.stat().st_size
+        if st_size > MAX_LIBRARY_FILE_BYTES:
             return None
-        raw = path.read_bytes()
     except OSError:
         return None
 
-    if suf == ".pdf":
-        try:
-            import pypdf  # type: ignore[import-not-found]
-
-            pages = [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(raw)).pages[:60]]
-            text = "\n\n".join(t.strip() for t in pages if t.strip())
-            if text:
-                return redact_source(text)
-        except Exception:
-            pass
-        return redact_source(raw.decode("utf-8", errors="replace"))
-
-    if suf == ".docx":
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-                root = ElementTree.fromstring(zf.read("word/document.xml"))
+    try:
+        if suf == ".pptx":
+            text = _extract_pptx_stream(path)
+            return redact_source(text) if text else ""
+        if suf == ".xlsx":
+            text = _extract_xlsx_stream(path)
+            return redact_source(text) if text else ""
+        if suf == ".ipynb":
+            text = _extract_ipynb_stream(path)
+            return redact_source(text) if text else ""
+        if suf in (".sqlite", ".db"):
+            text = _extract_sqlite_stream(path, scratch_dir=scratch_dir)
+            return redact_source(text) if text else ""
+        if suf == ".parquet":
+            text = _extract_parquet_stream(path)
+            return redact_source(text) if text else ""
+        if suf == ".docx":
+            with zipfile.ZipFile(path, "r") as zf:
+                with zf.open("word/document.xml") as dfh:
+                    root = ElementTree.parse(dfh).getroot()
             text = " ".join(n.text.strip() for n in root.iter() if n.text and n.text.strip())
-            if text:
-                return redact_source(text)
-        except Exception:
-            pass
+            return redact_source(text) if text else None
+        if suf == ".pdf":
+            try:
+                import pypdf  # type: ignore[import-not-found]
+
+                with path.open("rb") as pfh:
+                    reader = pypdf.PdfReader(pfh)
+                    pages = [(p.extract_text() or "").strip() for p in reader.pages[:80]]
+                text = "\n\n".join(t for t in pages if t)
+                if text:
+                    return redact_source(text)
+            except Exception:
+                pass
+            with path.open("rb") as pfh:
+                sample = pfh.read(min(st_size, 2 * 1024 * 1024))
+            return redact_source(sample.decode("utf-8", errors="replace"))
+    except Exception:
         return None
 
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(min(st_size, 8 * 1024 * 1024))
+    except OSError:
+        return None
     if b"\x00" in raw:
         return None
     for enc in ("utf-8-sig", "utf-8", "gb18030"):
