@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.ai.harness.tools import approve_tool_invocation
 from app.models import KnowledgeLink, LearningTask, MemoryItem, ProjectCard, Question, TelemetryEvent, ToolInvocation
@@ -130,79 +130,83 @@ async def test_debrief_redaction_quick_notes_swap_speakers_three_color_audit_and
     assert len(yellow_item["script_90s"].strip()) >= 20
 
     # 7. User clicks "准" ("accurate") on Missed Flex -> TelemetryEvent("debrief.flex_feedback")
-    fb = await dw.run_debrief_action(
-        "feedback",
-        db_session,
-        ctx,
-        {"debrief_id": debrief_id, "item_id": yellow_item["id"], "rating": "accurate"},
-    )
-    assert fb["ok"] is True
-    ev_row = await db_session.scalar(
-        select(TelemetryEvent)
-        .where(TelemetryEvent.event == "debrief.flex_feedback")
-        .order_by(TelemetryEvent.id.desc())
-        .limit(1)
-    )
-    assert ev_row is not None and ev_row.props["rating"] == "accurate"
-
-    # 8. Commit -> creates ONE PolicyDecisionCard ToolInvocation (T2); non-web NEVER approves!
-    selected_ids = [it["id"] for it in audit_items]
-    commit_res = await dw.run_debrief_action(
-        "commit",
-        db_session,
-        ctx,
-        {
-            "debrief_id": debrief_id,
-            "selected_item_ids": selected_ids,
-            "company": "某头部AI公司",
-            "role": "AI Agent 工程师",
-            "round_label": "技术一面",
-        },
-    )
-    assert commit_res["ok"] is True
-    assert commit_res["status"] == "pending_approval"
-    inv_id = commit_res["invocation_id"]
-
-    # MCP channel cannot approve T2
-    with pytest.raises(HTTPException) as exc_mcp:
-        await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="mcp", is_owner=True)
-    assert exc_mcp.value.status_code == 403
-
-    # Web channel approves -> Question bank + KnowledgeLink(relation="asked_in") + LearningTask RETEST!
-    approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="web", is_owner=True)
-    assert approved["status"] == ToolInvocation.STATUS_EXECUTED
-
-    questions = (
-        await db_session.scalars(
-            select(Question).where(
-                Question.workspace_id == test_workspace.id,
-                Question.company == "某头部AI公司",
-            )
+    try:
+        fb = await dw.run_debrief_action(
+            "feedback",
+            db_session,
+            ctx,
+            {"debrief_id": debrief_id, "item_id": yellow_item["id"], "rating": "accurate"},
         )
-    ).all()
-    assert len(questions) >= 2
-    assert any("技术一面" in (q.tags or []) for q in questions)
-
-    links = (
-        await db_session.scalars(
-            select(KnowledgeLink).where(
-                KnowledgeLink.workspace_id == test_workspace.id,
-                KnowledgeLink.relation == "asked_in",
-            )
+        assert fb["ok"] is True
+        ev_row = await db_session.scalar(
+            select(TelemetryEvent)
+            .where(TelemetryEvent.event == "debrief.flex_feedback")
+            .order_by(TelemetryEvent.id.desc())
+            .limit(1)
         )
-    ).all()
-    assert len(links) >= 1
-    assert any(lnk.src_kind == "question" for lnk in links)
+        assert ev_row is not None and ev_row.props["rating"] == "accurate"
 
-    retests = (
-        await db_session.scalars(
-            select(LearningTask).where(
-                LearningTask.workspace_id == test_workspace.id,
-                LearningTask.kind == LearningTask.KIND_RETEST,
-            )
+        # 8. Commit -> creates ONE PolicyDecisionCard ToolInvocation (T2); non-web NEVER approves!
+        selected_ids = [it["id"] for it in audit_items]
+        commit_res = await dw.run_debrief_action(
+            "commit",
+            db_session,
+            ctx,
+            {
+                "debrief_id": debrief_id,
+                "selected_item_ids": selected_ids,
+                "company": "某头部AI公司",
+                "role": "AI Agent 工程师",
+                "round_label": "技术一面",
+            },
         )
-    ).all()
-    assert len(retests) >= 3  # 1, 3, 7d RETEST chain
+        assert commit_res["ok"] is True
+        assert commit_res["status"] == "pending_approval"
+        inv_id = commit_res["invocation_id"]
+
+        # MCP channel cannot approve T2
+        with pytest.raises(HTTPException) as exc_mcp:
+            await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="mcp", is_owner=True)
+        assert exc_mcp.value.status_code == 403
+
+        # Web channel approves -> Question bank + KnowledgeLink(relation="asked_in") + LearningTask RETEST!
+        approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="web", is_owner=True)
+        assert approved["status"] == ToolInvocation.STATUS_EXECUTED
+
+        questions = (
+            await db_session.scalars(
+                select(Question).where(
+                    Question.workspace_id == test_workspace.id,
+                    Question.company == "某头部AI公司",
+                )
+            )
+        ).all()
+        assert len(questions) >= 2
+        assert any("技术一面" in (q.tags or []) for q in questions)
+
+        links = (
+            await db_session.scalars(
+                select(KnowledgeLink).where(
+                    KnowledgeLink.workspace_id == test_workspace.id,
+                    KnowledgeLink.relation == "asked_in",
+                )
+            )
+        ).all()
+        assert len(links) >= 1
+        assert any(lnk.src_kind == "question" for lnk in links)
+
+        retests = (
+            await db_session.scalars(
+                select(LearningTask).where(
+                    LearningTask.workspace_id == test_workspace.id,
+                    LearningTask.kind == LearningTask.KIND_RETEST,
+                )
+            )
+        ).all()
+        assert len(retests) >= 3  # 1, 3, 7d RETEST chain
+    finally:
+        await db_session.execute(delete(TelemetryEvent).where(TelemetryEvent.event == "debrief.flex_feedback"))
+        await db_session.commit()
 
 
 @pytest.mark.asyncio

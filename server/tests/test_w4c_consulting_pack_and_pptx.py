@@ -96,7 +96,17 @@ def test_management_consulting_pack_bundle_and_tool_exclusions() -> None:
     ):
         assert forbidden not in pack["allowed_tools"]
 
-    assert pack["workflows"] == ["exam", "grill", "mock", "import", "ingest", "case"]
+    assert pack["workflows"] == [
+        "exam",
+        "grill",
+        "mock",
+        "import",
+        "ingest",
+        "case",
+        "project_intake",
+        "voice_mock",
+        "interview_debrief",
+    ]
     assert pack["pack_skills"] == ["case", "pei"]
     assert pack["ui_capabilities"] == {
         "code_ide": False,
