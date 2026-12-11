@@ -1,54 +1,109 @@
-# 第一次运行 InterviewBuddy
+# 快速开始：60 秒自托管（T2）、CLI 配对（T1）与本地开发
 
-准备Git、Python3.12和带Compose v2的Docker，Windows/macOS可使用Docker Desktop。以下python指专用Python环境的解释器。本流程只用于全新PG卷；已有个人.env、PG角色、密码和数据应保留，旧弱凭据由操作者在维护窗口迁移。
+准备 Git、Python 3.12+ 与带 Compose v2 的 Docker（Windows / macOS 可用 Docker Desktop）。InterviewBuddy 的服务端与前端在 **T1（云端 + 本地原生 CLI）** 与 **T2（完全自托管）** 之间共享同一套代码底座；**严禁在业务层按环境分叉**，拓扑默认值仅由 `server/app/platform/runtime/` 内的 `DEPLOYMENT_PROFILE` 与 `APP_SECURITY_PROFILE` 决定。
 
-## 生成一次，重复使用
+---
 
-在新目录下载代码并安装初始化器依赖：
+## 1. 安装宿主机原生 CLI 与 `codekit`
+
+无论是 T2 自托管一键启动，还是 T1 连接云端执行本地源码深挖与 Docker 沙箱，都建议在宿主机专用 Python 3.12+ 环境中安装两个本地包（直接运行在宿主机，以便复用本机 Git 凭据、系统钥匙串与 Docker）：
 
 ```shell
 git clone https://github.com/Lueyu/InterviewBuddy.git
 cd InterviewBuddy
-python -m pip install pydantic-settings sqlalchemy cryptography
-python server/personal_credentials.py init --output personal/runtime/personal.env
+python -m pip install -e packages/codekit -e packages/cli
 ```
 
-Windows虚拟环境使用Scripts/python.exe，Unix使用bin/python。初始化器不连接数据库，生成独立随机API令牌、PG密码和G5主密钥。文件只在缺失时创建，重复执行只校验，不覆盖、不轮换。Windows在写秘密前限制并回读新文件/目录DACL，权限无法确认则停止。.env.example是空变量清单，不能复制后直接启动。不要提交、分享私有配置或把它放进前端构建。
+安装完成后可通过 `interviewbuddy --help` 查看全部子命令：`pair`、`device pair`、`agent`、`tasks`、`grill`、`push`、`profile`、`byok`、`selfhost`。
 
-## 初始化已知新库并显式登记
+---
 
-每条成功后继续下一条。首次构建会下载镜像和依赖。Compose先完成凭据preflight，成功后才允许PostgreSQL初始化：
+## 2. 路径 A：T2 完全自托管 · 60 秒本机启动（推荐）
+
+在仓库根目录执行：
 
 ```shell
-docker compose --env-file personal/runtime/personal.env up -d --build postgres
-docker compose --env-file personal/runtime/personal.env run --rm --no-deps server sh -c 'python personal_credentials.py check && python bootstrap.py && python migrate.py && python -m app.seed'
-docker compose --env-file personal/runtime/personal.env run --rm --no-deps server python provision_recovery_control.py --confirm 'PROVISION KNOWN INSTALLATION careerpilot'
-docker compose --env-file personal/runtime/personal.env up -d --build --wait
+interviewbuddy selfhost up
 ```
 
-登记只用于刚创建且核实来源的新库，或维护窗口核实的正常安装。恢复数据库禁止登记。普通启动不插入NORMAL，不恢复未知来源库的后台任务；详见[备份与隔离恢复](../deploy/BACKUP_RECOVERY.md)。新随机密码不能用于旧PG卷，环境变量也不会自动改变旧角色密码。
+该命令按以下顺序完成幂等回环启动：
+1. 生成/复用仅限当前用户权限的回环环境文件（默认 `DEPLOYMENT_PROFILE=self_hosted`、`APP_SECURITY_PROFILE=oss_local`，仅绑定 `127.0.0.1`）。
+2. 执行 `docker compose` 拉起 `postgres`（`pgvector/pgvector:pg16`，支持 `halfvec`）、`server`（API）、`worker`（`app.entrypoints.workers.project_worker`）与 `web`（Nginx + React SPA）。
+3. 轮询 `/readyz` 就绪后，调用 `/api/v1/devices/pair/start` 与 `/api/v1/devices/pair/complete` 自动完成本机设备配对，将设备令牌写入系统钥匙串（或 `0600` `.credentials` 回退文件），并在本地 `<IB_HOME>` 写入 `config.toml`（无密钥）。
+4. 后台拉起宿主机原生 `interviewbuddy agent` 长轮询设备任务邮箱，并打开本机工作台（`http://127.0.0.1:5173/`）。
+5. 进入首次引导 `OnboardingWizard` 时，系统检测到 `device_paired === true` 会**自动跳过第 5 步「连接电脑」**，直接进入训练工作台。
 
-## 运行时登录与练习
+常用配套参数与运维命令：
+- 使用严格人工登记模式（不启用 `oss_local` 自动登记 `recovery_control`）：`interviewbuddy selfhost up --hardened`
+- 仅启动容器与配对、不拉起守护进程/浏览器：`interviewbuddy selfhost up --no-agent --no-browser`
+- 查看状态与停止栈：`interviewbuddy selfhost status`、`interviewbuddy selfhost down`
+- 手动使用特定私有环境文件（例如兼容既有 `personal/runtime/personal.env`）：`interviewbuddy selfhost up --env-file personal/runtime/personal.env`
 
-打开[本机工作空间](http://127.0.0.1:5173/)，在现有WorkspaceLogin输入personal及私有文件里的API_TOKEN。令牌仅在运行时保存于当前标签页sessionStorage，不设置VITE_API_TOKEN。退出后重新登录，空间切换在导航后生效。顶部语言菜单可选简体中文或English。
+> **安全边界提示**：恢复自外部备份的数据库默认保留 `RECOVERY_QUARANTINED` 隔离状态，`oss_local` 自动引导绝不会覆盖已有 `RESTORE` 隔离记录或 `hardened` 门禁。备份与恢复规程见 [`../deploy/BACKUP_RECOVERY.md`](../deploy/BACKUP_RECOVERY.md)。
 
-进入“考试与面经→查看题库”，选择一道题查看参考，也可导入自己的面经并审核。首次零证据、零任务和UNKNOWN是正常起点。浏览题库和历史答卷不需要模型密钥。
+---
 
-要查看虚构的“林舟的求职笔记”，执行后刷新并在空间菜单切换：
+## 3. 路径 B：T1 云端服务 + 本地设备配对
+
+如果你连接已部署的云端服务，只需将本机作为执行代码深挖、只读 `git`/`rg` 与本地 Docker 沙箱的设备节点：
+
+1. 在浏览器登录云端工作区，打开 **设置 → 设备（`/settings?tab=devices`）** 生成 6 位一次性配对码。
+2. 在本机执行配对与设备守护进程：
 
 ```shell
-docker compose --env-file personal/runtime/personal.env exec server python -m app.showcase
+interviewbuddy pair --code 123456 --server https://your-server.example.com
+interviewbuddy agent
 ```
 
-personal记录保持独立。
+配对后的常用本地操作（对应 [`packages/cli/interviewbuddy_cli/main.py`](../packages/cli/interviewbuddy_cli/main.py)）：
+- **本地深度分析并预览脱敏卡片**：
+  ```shell
+  interviewbuddy grill /path/to/your-repo --deep --export-card
+  interviewbuddy push project-card.v1.json
+  ```
+- **审批或拒绝云端下发的本地设备任务**：
+  ```shell
+  interviewbuddy tasks list
+  interviewbuddy tasks approve <task_id>
+  interviewbuddy tasks reject <task_id>
+  ```
+- **拉取/推送作者层文档（`agent.md`、`settings.yaml` 等，带 `base_version` 乐观锁与密钥拦截）**：
+  ```shell
+  interviewbuddy profile pull
+  interviewbuddy profile push
+  ```
+- **管理代码分析时的模型 Key 路由（方案 C 云端同步 / 方案 A 本地覆写 / 方案 B 中转）**：
+  ```shell
+  interviewbuddy byok status
+  interviewbuddy byok set deepseek
+  interviewbuddy byok sync
+  ```
 
-## 模型、停止和排查
+---
 
-AI对话需要操作者主动配置模型。在受保护的personal/runtime/personal.env填写LLM_PROVIDER、LLM_BASE_URL、LLM_MODEL和LLM_API_KEY，再运行同一env-file的up -d --wait。模型调用可能收费，并把练习内容发送给该服务；浏览题库不需要这一步。
+## 4. 连接 Claude Code 或其他 MCP 客户端
 
-- 停止：docker compose --env-file personal/runtime/personal.env stop。继续：同一个文件运行up -d --wait。不重新生成凭据、不删卷。
-- 端口冲突：调整私有文件的PG_HOST_PORT、API_HOST_PORT或WEB_HOST_PORT，保留127.0.0.1前缀，例如WEB_HOST_PORT=127.0.0.1:15173。
-- 状态检查：同一env-file运行ps -a。preflight应正常退出0，其余四个服务运行。健康探针可用不等于数据库已解除隔离。
-- 排障：同一env-file运行logs --tail=60 preflight server web。不要公开环境快照或含密码的完整Compose配置。下载失败先检查Docker网络/代理。
+配对或启动本地服务后，可通过两种方式把 InterviewBuddy 的全量 `HarnessRegistry` 工具、资源与技能提示接入外部通用 Agent：
+- **本地 `stdio`**：运行 `python -m app.entrypoints.mcp_stdio --client-name claude-code-local`
+- **远程 Streamable HTTP**：先通过 `POST /api/v1/mcp/tokens` 签发带作用域的 `ib_mcp_...` 令牌（`mcp:read` / `mcp:propose` / `mcp:coach`），再配置 `https://<host>/mcp`。
 
-[Windows分别启动前后端](getting-started-windows.md) · [个人使用与升级](../QUICK_START_PERSONAL.md) · [备份与恢复](../deploy/BACKUP_RECOVERY.md)
+完整配置片段与审批边界见 **[`mcp/claude-code-setup.md`](mcp/claude-code-setup.md)**。
+
+---
+
+## 5. Windows 与源码直跑注意事项
+
+若不使用 Docker Compose 一体化启动，而在 Windows 上分别源码运行前后端与 Worker（详见 [`getting-started-windows.md`](getting-started-windows.md)）：
+
+1. **PostgreSQL 16 + `pgvector` 0.7+**：迁移 [`server/migrations/20261210_halfvec_and_podcast_object_store.sql`](../server/migrations/20261210_halfvec_and_podcast_object_store.sql) 会在检测到 `halfvec` 类型时将 `search_chunks` 与 `memory_items` 向量列升级为 `halfvec(512)` / `halfvec(1024)`；推荐直接使用 `pgvector/pgvector:pg16` 镜像。若底层 PG 未装 `halfvec`，迁移会安全保留原列。
+2. **前端构建与凭据隔离**：`web/` 构建仅传 `VITE_API_BASE=/api/v1`（见 [`docker-compose.yml`](../docker-compose.yml)），**严禁设置 `VITE_API_TOKEN`**；API 访问令牌仅在浏览器运行时由用户登录输入并存入当前标签页 `sessionStorage`。
+3. **三进程同时启动**（`server/` 目录下）：
+   - API 服务：`python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`
+   - 统一后台 Worker（处理项目分析、Exam Judge-v2 评分、学习笔记、Memory Dreaming）：`python -m app.entrypoints.workers.project_worker`
+   - 本地设备 Agent（可选，需先配对）：`interviewbuddy agent`
+4. **运行隔离测试**：始终使用 `server/run_isolated_tests.py`（自动建 `*_test` 独立库并清空外部收费 Key）：
+   ```shell
+   cd server
+   python run_isolated_tests.py tests -q --tb=short
+   ```
+5. **自定义行业能力包**：参考 [`../packs/CONTRIBUTING_PACK.md`](../packs/CONTRIBUTING_PACK.md) 在 5 分钟内新建或定制 Domain Pack。

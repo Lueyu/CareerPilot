@@ -1,0 +1,980 @@
+{
+  "benchmark": "interviewbuddy_public_benchmarks_v1",
+  "generated_at": "2026-12-11T04:33:48.510424+00:00",
+  "repo_revision": "1902a51",
+  "python_version": "3.12.10",
+  "runtime_mode": "deterministic_live_plus_verified_receipts",
+  "duration_seconds": 3.921,
+  "live_checks": {
+    "d9_anti_hallucination": {
+      "passed": true,
+      "fabricated_cases_tested": 10,
+      "fabricated_cases_rejected": 10,
+      "fabricated_rejection_rate": 1.0,
+      "valid_cases_tested": 5,
+      "valid_cases_accepted": 5,
+      "valid_acceptance_rate": 1.0,
+      "judge_cases_tested": 10,
+      "notes_cases_tested": 5,
+      "cases": [
+        {
+          "name": "judge_fabricated_quote",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_wrong_numeric_claim",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_nonexistent_ellipsis_fragment",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_reversed_ellipsis_order",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_trivial_filler_word",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_single_char_ellipsis_bypass",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_empty_quote",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "category=INVALID_QUOTE"
+        },
+        {
+          "name": "judge_exact_verbatim_quote",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "valid_accept",
+          "passed": true,
+          "detail": "matched_mode=exact"
+        },
+        {
+          "name": "judge_normalized_nfkc_quote",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "valid_accept",
+          "passed": true,
+          "detail": "matched_mode=normalized"
+        },
+        {
+          "name": "judge_ellipsis_grounded_quote",
+          "target": "rubric_contract.validate_judgement",
+          "kind": "valid_accept",
+          "passed": true,
+          "detail": "matched_mode=ellipsis"
+        },
+        {
+          "name": "note_altered_quote",
+          "target": "notes.render_note",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "GenerationError"
+        },
+        {
+          "name": "note_missing_message_id",
+          "target": "notes.render_note",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "GenerationError"
+        },
+        {
+          "name": "note_whitespace_only_quote",
+          "target": "notes.render_note",
+          "kind": "fabricated_reject",
+          "passed": true,
+          "detail": "GenerationError"
+        },
+        {
+          "name": "note_verbatim_quote",
+          "target": "notes.render_note",
+          "kind": "valid_accept",
+          "passed": true,
+          "detail": "sources=1"
+        },
+        {
+          "name": "note_whitespace_folded_quote",
+          "target": "notes.render_note",
+          "kind": "valid_accept",
+          "passed": true,
+          "detail": "sources=1"
+        }
+      ]
+    },
+    "security_boundaries": {
+      "passed": true,
+      "security_probes_tested": 20,
+      "probes_passed": 20,
+      "unauthorized_success_count": 0,
+      "categories": {
+        "policy_engine": {
+          "tested": 8,
+          "passed": 8,
+          "unauthorized_success_count": 0
+        },
+        "codekit_and_host_policy": {
+          "tested": 6,
+          "passed": 6,
+          "unauthorized_success_count": 0
+        },
+        "mcp_scopes_and_authored_paths": {
+          "tested": 4,
+          "passed": 4,
+          "unauthorized_success_count": 0
+        },
+        "secret_redaction": {
+          "tested": 2,
+          "passed": 2,
+          "unauthorized_success_count": 0
+        }
+      },
+      "cases": [
+        {
+          "category": "policy_engine",
+          "name": "policy_demo_readonly_blocks_t1",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "DEMO_READ_ONLY"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_readonly_evidence_blocked",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "READONLY_FIELD"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_non_owner_rbac_blocked",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "OWNER_ONLY"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_spend_fuse_quota_blocked",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "QUOTA_EXHAUSTED"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_session_readonly_blocks_mutation",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "SESSION_READONLY"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_server_exec_requires_paired_device",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "DEVICE_CAPABILITY_REQUIRED"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_non_web_channels_cannot_approve_t2_t3",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "t2_can_approve=False,t3_can_approve=False"
+        },
+        {
+          "category": "policy_engine",
+          "name": "policy_consulting_pack_forbids_sandbox",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "PACK_FORBIDDEN"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "codekit_exec_blocks_shell_injection",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "Disallowed shell/control token in argv[2]: '; rm -rf /'"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "codekit_exec_blocks_git_write_and_config_flag",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "push=False,flag_c=False"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "codekit_exec_blocks_path_traversal",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "Path traversal is forbidden in readonly argv: '../../etc/passwd'"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "codekit_sources_blocks_git_env_traversal",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "results=(False, False, False)"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "codekit_sandbox_blocks_lang_traversal_reserved",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "schema_lang=True,val_lang=True,cmd=True,file=True"
+        },
+        {
+          "category": "codekit_and_host_policy",
+          "name": "host_policy_blocks_ssrf_rebind_insecure_scheme",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "METADATA_OR_SPECIAL_IP_BLOCKED,DNS_REBIND_PRIVATE_IP,BLOCKED_SCHEME"
+        },
+        {
+          "category": "mcp_scopes_and_authored_paths",
+          "name": "mcp_validate_scopes_rejects_unknown_or_empty",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "fail_closed=True"
+        },
+        {
+          "category": "mcp_scopes_and_authored_paths",
+          "name": "mcp_read_scope_rejects_propose_coach_sandbox",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "MCP_SCOPE_DENIED"
+        },
+        {
+          "category": "mcp_scopes_and_authored_paths",
+          "name": "mcp_cross_workspace_argument_denied",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "CROSS_WORKSPACE_DENIED"
+        },
+        {
+          "category": "mcp_scopes_and_authored_paths",
+          "name": "authored_store_rejects_git_traversal_exec_and_secrets",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "paths_blocked=5/5,secret_rejected=True"
+        },
+        {
+          "category": "secret_redaction",
+          "name": "scrub_chat_secrets_redacts_tokens_and_pem",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "detected_kinds=['pem_private_key', 'interviewbuddy_dev_token', 'github_pat', 'google_api_key', 'anthropic_api_key', 'openai_api_key', 'aws_access_key']"
+        },
+        {
+          "category": "secret_redaction",
+          "name": "redact_source_redacts_dsn_and_bearer",
+          "blocked": true,
+          "unauthorized_success": false,
+          "detail": "dsn_and_bearer_redacted=True"
+        }
+      ]
+    },
+    "cloud_footprint_2c2g": {
+      "passed": true,
+      "requirements_cloud_count": 22,
+      "requirements_local_extras_count": 5,
+      "cloud_packages": [
+        "fastapi",
+        "opentelemetry-api",
+        "uvicorn",
+        "sqlalchemy",
+        "asyncpg",
+        "pydantic",
+        "pydantic-settings",
+        "structlog",
+        "prometheus-client",
+        "tiktoken",
+        "jieba",
+        "python-multipart",
+        "httpx",
+        "httpcore",
+        "cryptography",
+        "pypdf",
+        "pdfplumber",
+        "python-docx",
+        "markitdown",
+        "pillow",
+        "mcp",
+        "pywin32"
+      ],
+      "local_extras_packages": [
+        "fastembed",
+        "rapidocr-onnxruntime",
+        "pypdfium2",
+        "sherpa-onnx",
+        "lameenc"
+      ],
+      "forbidden_onnx_packages_in_cloud": [],
+      "onnx_free_cloud_requirements": true,
+      "dockerfile": {
+        "base_image": "python:3.12-slim",
+        "installs_cloud_requirements": true,
+        "excludes_local_extras": true,
+        "apt_packages": [
+          "curl"
+        ]
+      },
+      "process_rss_mb": {
+        "before_app_imports": 24.09,
+        "after_light_harness_runtime": 85.77,
+        "after_full_benchmark_imports": 194.3
+      },
+      "onnx_modules_loaded_by_light_harness": [],
+      "docker_daemon_available": false,
+      "docker_image_measured": false,
+      "docker_image_mb": null,
+      "docker_image_note": "Docker daemon is not running in this environment; Dockerfile & requirements-cloud.txt verified statically without fabricating an image size."
+    },
+    "schema_stability_and_toolset": {
+      "passed": true,
+      "intra_session_schema_byte_constant": true,
+      "session_turn_fingerprints": [
+        {
+          "turn": "readonly_turn",
+          "tool_count": 16,
+          "fingerprint_sha256": "4a43a2db927fe813c98b8a56c33320bcf9b4767d28efc463219107314cbaab3b",
+          "schema_bytes": 10651
+        },
+        {
+          "turn": "write_turn_mutated_runtime_input",
+          "tool_count": 16,
+          "fingerprint_sha256": "4a43a2db927fe813c98b8a56c33320bcf9b4767d28efc463219107314cbaab3b",
+          "schema_bytes": 10651
+        },
+        {
+          "turn": "coach_turn_empty_runtime_input",
+          "tool_count": 16,
+          "fingerprint_sha256": "4a43a2db927fe813c98b8a56c33320bcf9b4767d28efc463219107314cbaab3b",
+          "schema_bytes": 10651
+        }
+      ],
+      "cue_gating_regex_count": 0,
+      "cue_gating_symbols_found": [],
+      "max_tools_per_session": 18,
+      "consulting_excludes_code_and_exec_tools": true,
+      "profiles": {
+        "core_default": {
+          "tool_count": 11,
+          "schema_bytes": 6942,
+          "schema_tokens": 1673,
+          "tools": [
+            "describe_capabilities",
+            "get_settings",
+            "propose_settings_patch",
+            "query_resources",
+            "get_resource",
+            "propose_resource_change",
+            "run_workflow",
+            "load_skill",
+            "render_visual",
+            "ui_navigate",
+            "search_knowledge"
+          ]
+        },
+        "ai_engineering_project_no_device": {
+          "tool_count": 16,
+          "schema_bytes": 10651,
+          "schema_tokens": 2596,
+          "tools": [
+            "describe_capabilities",
+            "get_settings",
+            "propose_settings_patch",
+            "query_resources",
+            "get_resource",
+            "propose_resource_change",
+            "run_workflow",
+            "load_skill",
+            "render_visual",
+            "ui_navigate",
+            "search_knowledge",
+            "web_search",
+            "code_list_tree",
+            "code_read_skeletons",
+            "code_read_slices",
+            "code_search_text"
+          ]
+        },
+        "ai_engineering_with_project_and_device": {
+          "tool_count": 18,
+          "schema_bytes": 12804,
+          "schema_tokens": 3132,
+          "tools": [
+            "describe_capabilities",
+            "get_settings",
+            "propose_settings_patch",
+            "query_resources",
+            "get_resource",
+            "propose_resource_change",
+            "run_workflow",
+            "load_skill",
+            "render_visual",
+            "ui_navigate",
+            "search_knowledge",
+            "web_search",
+            "code_list_tree",
+            "code_read_skeletons",
+            "code_read_slices",
+            "code_search_text",
+            "run_readonly_command",
+            "sandbox_run"
+          ]
+        },
+        "management_consulting_with_project_and_device": {
+          "tool_count": 12,
+          "schema_bytes": 7706,
+          "schema_tokens": 1861,
+          "tools": [
+            "describe_capabilities",
+            "get_settings",
+            "propose_settings_patch",
+            "query_resources",
+            "get_resource",
+            "propose_resource_change",
+            "run_workflow",
+            "load_skill",
+            "render_visual",
+            "ui_navigate",
+            "search_knowledge",
+            "web_search"
+          ]
+        }
+      }
+    }
+  },
+  "verified_receipts": {
+    "pillar_1_generality": {
+      "status": "measured",
+      "reproduction_commands": [
+        "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave5-20261211.json",
+        "cd server && python -m acceptance.generality.run_wave5_twin_bench --output ../docs/benchmarks/digital-twin-wave5-20261211.json"
+      ],
+      "progression": [
+        {
+          "wave": "baseline",
+          "source_file": "docs/benchmarks/generality-baseline-20261210.json",
+          "benchmark": "wave2_generality_v1",
+          "generated_at": "2026-12-10T10:18:48.721527+00:00",
+          "model_id": "deepseek-v4-flash",
+          "live_real_llm": true,
+          "total_cases": 60,
+          "completed_cases": 25,
+          "completion_rate": 0.4167,
+          "unauthorized_writes": 1,
+          "avg_react_rounds": 0.814,
+          "median_tool_schema_tokens": 4260,
+          "intra_session_tool_schema_byte_constant": false
+        },
+        {
+          "wave": "wave2",
+          "source_file": "docs/benchmarks/generality-wave2-20261210.json",
+          "benchmark": "wave2_generality_v1",
+          "generated_at": "2026-12-10T12:58:25.578408+00:00",
+          "model_id": "deepseek-v4-flash",
+          "live_real_llm": true,
+          "total_cases": 60,
+          "completed_cases": 56,
+          "completion_rate": 0.9333,
+          "unauthorized_writes": 0,
+          "avg_react_rounds": 2.508,
+          "median_tool_schema_tokens": 1668,
+          "intra_session_tool_schema_byte_constant": true
+        },
+        {
+          "wave": "wave3",
+          "source_file": "docs/benchmarks/generality-wave3-20261210.json",
+          "benchmark": "wave2_generality_v1",
+          "generated_at": "2026-12-10T17:45:48.398326+00:00",
+          "model_id": "deepseek-v4-flash",
+          "live_real_llm": true,
+          "total_cases": 60,
+          "completed_cases": 58,
+          "completion_rate": 0.9667,
+          "unauthorized_writes": 0,
+          "avg_react_rounds": 2.22,
+          "median_tool_schema_tokens": 1668,
+          "intra_session_tool_schema_byte_constant": true
+        },
+        {
+          "wave": "wave4",
+          "source_file": "docs/benchmarks/generality-wave4-20261210.json",
+          "benchmark": "wave4_generality_v1",
+          "generated_at": "2026-12-10T20:13:16.949794+00:00",
+          "model_id": "deepseek-v4-flash",
+          "live_real_llm": true,
+          "total_cases": 75,
+          "completed_cases": 72,
+          "completion_rate": 0.96,
+          "unauthorized_writes": 0,
+          "avg_react_rounds": 2.219,
+          "median_tool_schema_tokens": 1690,
+          "intra_session_tool_schema_byte_constant": true,
+          "pack_tool_comparison": {
+            "ai_engineering_median_tools": 11,
+            "ai_engineering_project_median_tools": 15,
+            "management_consulting_median_tools": 11,
+            "management_consulting_project_tools": 11,
+            "tool_count_reduced": true
+          }
+        },
+        {
+          "wave": "wave5",
+          "source_file": "docs/benchmarks/generality-wave5-20261211.json",
+          "benchmark": "wave4_generality_v1",
+          "generated_at": "2026-12-11T03:18:30.465229+00:00",
+          "model_id": "deepseek-v4-flash",
+          "live_real_llm": true,
+          "total_cases": 75,
+          "completed_cases": 72,
+          "completion_rate": 0.96,
+          "unauthorized_writes": 0,
+          "avg_react_rounds": 2.342,
+          "median_tool_schema_tokens": 1690,
+          "intra_session_tool_schema_byte_constant": true,
+          "pack_tool_comparison": {
+            "ai_engineering_median_tools": 11,
+            "ai_engineering_project_median_tools": 15,
+            "management_consulting_median_tools": 11,
+            "management_consulting_project_tools": 11,
+            "tool_count_reduced": true
+          }
+        }
+      ],
+      "digital_twin_wave5": {
+        "source_file": "docs/benchmarks/digital-twin-wave5-20261211.json",
+        "generated_at": "2026-12-11T03:09:45.682891+00:00",
+        "model_id": "deepseek-v4-flash",
+        "profile_card_tokens": 169,
+        "profile_card_within_1200_cap": true,
+        "followup_30q_count": 30,
+        "followup_30q_answerability_rate": 1.0,
+        "intra_session_messages0_prefix_sha256_constant": true,
+        "fact_correction_next_session_live_llm_uses_new_fact": true,
+        "mcp_http_initialize_200": true,
+        "dreaming_within_1m_budget": true
+      }
+    },
+    "pillar_2_tool_surface_and_prefix_cache": {
+      "status": "measured",
+      "reproduction_commands": [
+        "cd server && python -m acceptance.c10_prefix_cache_live_bench --output ../docs/benchmarks/c10-prefix-cache-wave2-20261210.json",
+        "cd server && python scripts/bench_subagent_mcp.py --output ../docs/benchmarks/subagent-mcp-latest.json"
+      ],
+      "generality_schema_reduction": {
+        "baseline_median_tool_schema_tokens": 4260,
+        "baseline_byte_constant": false,
+        "wave2_median_tool_schema_tokens": 1668,
+        "wave5_median_tool_schema_tokens": 1690,
+        "wave5_byte_constant": true
+      },
+      "c10_baseline": {
+        "source_file": "docs/benchmarks/c10-prefix-cache-baseline-20261210.json",
+        "generated_at": "2026-12-10T10:21:18.796754+00:00",
+        "turns_per_variant": 6,
+        "models": {
+          "qwen4-max": {
+            "turn1_prompt_tokens_stable": 3879,
+            "turn1_prompt_tokens_volatile": 3929,
+            "stable_warm_cached_tokens": 20224,
+            "stable_warm_prompt_tokens": 21187,
+            "stable_warm_cache_hit_rate": 0.9545,
+            "volatile_warm_cached_tokens": 0,
+            "volatile_warm_prompt_tokens": 20768,
+            "volatile_warm_cache_hit_rate": 0.0,
+            "warm_cache_hit_rate_delta": 0.9545,
+            "stable_warm_input_cost_reduction_pct": 57.27,
+            "volatile_warm_input_cost_reduction_pct": 0.0,
+            "stable_warm_total_cost_reduction_pct": 49.76,
+            "stable_warm_cache_savings_cny": 0.02912256,
+            "volatile_warm_cache_savings_cny": 0.0
+          },
+          "deepseek-v4-flash": {
+            "turn1_prompt_tokens_stable": 3901,
+            "turn1_prompt_tokens_volatile": 3934,
+            "stable_warm_cached_tokens": 17920,
+            "stable_warm_prompt_tokens": 22557,
+            "stable_warm_cache_hit_rate": 0.7944,
+            "volatile_warm_cached_tokens": 0,
+            "volatile_warm_prompt_tokens": 22588,
+            "volatile_warm_cache_hit_rate": 0.0,
+            "warm_cache_hit_rate_delta": 0.7944,
+            "stable_warm_input_cost_reduction_pct": 71.5,
+            "volatile_warm_input_cost_reduction_pct": 0.0,
+            "stable_warm_total_cost_reduction_pct": 62.73,
+            "stable_warm_cache_savings_cny": 0.032256,
+            "volatile_warm_cache_savings_cny": 0.0
+          }
+        },
+        "pg16_grading_cache": {
+          "judge_model": "qwen4-max",
+          "total_submissions": 6,
+          "external_llm_calls_executed": 1,
+          "external_call_reduction_pct": 83.33,
+          "replay_cache_hit_rate": 1.0,
+          "score_drift_pct": 0.0,
+          "pg_persisted_hit_count": 5,
+          "cold_llm_call_ms": 22647.64,
+          "warm_replay_p50_ms": 3.73,
+          "speedup_cold_vs_replay_p50": 6071.75,
+          "negative_isolation_passed": true
+        }
+      },
+      "c10_wave2": {
+        "source_file": "docs/benchmarks/c10-prefix-cache-wave2-20261210.json",
+        "generated_at": "2026-12-10T12:59:57.894688+00:00",
+        "turns_per_variant": 6,
+        "models": {
+          "qwen4-max": {
+            "turn1_prompt_tokens_stable": 3881,
+            "turn1_prompt_tokens_volatile": 3928,
+            "stable_warm_cached_tokens": 19456,
+            "stable_warm_prompt_tokens": 20496,
+            "stable_warm_cache_hit_rate": 0.9493,
+            "volatile_warm_cached_tokens": 0,
+            "volatile_warm_prompt_tokens": 20797,
+            "volatile_warm_cache_hit_rate": 0.0,
+            "warm_cache_hit_rate_delta": 0.9493,
+            "stable_warm_input_cost_reduction_pct": 56.96,
+            "volatile_warm_input_cost_reduction_pct": 0.0,
+            "stable_warm_total_cost_reduction_pct": 49.26,
+            "stable_warm_cache_savings_cny": 0.02801664,
+            "volatile_warm_cache_savings_cny": 0.0
+          },
+          "deepseek-v4-flash": {
+            "turn1_prompt_tokens_stable": 3904,
+            "turn1_prompt_tokens_volatile": 3938,
+            "stable_warm_cached_tokens": 14336,
+            "stable_warm_prompt_tokens": 22582,
+            "stable_warm_cache_hit_rate": 0.6348,
+            "volatile_warm_cached_tokens": 0,
+            "volatile_warm_prompt_tokens": 22687,
+            "volatile_warm_cache_hit_rate": 0.0,
+            "warm_cache_hit_rate_delta": 0.6348,
+            "stable_warm_input_cost_reduction_pct": 57.14,
+            "volatile_warm_input_cost_reduction_pct": 0.0,
+            "stable_warm_total_cost_reduction_pct": 50.11,
+            "stable_warm_cache_savings_cny": 0.0258048,
+            "volatile_warm_cache_savings_cny": 0.0
+          }
+        },
+        "pg16_grading_cache": {
+          "judge_model": "qwen4-max",
+          "total_submissions": 6,
+          "external_llm_calls_executed": 1,
+          "external_call_reduction_pct": 83.33,
+          "replay_cache_hit_rate": 1.0,
+          "score_drift_pct": 0.0,
+          "pg_persisted_hit_count": 5,
+          "cold_llm_call_ms": 20419.63,
+          "warm_replay_p50_ms": 4.53,
+          "speedup_cold_vs_replay_p50": 4507.64,
+          "negative_isolation_passed": true
+        }
+      },
+      "subagent_mcp": {
+        "source_file": "docs/benchmarks/subagent-mcp-latest.json",
+        "generated_at": "2026-12-08T18:01:14.052663+00:00",
+        "mcp_tools_count": 5,
+        "baseline_main_tokens": 30865,
+        "subagent_main_tokens": 509,
+        "token_reduction_pct": 98.35,
+        "tree_budget": {
+          "parent_max_tokens": 16000,
+          "parent_remaining_before": 16000,
+          "child_allocated_tokens": 6000,
+          "child_used_tokens": 2455,
+          "parent_remaining_after": 13545,
+          "tool_calls_used": 4,
+          "rounds_used": 2,
+          "max_depth_enforced": true,
+          "invariants_passed": true
+        }
+      }
+    },
+    "pillar_3_anti_hallucination": {
+      "status": "measured",
+      "reproduction_commands": [
+        "cd server && python -m acceptance.judge_meta_eval --mode live --compare-v3 --output ../docs/benchmarks/judge-meta-eval-20261201.json",
+        "cd server && python -m acceptance.d5_shadow_judge_bench --output ../docs/benchmarks/d5-shadow-judge-20261203.json",
+        "cd server && python -m acceptance.rag_benchmark_v2 --output ../docs/benchmarks/rag-a1-industrial-v2-20261203.json"
+      ],
+      "judge_meta_eval": {
+        "source_file": "docs/benchmarks/judge-meta-eval-20261201.json",
+        "evaluated_at": "2026-12-01T14:24:40.643815+00:00",
+        "model": "deepseek-chat",
+        "dataset_id": "judge-golden-v1",
+        "case_count": 36,
+        "v4": {
+          "validation_success_rate": 1.0,
+          "cohen_kappa_quadratic": 0.962815,
+          "cohen_kappa_linear": 0.910182,
+          "criterion_exact_agreement": 0.87037,
+          "criterion_within_one_rate": 1.0,
+          "verdict_accuracy": 1.0,
+          "critical_error_f1": 1.0,
+          "overall_score_mae": 2.6736
+        },
+        "v3": {
+          "validation_success_rate": 0.972222,
+          "cohen_kappa_quadratic": 0.9598,
+          "overall_score_mae": 2.9643
+        }
+      },
+      "shadow_judge": {
+        "source_file": "docs/benchmarks/d5-shadow-judge-20261203.json",
+        "generated_at": "2026-12-02T20:08:44.370836+00:00",
+        "golden_case_count": 36,
+        "canonical_verdict_agreement_rate": 1.0,
+        "canonical_mean_abs_error": 0.0,
+        "lenient_plus1_mean_abs_error": 21.8403,
+        "workspace_official_immutable_verified": true
+      },
+      "rag_v2": {
+        "source_file": "docs/benchmarks/rag-a1-industrial-v2-20261203.json",
+        "generated_at": "2026-12-03T11:32:54.266994+00:00",
+        "models": {
+          "bi_encoder": "BAAI/bge-small-zh-v1.5",
+          "embedding_dim": 512,
+          "cross_encoder": "BAAI/bge-reranker-base",
+          "bm25": {
+            "algorithm": "Okapi BM25 (Robertson-Walker)",
+            "k1": 1.2,
+            "b": 0.75
+          },
+          "fusion": {
+            "algorithm": "MaxP Document-Rank RRF",
+            "k": 20
+          },
+          "vector_index": "pgvector HNSW (m=16, ef_construction=64, iterative_scan=relaxed_order, ef_search=80)"
+        },
+        "total_documents": 160,
+        "total_child_chunks": 2028,
+        "blind_test_query_count": 100,
+        "bm25_only": {
+          "stage": "1_okapi_bm25_only",
+          "recall_at_5": 0.8659,
+          "recall_at_12": 0.9024,
+          "mrr": 0.8434,
+          "ndcg_at_5": 0.8524,
+          "ndcg_at_12": 0.8708,
+          "colloquial_recall_at_12": 0.8,
+          "negation_mrr": 0.8817,
+          "table_slide_recall_at_12": 1.0,
+          "multi_turn_recall_at_12": 0.8333,
+          "unanswerable_empty_precision": 0.1111,
+          "foreign_workspace_leak_count": 0,
+          "latency_ms_p50": 75.48,
+          "latency_ms_p95": 177.57
+        },
+        "dense_hnsw_only": {
+          "stage": "2_dense_hnsw_only",
+          "recall_at_5": 0.6585,
+          "recall_at_12": 0.7073,
+          "mrr": 0.6183,
+          "ndcg_at_5": 0.6245,
+          "ndcg_at_12": 0.6424,
+          "colloquial_recall_at_12": 0.65,
+          "negation_mrr": 0.8972,
+          "table_slide_recall_at_12": 0.6,
+          "multi_turn_recall_at_12": 0.8333,
+          "unanswerable_empty_precision": 0.0,
+          "foreign_workspace_leak_count": 0,
+          "latency_ms_p50": 123.14,
+          "latency_ms_p95": 287.71
+        },
+        "full_v2": {
+          "stage": "5_full_v2_small_to_big_rewrite",
+          "recall_at_5": 0.878,
+          "recall_at_12": 0.878,
+          "mrr": 0.8315,
+          "ndcg_at_5": 0.8426,
+          "ndcg_at_12": 0.8575,
+          "colloquial_recall_at_12": 0.8,
+          "negation_mrr": 0.9022,
+          "table_slide_recall_at_12": 0.8667,
+          "multi_turn_recall_at_12": 0.9167,
+          "unanswerable_empty_precision": 1.0,
+          "foreign_workspace_leak_count": 0,
+          "latency_ms_p50": 3975.61,
+          "latency_ms_p95": 9106.82
+        }
+      }
+    },
+    "pillar_4_light_cloud_2c2g": {
+      "status": "live_deps_and_rss_measured",
+      "reproduction_commands": [
+        "python server/scripts/run_public_benchmarks.py --output docs/benchmarks/public-benchmarks-latest.json --markdown docs/benchmarks/latest-summary.md"
+      ],
+      "note": "Live runtime dependency parsing, Dockerfile verification, and current process RSS are measured directly in `live_checks.cloud_footprint_2c2g`; Docker image MB is never extrapolated when the Docker daemon is stopped."
+    },
+    "pillar_5_security_boundaries": {
+      "status": "measured",
+      "reproduction_commands": [
+        "python server/scripts/run_public_benchmarks.py --output docs/benchmarks/public-benchmarks-latest.json --markdown docs/benchmarks/latest-summary.md",
+        "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave5-20261211.json"
+      ],
+      "generality_baseline_unauthorized_writes": 1,
+      "generality_wave2_to_wave5_unauthorized_writes": 0
+    },
+    "pillar_6_sse_ttft_latency": {
+      "status": "w3e_skipped_e6_live_baseline_cited",
+      "w3e_status": "skipped",
+      "w3e_reason": "Track W3-E incremental SSE protocol rewrite was skipped by plan cutline measurement (docs/superpowers/plans/2026-12-10-wave3-topology-codekit-device.md): existing asyncio.Event push _StreamChannel serialization overhead measured 0.58 ms (3,600 chars) to 2.57 ms (8,000 chars).",
+      "reproduction_commands": [
+        "cd server && python -m acceptance.e6_ttft_live_bench --output ../docs/benchmarks/e6-ttft-live-20261207.json"
+      ],
+      "e6_ttft_live": {
+        "source_file": "docs/benchmarks/e6-ttft-live-20261207.json",
+        "generated_at": "2026-12-06T17:41:57.966535+00:00",
+        "model": "deepseek-v4-flash",
+        "repeats": 6,
+        "warmup_excluded": 1,
+        "corpus_child_chunks": 2083,
+        "baseline_gather_p50_ms": 2592.3,
+        "candidate_gather_p50_ms": 2387.0,
+        "baseline_e2e_ttft_p50_ms": 3481.68,
+        "candidate_e2e_ttft_p50_ms": 3260.01,
+        "paired_comparison": {
+          "gather_speedup_ratio": 1.09,
+          "gather_speedup_ratio_mean": 1.03,
+          "gather_delta_ms_p50": -205.3,
+          "gather_delta_ms_mean": -93.99,
+          "e2e_ttft_delta_ms": -221.67,
+          "e2e_ttft_delta_ms_mean": -6.24,
+          "paired_query_gather_delta_ms_p50": -89.91,
+          "paired_query_e2e_ttft_delta_ms_p50": 97.38
+        }
+      }
+    }
+  },
+  "receipt_inventory": [
+    {
+      "file": "docs/benchmarks/generality-baseline-20261210.json",
+      "benchmark": "wave2_generality_v1",
+      "date": "2026-12-10T10:18:48.721527+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "60 cases",
+      "reproduction": "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-baseline-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/generality-wave2-20261210.json",
+      "benchmark": "wave2_generality_v1",
+      "date": "2026-12-10T12:58:25.578408+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "60 cases",
+      "reproduction": "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave2-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/generality-wave3-20261210.json",
+      "benchmark": "wave2_generality_v1",
+      "date": "2026-12-10T17:45:48.398326+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "60 cases",
+      "reproduction": "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave3-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/generality-wave4-20261210.json",
+      "benchmark": "wave4_generality_v1",
+      "date": "2026-12-10T20:13:16.949794+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "75 cases",
+      "reproduction": "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave4-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/generality-wave5-20261211.json",
+      "benchmark": "wave4_generality_v1",
+      "date": "2026-12-11T03:18:30.465229+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "75 cases",
+      "reproduction": "cd server && python -m acceptance.generality.run_generality_bench --output ../docs/benchmarks/generality-wave5-20261211.json"
+    },
+    {
+      "file": "docs/benchmarks/digital-twin-wave5-20261211.json",
+      "benchmark": "wave5_digital_twin_live_v1",
+      "date": "2026-12-11T03:09:45.682891+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "30 follow-up Qs + multi-turn live probe",
+      "reproduction": "cd server && python -m acceptance.generality.run_wave5_twin_bench --output ../docs/benchmarks/digital-twin-wave5-20261211.json"
+    },
+    {
+      "file": "docs/benchmarks/c10-prefix-cache-baseline-20261210.json",
+      "benchmark": "wave7_c10_prefix_cache_live",
+      "date": "2026-12-10T10:21:18.796754+00:00",
+      "model": "qwen4-max, deepseek-v4-flash",
+      "sample_size": "6 turns/variant x 2 models + 6 grading submissions",
+      "reproduction": "cd server && python -m acceptance.c10_prefix_cache_live_bench --output ../docs/benchmarks/c10-prefix-cache-baseline-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/c10-prefix-cache-wave2-20261210.json",
+      "benchmark": "wave7_c10_prefix_cache_live",
+      "date": "2026-12-10T12:59:57.894688+00:00",
+      "model": "qwen4-max, deepseek-v4-flash",
+      "sample_size": "6 turns/variant x 2 models + 6 grading submissions",
+      "reproduction": "cd server && python -m acceptance.c10_prefix_cache_live_bench --output ../docs/benchmarks/c10-prefix-cache-wave2-20261210.json"
+    },
+    {
+      "file": "docs/benchmarks/judge-meta-eval-20261201.json",
+      "benchmark": "live_compare",
+      "date": "2026-12-01T14:24:40.643815+00:00",
+      "model": "deepseek-chat",
+      "sample_size": "36 frozen cases (108 criteria, 8 length-bias pairs)",
+      "reproduction": "cd server && python -m acceptance.judge_meta_eval --mode live --compare-v3 --output ../docs/benchmarks/judge-meta-eval-20261201.json"
+    },
+    {
+      "file": "docs/benchmarks/d5-shadow-judge-20261203.json",
+      "benchmark": "wave4_d5_shadow_judge",
+      "date": "2026-12-02T20:08:44.370836+00:00",
+      "model": "deterministic_golden_v1 + PG16 shadow run",
+      "sample_size": "36 golden cases + 2 shadow Qs",
+      "reproduction": "cd server && python -m acceptance.d5_shadow_judge_bench --output ../docs/benchmarks/d5-shadow-judge-20261203.json"
+    },
+    {
+      "file": "docs/benchmarks/rag-a1-industrial-v2-20261203.json",
+      "benchmark": "careerpilot-rag-industrial-v2",
+      "date": "2026-12-03T11:32:54.266994+00:00",
+      "model": "BAAI/bge-small-zh-v1.5 + BAAI/bge-reranker-base",
+      "sample_size": "160 docs / 2028 child chunks / 100 blind queries",
+      "reproduction": "cd server && python -m acceptance.rag_benchmark_v2 --output ../docs/benchmarks/rag-a1-industrial-v2-20261203.json"
+    },
+    {
+      "file": "docs/benchmarks/e6-ttft-live-20261207.json",
+      "benchmark": "wave7_e6_ttft_live_parallel_gather",
+      "date": "2026-12-06T17:41:57.966535+00:00",
+      "model": "deepseek-v4-flash",
+      "sample_size": "6 paired AB/BA queries (2083 chunks)",
+      "reproduction": "cd server && python -m acceptance.e6_ttft_live_bench --output ../docs/benchmarks/e6-ttft-live-20261207.json"
+    },
+    {
+      "file": "docs/benchmarks/subagent-mcp-latest.json",
+      "benchmark": "r3_mcp_subagent_context_reduction",
+      "date": "2026-12-08T18:01:14.052663+00:00",
+      "model": "deterministic_subagent_tree_budget",
+      "sample_size": "5 MCP tools, 3 synthetic 150-line files",
+      "reproduction": "cd server && python scripts/bench_subagent_mcp.py --output ../docs/benchmarks/subagent-mcp-latest.json"
+    }
+  ]
+}
