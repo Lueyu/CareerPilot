@@ -1,12 +1,14 @@
 ﻿[CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$PullRequest,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$TestedSha
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$TestedSha,
+    [Parameter()][string]$Repo = '',
+    [Parameter()][switch]$RequireCleanTree
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'Lueyu/InterviewBuddy'
 $TestedSha = $TestedSha.ToLowerInvariant()
+$AllowedRepos = @('Lueyu/InterviewBuddy', 'Lueyu/CareerPilot')
 
 function Read-GitHub([string]$Path) {
     $response = gh api $Path
@@ -14,22 +16,87 @@ function Read-GitHub([string]$Path) {
     $response | ConvertFrom-Json
 }
 
+function Resolve-AllowedRepoSlug([string]$Candidate) {
+    $trimmed = ''
+    if ($null -ne $Candidate) { $trimmed = $Candidate.Trim() }
+    if (-not $trimmed) { return $null }
+    if ($trimmed -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+        throw "仓库标识格式无效：$trimmed"
+    }
+    foreach ($allowed in $AllowedRepos) {
+        if ($trimmed -ieq $allowed) { return $trimmed }
+    }
+    throw "仓库不受发布脚本支持（仅允许 Lueyu/InterviewBuddy 或 Lueyu/CareerPilot）：$trimmed"
+}
+
+function Resolve-ReleaseRepository([string]$ExplicitRepo) {
+    if ($ExplicitRepo -and $ExplicitRepo.Trim()) {
+        return Resolve-AllowedRepoSlug $ExplicitRepo
+    }
+
+    $ghRepo = $null
+    try {
+        $ghOut = gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $ghOut) {
+            $ghRepo = ($ghOut | Select-Object -First 1).ToString().Trim()
+        }
+    } catch {
+        $ghRepo = $null
+    }
+    if ($ghRepo) {
+        return Resolve-AllowedRepoSlug $ghRepo
+    }
+
+    $remoteUrl = $null
+    try {
+        $gitOut = git remote get-url origin 2>$null
+        if ($LASTEXITCODE -eq 0 -and $gitOut) {
+            $remoteUrl = ($gitOut | Select-Object -First 1).ToString().Trim()
+        }
+    } catch {
+        $remoteUrl = $null
+    }
+    if ($remoteUrl -and $remoteUrl -match 'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$') {
+        return Resolve-AllowedRepoSlug $matches[1]
+    }
+
+    return 'Lueyu/InterviewBuddy'
+}
+
+if ($RequireCleanTree) {
+    $dirty = git status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw '无法读取本地工作区状态。' }
+    if ($dirty) { throw '当前工作区存在未提交改动，请先清理后再登记发布验收。' }
+    $headSha = git rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $headSha) { throw '无法读取当前 HEAD 提交。' }
+    if ($headSha.Trim().ToLowerInvariant() -ne $TestedSha) {
+        throw '当前本地 HEAD 与 -TestedSha 不一致，请在已验收的可信检出上运行。'
+    }
+}
+
+$repoCandidate = Resolve-ReleaseRepository $Repo
+$repoMeta = Read-GitHub "repos/$repoCandidate"
+$repo = Resolve-AllowedRepoSlug $repoMeta.full_name
+
 if ((Read-GitHub 'user').login -ne 'Lueyu') {
     throw '请使用负责人 Lueyu 的 GitHub 账号登记验收。'
 }
+
 $pull = Read-GitHub "repos/$repo/pulls/$PullRequest"
-if ($pull.state -ne 'open' -or $pull.base.ref -cne 'master' -or
-    $pull.head.repo.full_name -ne $repo -or $pull.head.ref -cne 'dev') {
+if ($pull.state -ne 'open' -or $pull.base.ref -cne 'master' -or $pull.head.ref -cne 'dev' -or
+    -not $pull.base.repo -or -not $pull.head.repo -or
+    $pull.base.repo.full_name -ne $repo -or $pull.head.repo.full_name -ne $pull.base.repo.full_name) {
     throw '验收仅适用于同仓 dev 到 master 的开放发布 PR。'
 }
 if ($pull.head.sha -ne $TestedSha) {
     throw '发布 PR 的当前提交与实际验收的 SHA 不一致。请核实待发布版本。'
 }
+
 $comparison = Read-GitHub "repos/$repo/compare/$($pull.base.sha)...${TestedSha}?per_page=1"
 if ($comparison.merge_base_commit.sha -ne $pull.base.sha) {
     throw 'dev 尚未包含当前 master。请先同步主干，再由负责人测试集成后的 SHA。'
 }
-if ($pull.mergeable -ne $true -or -not $pull.merge_commit_sha) {
+if ($pull.mergeable -eq $false -or $pull.mergeable -ne $true -or -not $pull.merge_commit_sha) {
     throw 'GitHub 尚未生成可合并的发布预览。请检查 PR 的合并状态。'
 }
 

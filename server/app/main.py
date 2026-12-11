@@ -89,6 +89,7 @@ from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
 from app.domains.study.chat import shutdown_active_generations
+from app.platform.runtime import ensure_oss_local_bootstrap
 from app.platform.runtime.capabilities import set_device_lookup_hook
 from app.platform.runtime.readiness import readiness_response
 from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
@@ -132,6 +133,7 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
         try:
+            await ensure_oss_local_bootstrap()
             await require_normal()
         except RecoveryBlocked:
             pass  # Health remains available, but no recovered work is resumed.

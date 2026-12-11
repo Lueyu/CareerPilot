@@ -11,18 +11,38 @@ if TYPE_CHECKING:
         set_device_lookup_hook,
     )
     from app.platform.runtime.profile import (
+        VALID_DEPLOYMENT_PROFILES,
+        VALID_SECURITY_PROFILES,
         DeploymentProfile,
         ProfileDefaults,
+        SecurityTier,
         get_deployment_profile,
         get_profile_defaults,
+        get_security_profile,
+        is_oss_local_profile,
     )
+    from app.platform.runtime.recovery_control import ensure_oss_local_bootstrap
 
 
 def __getattr__(name: str) -> Any:
-    if name in ("DeploymentProfile", "ProfileDefaults", "get_deployment_profile", "get_profile_defaults"):
+    if name in (
+        "DeploymentProfile",
+        "ProfileDefaults",
+        "SecurityTier",
+        "VALID_DEPLOYMENT_PROFILES",
+        "VALID_SECURITY_PROFILES",
+        "get_deployment_profile",
+        "get_profile_defaults",
+        "get_security_profile",
+        "is_oss_local_profile",
+    ):
         from app.platform.runtime import profile
 
         return getattr(profile, name)
+    if name == "ensure_oss_local_bootstrap":
+        from app.platform.runtime import recovery_control
+
+        return getattr(recovery_control, name)
     if name in ("RuntimeCapabilities", "get_device_lookup_hook", "resolve_runtime_capabilities", "set_device_lookup_hook"):
         from app.platform.runtime import capabilities
 
@@ -34,13 +54,19 @@ __all__ = [
     "DeploymentProfile",
     "ProfileDefaults",
     "RuntimeCapabilities",
+    "SecurityTier",
+    "VALID_DEPLOYMENT_PROFILES",
+    "VALID_SECURITY_PROFILES",
     "capabilities",
+    "ensure_oss_local_bootstrap",
     "excerpts",
     "failure_signals",
     "get_deployment_profile",
     "get_device_lookup_hook",
     "get_profile_defaults",
+    "get_security_profile",
     "input_contracts",
+    "is_oss_local_profile",
     "lease_execution",
     "profile",
     "rate_limits",

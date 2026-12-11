@@ -283,7 +283,9 @@ export function OnboardingWizard() {
   });
   const repoScanEnabled = activePack.ui_capabilities.repo_scan !== false;
   const pptxRedactionEnabled = Boolean(activePack.ui_capabilities.pptx_redaction);
-  const totalSteps = repoScanEnabled ? 5 : 4;
+  const deviceAlreadyPaired = Boolean(state?.onboarding?.device_paired);
+  const showDeviceStep = repoScanEnabled && !deviceAlreadyPaired;
+  const totalSteps = showDeviceStep ? 5 : 4;
 
   function handleSelectIndustry(ind: IndustryCategoryItem) {
     profileTouchedRef.current = true;
@@ -503,11 +505,13 @@ export function OnboardingWizard() {
         /* non-blocking */
       }
     }
-    if (!repoScanEnabled) {
-      try {
-        await skipDevicePair();
-      } catch {
-        /* non-blocking */
+    if (!showDeviceStep) {
+      if (!repoScanEnabled) {
+        try {
+          await skipDevicePair();
+        } catch {
+          /* non-blocking */
+        }
       }
       await handleFinish('/chat/exam');
       return;
@@ -578,7 +582,7 @@ export function OnboardingWizard() {
             { n: 2 as const, zh: '行业与方向', en: 'Industry & Role' },
             { n: 3 as const, zh: '模型设置', en: 'Model Setup' },
             { n: 4 as const, zh: '导入经历', en: 'Experience & Pack' },
-            ...(repoScanEnabled ? [{ n: 5 as const, zh: '连接电脑', en: 'Connect PC' }] : []),
+            ...(showDeviceStep ? [{ n: 5 as const, zh: '连接电脑', en: 'Connect PC' }] : []),
           ].map((item) => (
             <button
               key={item.n}
@@ -1312,7 +1316,7 @@ export function OnboardingWizard() {
                 disabled={generatingPack || finishing}
                 onClick={() => void handleStep4Next(true)}
               >
-                {repoScanEnabled
+                {showDeviceStep
                   ? text('跳过导入，进入连接设备', 'Skip import →')
                   : text('跳过导入，直接开启首次诊断', 'Skip & start diagnosis')}
               </button>
@@ -1322,7 +1326,7 @@ export function OnboardingWizard() {
                 disabled={generatingPack || finishing}
                 onClick={() => void handleStep4Next(false)}
               >
-                {repoScanEnabled
+                {showDeviceStep
                   ? text('下一步：可选连接电脑 →', 'Next: Optional device setup →')
                   : finishing
                     ? text('正在进入首次诊断…', 'Launching diagnosis…')
