@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 import sys
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.llm.model_registry import (
     LLM_REGISTRY_SETTING_KEY,
+    _extract_slot_tuple,
+    _seal_context_key,
     get_llm_registry,
     mask_llm_registry_for_api,
     normalize_llm_registry_payload,
@@ -21,22 +24,64 @@ from app.platform.auth.secret_storage import SecretStorageError, open_setting
 def _pkg():
     return sys.modules[__package__]
 
-async def get_llm_config() -> dict[str, Any]:
+async def _read_setting_row(session: AsyncSession | None, key: str):
+    from app.models import AppSetting
+
+    if session is not None:
+        return (await session.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+    from app.db import SessionLocal
+
+    async with SessionLocal() as owned:
+        return (await owned.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+
+
+async def get_llm_config(*, session: AsyncSession | None = None, slot: Literal["primary", "fast"] = "primary") -> dict[str, Any]:
     """返回 {provider, api_key, base_url, model, source}; source ∈ db|env|none。"""
     cfg = _pkg().get_settings()
     merged = _pkg().resolve_llm_config(cfg)
     try:
         from app.db import SessionLocal
         from app.models import AppSetting
+        from app.platform.runtime.recovery_control import require_normal
 
-        async with SessionLocal() as session:
-            from app.platform.runtime.recovery_control import require_normal
+        if session is not None:
             await require_normal(session)
-            row = (await session.execute(select(AppSetting).where(AppSetting.key == "llm"))).scalar_one_or_none()
-        if row and isinstance(row.value, dict):
-            merged = _pkg().resolve_llm_config(cfg, open_setting("llm", row.value))
-        elif row:
-            raise SecretStorageError()
+            row = await _read_setting_row(session, "llm")
+            reg_row = await _read_setting_row(session, LLM_REGISTRY_SETTING_KEY) if row is None else None
+        else:
+            async with SessionLocal() as owned:
+                await require_normal(owned)
+                row = (await owned.execute(select(AppSetting).where(AppSetting.key == "llm"))).scalar_one_or_none()
+                reg_row = (
+                    (
+                        await owned.execute(select(AppSetting).where(AppSetting.key == LLM_REGISTRY_SETTING_KEY))
+                    ).scalar_one_or_none()
+                    if row is None
+                    else None
+                )
+
+        if row is not None:
+            if isinstance(row.value, dict):
+                merged = _pkg().resolve_llm_config(cfg, open_setting("llm", row.value))
+            else:
+                raise SecretStorageError()
+        elif reg_row is not None and getattr(reg_row, "key", LLM_REGISTRY_SETTING_KEY) == LLM_REGISTRY_SETTING_KEY:
+            if not isinstance(reg_row.value, dict):
+                raise SecretStorageError()
+            norm_reg = normalize_llm_registry_payload(
+                open_setting(_seal_context_key(LLM_REGISTRY_SETTING_KEY), reg_row.value)
+            )
+            hit = _extract_slot_tuple(norm_reg, slot=slot, require_api_key=True)
+            if hit is not None:
+                prov, m_entry = hit
+                merged = {
+                    "provider": prov["provider"],
+                    "base_url": prov["base_url"],
+                    "model": m_entry["model"],
+                    "model_id": m_entry["id"],
+                    "api_key": prov["api_key"],
+                    "source": "db",
+                }
     except SecretStorageError:
         set_llm_config_cache({})
         record_failure(FailureCode.CONFIG_DENIED)
@@ -61,7 +106,7 @@ def workspace_llm_setting_key(workspace_id: int) -> str:
     return f"ws:{workspace_id}:llm"
 
 
-async def get_llm_sharing_config() -> dict[str, Any]:
+async def get_llm_sharing_config(*, session: AsyncSession | None = None) -> dict[str, Any]:
     """Return owner-controlled sharing policy for non-owner registered workspaces."""
     cfg = _pkg().get_settings()
     default = {
@@ -69,13 +114,7 @@ async def get_llm_sharing_config() -> dict[str, Any]:
         "per_workspace_daily_limit_cny": str(cfg.private_llm_daily_budget_cny or "100"),
     }
     try:
-        from app.db import SessionLocal
-        from app.models import AppSetting
-
-        async with SessionLocal() as session:
-            row = (
-                await session.execute(select(AppSetting).where(AppSetting.key == LLM_SHARING_SETTING_KEY))
-            ).scalar_one_or_none()
+        row = await _read_setting_row(session, LLM_SHARING_SETTING_KEY)
         if row and isinstance(row.value, dict):
             return {
                 "enabled": bool(row.value.get("enabled", False)),
@@ -88,16 +127,41 @@ async def get_llm_sharing_config() -> dict[str, Any]:
     return default
 
 
-async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool = True) -> dict[str, Any]:
-    """Resolve effective LLM config for a workspace: BYOK -> Owner/Shared default -> none."""
+async def get_workspace_llm_config(
+    workspace_id: int | None,
+    *,
+    is_owner: bool = True,
+    session: AsyncSession | None = None,
+    slot: Literal["primary", "fast"] = "primary",
+) -> dict[str, Any]:
+    """Resolve effective LLM config for a workspace: BYOK (`llm_registry` / `llm`) -> Owner/Shared default -> none."""
     if workspace_id is not None:
+        reg_key = workspace_llm_registry_key(workspace_id)
+        try:
+            reg_row = await _read_setting_row(session, reg_key)
+            if reg_row and isinstance(reg_row.value, dict):
+                norm_reg = normalize_llm_registry_payload(
+                    open_setting(_seal_context_key(reg_key), reg_row.value)
+                )
+                hit = _extract_slot_tuple(norm_reg, slot=slot, require_api_key=True)
+                if hit is not None:
+                    prov, m_entry = hit
+                    return {
+                        "provider": prov["provider"],
+                        "base_url": prov["base_url"],
+                        "model": m_entry["model"],
+                        "model_id": m_entry["id"],
+                        "api_key": prov["api_key"],
+                        "source": "byok",
+                    }
+        except SecretStorageError:
+            raise
+        except Exception:
+            pass
+
         key = workspace_llm_setting_key(workspace_id)
         try:
-            from app.db import SessionLocal
-            from app.models import AppSetting
-
-            async with SessionLocal() as session:
-                row = (await session.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+            row = await _read_setting_row(session, key)
             if row and isinstance(row.value, dict):
                 opened = open_setting(key, row.value)
                 if opened.get("provider") and opened.get("api_key"):
@@ -113,12 +177,15 @@ async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool =
         except Exception:
             pass
 
-    global_cfg = await _pkg().get_llm_config()
+    try:
+        global_cfg = await _pkg().get_llm_config(session=session, slot=slot)
+    except TypeError:
+        global_cfg = await _pkg().get_llm_config()
     has_global = bool(global_cfg.get("provider") and global_cfg.get("api_key"))
     if has_global:
         if is_owner:
             return {**global_cfg, "source": "owner_default"}
-        sharing = await get_llm_sharing_config()
+        sharing = await get_llm_sharing_config(session=session)
         if sharing["enabled"]:
             return {
                 **global_cfg,

@@ -14,6 +14,7 @@ TIER_A_PLUGIN_IDS: tuple[str, ...] = (
     "devices",
     "ingest",
     "authoring",
+    "podcast",
 )
 
 
@@ -26,6 +27,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
     from app.domains.devices.plugin import DEVICES_PLUGIN
     from app.domains.ingest.plugin import INGEST_PLUGIN
     from app.domains.learning.plugin import LEARNING_PLUGIN
+    from app.domains.podcast.plugin import PODCAST_PLUGIN
     from app.domains.project.plugin import PROJECT_PLUGIN
     from app.domains.study.plugin import STUDY_PLUGIN
 
@@ -40,6 +42,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
         DEVICES_PLUGIN,
         INGEST_PLUGIN,
         AUTHORING_PLUGIN,
+        PODCAST_PLUGIN,
     )
 
 

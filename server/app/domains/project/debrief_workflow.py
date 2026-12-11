@@ -15,6 +15,7 @@ from app.ai.harness.contracts import OpSpec, WorkflowSpec
 from app.ai.harness.policy import PolicyEngine, PolicyTarget
 from app.ai.packs import load_pack_dir, resolve_pack_id_for_workspace, resolve_packs_root
 from app.domains.bank.taxonomy import ensure_workspace_skills
+from app.domains.project.debrief_audit import collect_evidence_snippets, execute_debrief_audit
 from app.models import (
     KnowledgeLink,
     LearningTask,
@@ -31,9 +32,6 @@ LOCAL_TZ = timezone(timedelta(hours=8))
 MAX_QUICK_NOTES = 3
 MAX_QUICK_NOTE_SECONDS = 180
 _SPEAKER_RE = re.compile(r"^\s*(面试官|interviewer|我|候选人|candidate|q|a)\s*[:：]\s*(.+)$", re.IGNORECASE)
-_METRIC_RE = re.compile(r"(?:\d+(?:\.\d+)?%|\d+\s*ms|\d+[kKmMbB]|RRF|Cross-Encoder|Small-to-Big|P99|Recall)", re.I)
-_HARD_BLINDSPOT_HINTS = ("卡住了", "卡壳", "答不上", "不知道", "不太清楚", "答错了", "完全没答")
-_SOFT_BLINDSPOT_HINTS = ("不清楚", "忘了", "记不清", "不确定")
 
 
 class DebriefActionArgs(BaseModel):
@@ -117,44 +115,7 @@ def _extract_qa_items(turns: list[dict[str, Any]], *, entry_type: str = "transcr
 
 
 def _collect_evidence_snippets(cards: list[ProjectCard], memories: list[MemoryItem]) -> list[dict[str, Any]]:
-    snippets: list[dict[str, Any]] = []
-    for c in cards:
-        parts = [c.summary or ""]
-        if isinstance(c.card_json, dict):
-            parts.extend(str(x) for x in (c.card_json.get("highlights") or []))
-            parts.extend(str(x) for x in (c.card_json.get("tradeoffs") or []))
-        for p in parts:
-            txt = p.strip()
-            if txt:
-                snippets.append({
-                    "kind": "project_card", "id": c.id, "ref": f"project_card:{c.card_id}",
-                    "title": c.repo_name or c.card_id, "excerpt": txt,
-                    "keywords": [m.group(0) for m in _METRIC_RE.finditer(txt)] + ([c.repo_name] if c.repo_name else []),
-                })
-    for m in memories:
-        txt = (m.content or "").strip()
-        if txt:
-            snippets.append({
-                "kind": "memory", "id": m.id, "ref": f"memory:{m.id}",
-                "title": m.mtype or "ProjectMemory", "excerpt": txt,
-                "keywords": [mt.group(0) for mt in _METRIC_RE.finditer(txt)],
-            })
-    return snippets
-
-
-def _score_evidence_relevance(question: str, answer: str, snippets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    combined_q = f"{question} {answer}".lower()
-    matched: list[dict[str, Any]] = []
-    seen_refs: set[str] = set()
-    for sn in snippets:
-        if sn["ref"] in seen_refs:
-            continue
-        title_hit = str(sn["title"]).lower() in combined_q
-        tok_hit = any(len(tok) >= 3 and tok.lower() in sn["excerpt"].lower() for tok in re.findall(r"[A-Za-z0-9_-]{3,}|[\u4e00-\u9fff]{2,}", question))
-        if title_hit or tok_hit:
-            seen_refs.add(sn["ref"])
-            matched.append(sn)
-    return matched or snippets[:2]
+    return collect_evidence_snippets(cards, memories)
 
 
 async def _import_transcript(session: AsyncSession, ws: Workspace, ctx: Any, args: DebriefActionArgs) -> dict[str, Any]:
@@ -322,7 +283,15 @@ def register_debrief_runtime_hooks() -> None:
     register_hitl_committer("debrief_batch_commit", _commit_debrief_batch)
 
 
-async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, params: Any = None) -> dict[str, Any]:
+async def run_debrief_action(
+    action: str,
+    session: AsyncSession,
+    ctx: Any,
+    params: Any = None,
+    *,
+    llm_adapter: Any = None,
+    llm_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Dispatch M3 Post-Interview Debrief actions."""
     register_debrief_runtime_hooks()
     args = params if isinstance(params, DebriefActionArgs) else DebriefActionArgs.model_validate(params or {})
@@ -330,6 +299,8 @@ async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, param
     ws = await session.get(Workspace, ws_id)
     if ws is None:
         raise ValueError("Workspace not found")
+    adp = llm_adapter or getattr(ctx, "llm_adapter", None)
+    cfg = llm_config or getattr(ctx, "llm_config", None)
 
     if action == "import_transcript":
         return await _import_transcript(session, ws, ctx, args)
@@ -353,40 +324,21 @@ async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, param
         cards = (await session.scalars(select(ProjectCard).where(ProjectCard.workspace_id == ws_id))).all()
         memories = (await session.scalars(select(MemoryItem).where(MemoryItem.workspace_id == ws_id, MemoryItem.status == MemoryItem.STATUS_ACTIVE))).all()
         snippets = _collect_evidence_snippets(list(cards), list(memories))
-        audit_items: list[dict[str, Any]] = []
-        for qa in state.get("qa_items") or []:
-            q_txt, a_txt = str(qa.get("question") or ""), str(qa.get("answer") or "")
-            rel = _score_evidence_relevance(q_txt, a_txt, snippets)
-            omitted = [sn for sn in rel if sn["keywords"] and not all(kw.lower() in a_txt.lower() for kw in sn["keywords"])]
-            if any(h in a_txt for h in _HARD_BLINDSPOT_HINTS) or len(a_txt.strip()) < 12:
-                color, status = "red", "blindspot_or_risk"
-                reason = "作答时在核心追问或边界机制处出现卡壳/不确定。"
-                ev_links = [{"kind": s["kind"], "id": s["id"], "ref": s["ref"], "title": s["title"], "excerpt": s["excerpt"][:120]} for s in rel[:2]]
-                script = f"90秒补强话术：针对「{q_txt[:40]}」，先给定义与可量化指标，再补齐评测与兜底机制。"
-            elif omitted:
-                color, status = "yellow", "missed_flex"
-                missed_kws = [kw for s in omitted for kw in s["keywords"]][:4]
-                reason = f"简历/项目证据中已有实测亮点（{', '.join(missed_kws) or omitted[0]['excerpt'][:40]}），但面试回答遗漏未讲。"
-                ev_links = [{"kind": s["kind"], "id": s["id"], "ref": s["ref"], "title": s["title"], "excerpt": s["excerpt"][:140]} for s in omitted[:3]]
-                script = f"90秒重构话术（Missed Flex）：结论先行——我们在 {omitted[0]['title']} 中{omitted[0]['excerpt']}；并给出相应延迟/成本权衡边界。"
-            elif any(h in a_txt for h in _SOFT_BLINDSPOT_HINTS):
-                color, status = "red", "blindspot_or_risk"
-                reason = "回答存在不确定表述，建议补充具体机制与量化数据。"
-                ev_links = [{"kind": s["kind"], "id": s["id"], "ref": s["ref"], "title": s["title"], "excerpt": s["excerpt"][:120]} for s in rel[:2]]
-                script = f"90秒补强话术：针对「{q_txt[:40]}」，明确核心实现与兜底指标。"
-            else:
-                color, status = "green", "solid"
-                reason = "已清晰覆盖核心机制与项目关键证据，表达扎实。"
-                ev_links = [{"kind": s["kind"], "id": s["id"], "ref": s["ref"], "title": s["title"], "excerpt": s["excerpt"][:120]} for s in rel[:1]]
-                script = ""
-            audit_items.append({
-                "id": qa["id"], "color": color, "status": status, "question": q_txt, "answer": a_txt,
-                "reason": reason, "evidence_links": ev_links, "script_90s": script, "feedback": None,
-            })
+        audit_items, prov = await execute_debrief_audit(
+            session,
+            ws_id,
+            qa_items=list(state.get("qa_items") or []),
+            snippets=snippets,
+            company=str(state.get("company") or args.company or ""),
+            role=str(state.get("role") or args.role or ""),
+            llm_adapter=adp,
+            llm_config=cfg,
+        )
         state["audit_items"] = audit_items
+        state["audit_provenance"] = prov
         sess_row.context = {**(sess_row.context or {}), "interview_debrief": state}
         await session.flush()
-        return {"ok": True, "debrief_id": sess_row.id, "audit_items": audit_items}
+        return {"ok": True, "debrief_id": sess_row.id, "audit_items": audit_items, **prov}
 
     if action == "feedback":
         items = list(state.get("audit_items") or [])

@@ -10,4 +10,5 @@ __all__ = [
     "prompts",
     "stream",
     "structured_output",
+    "workspace_resolver",
 ]

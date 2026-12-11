@@ -15,7 +15,8 @@ from app.ai.packs.loader import load_packs_from_dir, resolve_packs_root
 from app.domains.config_control.audit import record_config_audit
 from app.domains.learning.delivery_habits import peek_retired_habit_notices
 from app.domains.learning.profile_card import build_profile_card
-from app.models import JdSource, MemoryItem, ProjectCard, Skill, SkillState, StudySession
+from app.domains.study.jd_battleground import build_jd_battleground_card
+from app.models import StudySession
 
 MAX_AUTO_RETAKE_CARDS_PER_SESSION = 3
 
@@ -128,6 +129,7 @@ class CoachRetakeCardArgs(BaseModel):
 class JdBattlegroundZoneItem(BaseModel):
     requirement: str = Field(..., min_length=1, max_length=240)
     evidence: str = Field(default="", max_length=240)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=4)
     reason: str = Field(default="", max_length=240)
 
 
@@ -260,114 +262,6 @@ JD_BATTLEGROUND_VISUAL_SPEC = VisualKindSpec(
     validator=_wrap_twin_visual_validator(validate_jd_battleground_visual_call),
     aliases=("jd_battleground",),
 )
-
-
-def _tokenize(text: str) -> set[str]:
-    words = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_.-]{1,24}", str(text or ""))}
-    for seg in re.findall(r"[\u4e00-\u9fff]{2,8}", str(text or "")):
-        words.add(seg)
-        for i in range(max(0, len(seg) - 1)):
-            words.add(seg[i : i + 2])
-    return words
-
-
-async def build_jd_battleground_card(
-    session: AsyncSession,
-    workspace_id: int,
-    *,
-    jd_id: int | None = None,
-    duration_minutes: int = 30,
-) -> dict[str, Any]:
-    """Deterministically partition active JD requirements into 🟢/🟡/🔴 zones."""
-    dur = duration_minutes if duration_minutes in (15, 30, 45) else 30
-    stmt = select(JdSource).where(JdSource.workspace_id == workspace_id)
-    if jd_id is not None:
-        stmt = stmt.where(JdSource.id == jd_id)
-    else:
-        stmt = stmt.where(JdSource.status == "active").order_by(JdSource.id.desc())
-    jd = await session.scalar(stmt.limit(1))
-    if jd is None:
-        raise ValueError(f"No JD found in workspace {workspace_id}")
-
-    parsed = jd.parsed if isinstance(jd.parsed, dict) else {}
-    raw_reqs = parsed.get("requirements") or parsed.get("must_have") or []
-    reqs: list[tuple[str, str]] = []
-    for item in raw_reqs:
-        if isinstance(item, dict):
-            txt = str(item.get("text") or item.get("title") or "").strip()
-            topic = str(item.get("topic") or "").strip()
-            if txt:
-                reqs.append((txt, topic))
-        else:
-            txt = str(item or "").strip()
-            if txt:
-                reqs.append((txt, ""))
-    if not reqs and jd.raw_text:
-        for line in str(jd.raw_text).splitlines()[:8]:
-            clean = line.strip("- *•\t ")
-            if clean:
-                reqs.append((clean[:180], ""))
-
-    cards = (await session.scalars(select(ProjectCard).where(ProjectCard.workspace_id == workspace_id).limit(8))).all()
-    mems = (
-        await session.scalars(
-            select(MemoryItem).where(MemoryItem.workspace_id == workspace_id, MemoryItem.status == MemoryItem.STATUS_ACTIVE).limit(40)
-        )
-    ).all()
-    skill_rows = (
-        await session.execute(
-            select(Skill.name, SkillState.status, SkillState.estimated_level)
-            .join(Skill, Skill.id == SkillState.skill_id)
-            .where(SkillState.workspace_id == workspace_id)
-        )
-    ).all()
-
-    evidence_blobs: list[tuple[str, set[str]]] = []
-    for c in cards:
-        blob = f"{c.repo_name} {c.summary} {c.card_json}"
-        evidence_blobs.append((f"ProjectCard:{c.repo_name}", _tokenize(blob)))
-    for m in mems:
-        evidence_blobs.append((f"Memory:{m.id}", _tokenize(m.content or "")))
-
-    skill_blobs = [(f"Skill:{name}(L{lvl})", status, _tokenize(name)) for name, status, lvl in skill_rows]
-
-    green_home: list[dict[str, str]] = []
-    yellow_defense: list[dict[str, str]] = []
-    red_danger: list[dict[str, str]] = []
-
-    for req_text, topic_hint in reqs[:12]:
-        req_toks = _tokenize(f"{req_text} {topic_hint}")
-        best_ev, best_overlap = "", 0
-        for label, etoks in evidence_blobs:
-            overlap = len(req_toks & etoks)
-            if overlap > best_overlap:
-                best_overlap = overlap
-                best_ev = label
-        best_sk, best_sk_status, sk_overlap = "", "", 0
-        for slabel, sstatus, stoks in skill_blobs:
-            overlap = len(req_toks & stoks)
-            if overlap > sk_overlap:
-                sk_overlap = overlap
-                best_sk, best_sk_status = slabel, sstatus
-
-        if best_overlap >= 2 or (best_overlap >= 1 and best_sk_status in (SkillState.STATUS_ABOVE_TARGET, SkillState.STATUS_MEETS_TARGET)):
-            green_home.append({"requirement": req_text, "evidence": best_ev or best_sk, "reason": "已有扎实项目与能力证据"})
-        elif best_overlap >= 1 or (sk_overlap >= 1 and best_sk_status in (SkillState.STATUS_MEETS_TARGET, SkillState.STATUS_NEEDS_VALIDATION, SkillState.STATUS_BELOW_TARGET)):
-            yellow_defense.append({"requirement": req_text, "evidence": best_ev or best_sk, "reason": "有初步覆盖，需补深机制或量化边界"})
-        else:
-            red_danger.append({"requirement": req_text, "evidence": "", "reason": "当前缺少直接项目证据与独立测评支撑"})
-
-    return {
-        "card_type": "jd_battleground_card",
-        "jd_id": jd.id,
-        "jd_title": jd.title,
-        "company": jd.company or "",
-        "duration_minutes": dur,
-        "green_home": green_home,
-        "yellow_defense": yellow_defense,
-        "red_danger": red_danger,
-        "start_mock_action": {"workflow": "voice_mock", "action": "start", "duration_minutes": dur, "jd_id": jd.id},
-    }
 
 
 async def load_twin_session_pins(
