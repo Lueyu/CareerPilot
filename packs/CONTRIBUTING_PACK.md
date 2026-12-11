@@ -71,7 +71,7 @@ packs/<pack-id>/
 
 ### 2.2 工具裁剪、工作流与 UI 能力开关
 
-非软件工程行业不需要 `code_*`、`run_readonly_command` 与 `sandbox_run`。`management-consulting/pack.json` 通过白名单把会话工具从 15+ 个精确裁剪为 **11 个**：
+非软件工程行业不需要 `code_*`、`run_readonly_command` 与 `sandbox_run`。`management-consulting/pack.json` 通过白名单把会话工具从 15+ 个精确裁剪为 **12 个**（11 个核心工具 + 可选 `web_search`；未配置联网搜索源时运行时实际暴露 11 个）：
 
 ```json
 {

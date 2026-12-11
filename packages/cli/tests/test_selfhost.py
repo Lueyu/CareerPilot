@@ -323,3 +323,15 @@ def test_cli_selfhost_up_down_status_subcommands(
     for secret_key in ("API_TOKEN", "POSTGRES_PASSWORD", "INTERVIEWBUDDY_SECRETS_KEY"):
         assert env_vals[secret_key] not in out
     assert "ib_dev_cli_secret_9" not in out
+
+
+def test_restrict_private_path_fails_closed_without_powershell_on_windows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from interviewbuddy_cli import selfhost
+
+    target = tmp_path / "secret.env"
+    target.write_text("API_TOKEN=secret\n", encoding="utf-8")
+    monkeypatch.setattr(selfhost.os, "name", "nt")
+    monkeypatch.setattr(selfhost.shutil, "which", lambda _name: None)
+    monkeypatch.delenv("SystemRoot", raising=False)
+    with pytest.raises(RuntimeError, match="PowerShell"):
+        selfhost._restrict_private_path(target)

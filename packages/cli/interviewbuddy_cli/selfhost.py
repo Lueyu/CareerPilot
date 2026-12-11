@@ -62,7 +62,13 @@ def _restrict_private_path(path: Path) -> None:
     if os.name == "nt":
         shell = shutil.which("pwsh") or shutil.which("powershell.exe")
         if shell is None:
-            return
+            sys_root = os.environ.get("SystemRoot")
+            if sys_root:
+                candidate = Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+                if candidate.is_file():
+                    shell = str(candidate)
+        if shell is None:
+            raise RuntimeError("Private self-host env ACL requires PowerShell on Windows")
         script = r"""
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
@@ -78,6 +84,9 @@ $rule = if ($item.PSIsContainer) {
 } else { [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow') }
 $acl.AddAccessRule($rule)
 if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($info, $acl) } else { $info.SetAccessControl($acl) }
+$actual = Get-Acl -LiteralPath $path
+$rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+if (-not $actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].IsInherited -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl') { throw 'Private self-host env ACL could not be verified' }
 """
         env = dict(os.environ, INTERVIEWBUDDY_PRIVATE_PATH=str(path.resolve()))
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -89,7 +98,7 @@ if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAcc
             shell=False,
         )
         if res.returncode != 0:
-            raise RuntimeError("Private self-host env ACL could not be applied")
+            raise RuntimeError("Private self-host env ACL could not be verified")
     else:
         os.chmod(path, 0o700 if path.is_dir() else 0o600)
         if stat.S_IMODE(path.stat().st_mode) & 0o077:
