@@ -150,25 +150,30 @@
   gap: 14px;
 }
 
-.ib-ed-brand-link {
+.ib-ed-brand-link,
+.ib-pub-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   color: var(--text-primary);
   text-decoration: none;
-  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .ib-ed-brand-text {
   display: flex;
   flex-direction: column;
   line-height: 1.15;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ib-ed-brand-title {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 
 .ib-ed-brand-sub {
@@ -176,12 +181,14 @@
   font-size: 10px;
   letter-spacing: 0.05em;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .ib-ed-nav-links {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 15px;
+  min-width: 0;
 }
 
 .ib-ed-nav-link {
@@ -325,12 +332,19 @@
   display: none;
 }
 
-@media (max-width: 1140px) {
+@media (max-width: 1340px) {
+  .ib-ed-nav-demo-inline {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1200px) {
   .ib-ed-nav-links {
     display: none;
   }
   .ib-ed-mobile-menu-btn {
     display: inline-flex;
+    flex-shrink: 0;
   }
   .ib-ed-mobile-drawer.is-open {
     display: flex;
@@ -354,19 +368,46 @@
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 768px) {
   .ib-ed-navbar-inner {
-    width: calc(100% - 24px);
-    min-height: 56px;
-    gap: 8px;
+    width: calc(100% - 32px);
+    min-height: 54px;
+    gap: 6px;
   }
   .ib-ed-brand-sub,
-  .ib-ed-hide-mobile {
+  .ib-ed-hide-mobile,
+  .ib-ed-nav-locale-inline,
+  .ib-ed-nav-demo-inline,
+  .ib-ed-nav-workspace-inline {
     display: none !important;
+  }
+  .ib-ed-nav-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .ib-ed-nav-search-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .ib-ed-mobile-menu-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .ib-ed-theme-switch {
+    padding: 2px;
   }
   .ib-ed-theme-btn {
     padding: 4px 7px;
     font-size: 11.5px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 375px) {
+  .ib-ed-theme-btn span {
+    display: none;
   }
 }
 

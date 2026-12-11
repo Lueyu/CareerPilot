@@ -279,18 +279,11 @@ export default function AuthStage({ children }: { children: ReactNode }) {
         <main className="cp-auth-panel">
           <div className="cp-auth-topbar">
             <div className="cp-auth-mobile-brand">
-              <EditorialBrandMark size={26} />
+              <EditorialBrandMark size={25} />
               <span>InterviewBuddy</span>
             </div>
 
             <div className="cp-auth-util-group">
-              <SafeAuthLink to="/welcome" className="cp-auth-util-btn">
-                <span>{text('首页', 'Home')}</span>
-              </SafeAuthLink>
-              <SafeAuthLink to="/docs" className="cp-auth-util-btn">
-                <span>/docs</span>
-              </SafeAuthLink>
-
               <button
                 type="button"
                 className="cp-auth-util-btn"
@@ -338,6 +331,28 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               'Your personal interviewer · Desktop code proof · Verified retests',
             )}
           </p>
+
+          <div className="cp-auth-mobile-quicklinks">
+            <SafeAuthLink to="/welcome" className="cp-auth-nav-link">
+              {text('← 产品首页', '← Home')}
+            </SafeAuthLink>
+            <SafeAuthLink to="/docs" className="cp-auth-nav-link">
+              {text('文档 /docs', 'Docs /docs')}
+            </SafeAuthLink>
+            <SafeAuthLink
+              to="/chat?demo=1"
+              className="cp-auth-nav-link"
+              onBeforeNavigate={() => {
+                try {
+                  switchLocalWorkspace('demo');
+                } catch {
+                  /* ignore storage errors */
+                }
+              }}
+            >
+              {text('只读 Demo', 'Live Demo')}
+            </SafeAuthLink>
+          </div>
 
           {children}
         </main>

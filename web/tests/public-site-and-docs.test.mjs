@@ -5,8 +5,9 @@ import { runPublicSiteAndDocsSuite } from '../src/public/__tests__/PublicSiteAnd
 
 runPublicSiteAndDocsSuite({ test, assert });
 
-test('public.css and EditorialArtwork.tsx enforce Xuan-Paper/Pine-Soot tokens, 100% opaque navbar/modal, atomic -4deg lens transform, and 390px zero-overflow rules', async () => {
+test('public.css, auth.css, and EditorialArtwork.tsx enforce Xuan-Paper/Pine-Soot tokens, 100% opaque navbar/modal, atomic -4deg lens transform, and 390px/1200px zero-clipping rules', async () => {
   const publicCss = await readFile(new URL('../src/public/public.css', import.meta.url), 'utf8');
+  const authCss = await readFile(new URL('../src/interview/auth/auth.css', import.meta.url), 'utf8');
   const artworkTsx = await readFile(new URL('../src/public/EditorialArtwork.tsx', import.meta.url), 'utf8');
 
   // Day & Night exact palette tokens
@@ -19,9 +20,17 @@ test('public.css and EditorialArtwork.tsx enforce Xuan-Paper/Pine-Soot tokens, 1
   assert.match(publicCss, /\.ib-ed-navbar\s*\{[\s\S]*?background-color:\s*var\(--bg-paper\);/);
   assert.match(publicCss, /\.ib-cmdk-modal\s*\{[\s\S]*?background-color:\s*var\(--bg-surface\);/);
 
-  // 390px zero-overflow rules
+  // Brand lock + 1340px / 1200px / 768px responsive navbar rules + 390px zero-overflow rules
+  assert.match(publicCss, /\.ib-pub-brand\s*\{[\s\S]*?flex-shrink:\s*0;[\s\S]*?white-space:\s*nowrap;/);
+  assert.match(publicCss, /@media\s*\(max-width:\s*1340px\)/);
+  assert.match(publicCss, /@media\s*\(max-width:\s*1200px\)/);
+  assert.match(publicCss, /@media\s*\(max-width:\s*768px\)[\s\S]*?\.ib-ed-nav-workspace-inline[\s\S]*?display:\s*none\s*!important;/);
   assert.match(publicCss, /\.ib-docs-table\s*\{[\s\S]*?display:\s*block;[\s\S]*?overflow-x:\s*auto;/);
   assert.match(publicCss, /scrollbar-width:\s*none;/);
+
+  // Mobile 390px /login zero-clipping rules (minmax(0, 1fr) + padding-inline: 16px)
+  assert.match(authCss, /@media\s*\(max-width:\s*1120px\)[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(authCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?padding-inline:\s*16px;/);
 
   // SVG pathLength={1}, non-scaling-stroke, and single atomic -4deg calibration lens transform
   assert.match(artworkTsx, /pathLength=\{1\}/);

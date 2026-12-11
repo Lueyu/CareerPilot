@@ -152,7 +152,7 @@ export function PublicNavbar({
   return (
     <header className="ib-ed-navbar" data-testid="ib-public-navbar">
       <div className="ib-ed-navbar-inner">
-        <Link to={hasStoredAuthSession() ? '/welcome' : '/'} className="ib-ed-brand-link">
+        <Link to={hasStoredAuthSession() ? '/welcome' : '/'} className="ib-ed-brand-link ib-pub-brand">
           <EditorialBrandMark size={27} />
           <span className="ib-ed-brand-text">
             <span className="ib-ed-brand-title">InterviewBuddy</span>
@@ -191,7 +191,7 @@ export function PublicNavbar({
           {onOpenDocSearch && (
             <button
               type="button"
-              className="ib-ed-locale-btn"
+              className="ib-ed-locale-btn ib-ed-nav-search-btn"
               data-testid="ib-docs-search-trigger"
               onClick={onOpenDocSearch}
               aria-label={text('搜索文档 (Ctrl+K)', 'Search docs (Ctrl+K)')}
@@ -232,7 +232,7 @@ export function PublicNavbar({
           <button
             type="button"
             data-testid="ib-locale-toggle"
-            className="ib-ed-locale-btn"
+            className="ib-ed-locale-btn ib-ed-nav-locale-inline"
             onClick={() => setLocale(english ? 'zh-CN' : 'en')}
             aria-label={text('切换至英文 English', 'Switch to Simplified Chinese 简体中文')}
           >
@@ -242,7 +242,7 @@ export function PublicNavbar({
           <button
             type="button"
             data-testid="ib-nav-demo-btn"
-            className="ib-ed-btn-ghost ib-ed-hide-mobile"
+            className="ib-ed-btn-ghost ib-ed-nav-demo-inline"
             onClick={() => enterReadonlyDemo(navigate)}
           >
             {text('只读 Demo', 'Live Demo')}
@@ -251,7 +251,7 @@ export function PublicNavbar({
           <button
             type="button"
             data-testid="ib-nav-workspace-btn"
-            className="ib-ed-btn-primary"
+            className="ib-ed-btn-primary ib-ed-nav-workspace-inline"
             onClick={() => enterFeynmanWorkspace(navigate)}
           >
             <span>{text('进入费曼工作台', 'Open Workspace')}</span>
@@ -261,6 +261,7 @@ export function PublicNavbar({
           <button
             type="button"
             className="ib-ed-mobile-menu-btn"
+            data-testid="ib-mobile-menu-btn"
             aria-label={text('展开导航菜单', 'Toggle navigation menu')}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((v) => !v)}
@@ -296,10 +297,27 @@ export function PublicNavbar({
         <div className="ib-ed-mobile-drawer-actions">
           <button
             type="button"
+            data-testid="ib-mobile-drawer-workspace-btn"
+            className="ib-ed-btn-primary"
+            onClick={() => enterFeynmanWorkspace(navigate)}
+          >
+            <span>{text('进入费曼工作台', 'Open Workspace')}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <button
+            type="button"
             className="ib-ed-btn-ghost"
             onClick={() => enterReadonlyDemo(navigate)}
           >
             {text('免登录只读 Demo', 'Read-Only Demo')}
+          </button>
+          <button
+            type="button"
+            data-testid="ib-mobile-drawer-locale-btn"
+            className="ib-ed-locale-btn"
+            onClick={() => setLocale(english ? 'zh-CN' : 'en')}
+          >
+            {english ? '切换：简体中文' : 'Language: English'}
           </button>
           <Link to="/login" className="ib-ed-btn-ghost">
             {text('登录 / 注册账号', 'Sign In / Register')}
