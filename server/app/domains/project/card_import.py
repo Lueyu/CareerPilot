@@ -71,7 +71,7 @@ async def _sync_card_memories(
     workspace_id: int,
     project: Project,
     card_dict: dict[str, Any],
-) -> int:
+) -> tuple[int, list[MemoryItem]]:
     card_id = card_dict["card_id"]
     commit_sha = card_dict["repo"]["commit_sha"]
     now = datetime.now(timezone.utc)
@@ -89,6 +89,7 @@ async def _sync_card_memories(
             entries.append((f"weak_{idx}", "ProjectIssue", f"[{card_dict['repo']['name']}] {claim}".strip()))
 
     count = 0
+    synced_rows: list[MemoryItem] = []
     for fact_key, mtype, content in entries[:25]:
         slot_suffix = hashlib.sha256(f"{card_id}:{fact_key}".encode("utf-8")).hexdigest()[:16]
         slot_key = f"card:{project.id}:{slot_suffix}"[:64]
@@ -107,21 +108,21 @@ async def _sync_card_memories(
             "provenance": "repository_observation",
         }
         if existing is None:
-            session.add(
-                MemoryItem(
-                    workspace_id=workspace_id,
-                    mtype=mtype,
-                    content=content,
-                    tier=MemoryItem.TIER_LONG_TERM,
-                    slot_key=slot_key,
-                    source="card_import",
-                    source_ref=f"project_card:{card_id}@{commit_sha[:12]}",
-                    status=MemoryItem.STATUS_ACTIVE,
-                    meta=meta,
-                    confirmed_at=now,
-                    freshness="CURRENT",
-                )
+            row_mem = MemoryItem(
+                workspace_id=workspace_id,
+                mtype=mtype,
+                content=content,
+                tier=MemoryItem.TIER_LONG_TERM,
+                slot_key=slot_key,
+                source="card_import",
+                source_ref=f"project_card:{card_id}@{commit_sha[:12]}",
+                status=MemoryItem.STATUS_ACTIVE,
+                meta=meta,
+                confirmed_at=now,
+                freshness="CURRENT",
             )
+            session.add(row_mem)
+            synced_rows.append(row_mem)
         else:
             existing.mtype = mtype
             existing.content = content
@@ -130,8 +131,10 @@ async def _sync_card_memories(
             existing.meta = {**(existing.meta or {}), **meta}
             existing.updated_at = now
             existing.revision = int(existing.revision or 1) + 1
+            synced_rows.append(existing)
         count += 1
-    return count
+    await session.flush()
+    return count, synced_rows
 
 
 async def import_project_card(
@@ -206,7 +209,36 @@ async def import_project_card(
         row.device_id = device_id or row.device_id
         row.updated_at = datetime.now(timezone.utc)
 
-    imported_memories = await _sync_card_memories(session, workspace.id, project, scrubbed_card)
+    await session.flush()
+    imported_memories, synced_memories = await _sync_card_memories(session, workspace.id, project, scrubbed_card)
+
+    from app.domains.learning.knowledge_links import link_entities
+
+    prov = str(scrubbed_card.get("provenance") or "cli_scanner")
+    await link_entities(
+        session,
+        workspace.id,
+        "project_card",
+        row.id,
+        "project",
+        project.id,
+        "about_project",
+        provenance=prov,
+        meta={"card_id": row.card_id, "commit_sha": row.commit_sha},
+    )
+    for mem_row in synced_memories:
+        await link_entities(
+            session,
+            workspace.id,
+            "project_card",
+            row.id,
+            "memory",
+            mem_row.id,
+            "evidences",
+            provenance=prov,
+            meta={"card_id": row.card_id, "mtype": mem_row.mtype},
+        )
+
     await session.commit()
     await session.refresh(row)
 

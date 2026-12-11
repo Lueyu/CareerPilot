@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Lock, Mic, Pause, Play, Send, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
-import { workspaceStorageKey, type AsrHotwordCorrection } from "../../api/client";
-import type { InterviewerPressure } from "../chat/model";
+import { api, workspaceStorageKey, type AsrHotwordCorrection } from "../../api/client";
+import { PolicyDecisionCard } from "../chat/PolicyDecisionCard";
+import type { InterviewerPressure, ToolProposalBlock } from "../chat/model";
 import { useSentenceTts } from "./useSentenceTts";
 import {
   MAX_VOICE_RECORDING_SECONDS,
@@ -33,8 +34,33 @@ export interface VoiceMockCheckpoint {
   status: "active" | "paused" | "expired_24h";
 }
 
+export interface VoiceMockCalibrationItem {
+  order_no: number;
+  title: string;
+  raw_transcript: string;
+  transcript: string;
+  corrections?: AsrHotwordCorrection[];
+  assisted?: boolean;
+  is_major_edit?: boolean;
+  edit_reason?: string;
+}
+
+export interface VoiceMockBattleReport {
+  exam_id: number;
+  session_id: number;
+  jd_match?: { score_pct?: number; summary?: string };
+  block_breakdown?: Array<{ block_id: string; title: string; turns: number }>;
+  calibration_results?: Array<{ order_no: number; title: string; assisted?: boolean; score: number; max_points: number; verdict: string }>;
+  habit_hits?: Array<{ habit_id: string; title_zh?: string; quote: string }>;
+  scripts_90s?: Array<{ title: string; script: string }>;
+  cost_summary?: { total_cost_cny: number; llm_cost_cny: number; asr_cost_cny: number; tts_cost_cny: number };
+  retest_batch_proposal?: ToolProposalBlock | null;
+}
+
 export interface VoiceCallPodProps {
   sessionId?: number;
+  voiceMockEnabled?: boolean;
+  defaultDurationMinutes?: number;
   pressure?: InterviewerPressure;
   packId?: string;
   packCapabilities?: { case_exhibit?: boolean; repo_scan?: boolean };
@@ -44,14 +70,15 @@ export interface VoiceCallPodProps {
   interviewerStreaming?: boolean;
   busy?: boolean;
   english?: boolean;
-  onSendTranscript: (
+  onSendTranscript?: (
     text: string,
     meta?: { rawTranscript?: string; corrections?: AsrHotwordCorrection[] },
   ) => Promise<unknown> | void;
-  onStuck: () => void;
-  onFinish: () => void;
+  onStuck?: () => void;
+  onFinish?: () => void;
   onClose?: () => void;
   onSaveCheckpoint?: (checkpoint: VoiceMockCheckpoint) => void;
+  onReportReady?: (report: VoiceMockBattleReport) => void;
 }
 
 type CallPhase = "ready" | "active" | "paused" | "expired_24h";
@@ -89,6 +116,8 @@ function writeCheckpoint(storageKey: string, cp: VoiceMockCheckpoint | null): vo
 
 export function VoiceCallPod({
   sessionId,
+  voiceMockEnabled = false,
+  defaultDurationMinutes = 30,
   pressure = "realistic",
   packId,
   packCapabilities,
@@ -103,6 +132,7 @@ export function VoiceCallPod({
   onFinish,
   onClose,
   onSaveCheckpoint,
+  onReportReady,
 }: VoiceCallPodProps) {
   const label = (zh: string, en: string) => (english ? en : zh);
   const checkpointKey = workspaceStorageKey(`cp-voice-mock-checkpoint:${sessionId ?? "new"}`);
@@ -125,6 +155,22 @@ export function VoiceCallPod({
     rawTranscript?: string;
     corrections: AsrHotwordCorrection[];
   } | null>(null);
+  const [managedSessionId, setManagedSessionId] = useState<number | undefined>(sessionId);
+  const [managedDurationMin, setManagedDurationMin] = useState<number>(defaultDurationMinutes);
+  const [managedInterviewerText, setManagedInterviewerText] = useState<string>(interviewerText);
+  const [managedExhibit, setManagedExhibit] = useState<VoiceCallPodExhibit | null>(exhibit);
+  const [managedBusy, setManagedBusy] = useState<boolean>(false);
+  const [quotaBlock, setQuotaBlock] = useState<{ message: string; ui_navigate?: string } | null>(null);
+  const [stuckHint, setStuckHint] = useState<string>("");
+  const [confirmItems, setConfirmItems] = useState<VoiceMockCalibrationItem[] | null>(null);
+  const [battleReport, setBattleReport] = useState<VoiceMockBattleReport | null>(null);
+
+  const effectiveInterviewerText = voiceMockEnabled ? managedInterviewerText || interviewerText : interviewerText;
+  const effectiveExhibit = voiceMockEnabled ? managedExhibit ?? exhibit : exhibit;
+  const effectiveBusy = busy || managedBusy;
+  const activeSid = managedSessionId ?? sessionId;
+  const activeSidRef = useRef<number | undefined>(activeSid);
+  activeSidRef.current = activeSid;
 
   const tts = useSentenceTts({ speed });
   const callPhaseRef = useRef<CallPhase>(callPhase);
@@ -145,7 +191,7 @@ export function VoiceCallPod({
   const recorder = useVoiceRecorder({
     maxSeconds: MAX_VOICE_RECORDING_SECONDS,
     english,
-    onTranscript: (text, meta) => {
+    onTranscript: async (text, meta) => {
       if (reviewBeforeSendRef.current) {
         setDraftReview({
           text,
@@ -154,7 +200,23 @@ export function VoiceCallPod({
         });
         return;
       }
-      void onSendRef.current(text, {
+      const sidNow = activeSidRef.current;
+      if (voiceMockEnabled && sidNow) {
+        setManagedBusy(true);
+        try {
+          const turnRes = (await api.post(`/voice-mock/${sidNow}/turn`, {
+            transcript: text,
+            raw_transcript: meta?.rawTranscript ?? text,
+            corrections: meta?.corrections ?? [],
+            elapsed_seconds: elapsedRef.current,
+          })) as { interviewer_text?: string; exhibit?: VoiceCallPodExhibit | null };
+          if (turnRes.interviewer_text) setManagedInterviewerText(turnRes.interviewer_text);
+          if (turnRes.exhibit !== undefined) setManagedExhibit(turnRes.exhibit ?? null);
+        } finally {
+          setManagedBusy(false);
+        }
+      }
+      void onSendRef.current?.(text, {
         rawTranscript: meta?.rawTranscript,
         corrections: meta?.corrections,
       });
@@ -179,17 +241,17 @@ export function VoiceCallPod({
 
   // Stream interviewer snapshots sentence-by-sentence to TTS when active and unmuted
   useEffect(() => {
-    if (callPhase !== "active" || mutedVoiceOut || !interviewerText.trim()) return;
+    if (callPhase !== "active" || mutedVoiceOut || !effectiveInterviewerText.trim()) return;
     const turnKey = `${interviewerTurnId ?? "live"}`;
     if (lastTurnKeyRef.current !== turnKey) {
       lastTurnKeyRef.current = turnKey;
       tts.bargeInStop();
     }
-    tts.feedSnapshot(interviewerText, { final: !interviewerStreaming });
+    tts.feedSnapshot(effectiveInterviewerText, { final: !interviewerStreaming });
   }, [
     callPhase,
     mutedVoiceOut,
-    interviewerText,
+    effectiveInterviewerText,
     interviewerTurnId,
     interviewerStreaming,
     tts,
@@ -212,8 +274,11 @@ export function VoiceCallPod({
     };
     writeCheckpoint(checkpointKey, cp);
     onSaveCheckpointRef.current?.(cp);
+    if (voiceMockEnabled && activeSid) {
+      void api.post(`/voice-mock/${activeSid}/pause`, { elapsed_seconds: elapsedRef.current }).catch(() => {});
+    }
     setCallPhase("paused");
-  }, [checkpointKey, interviewerTurnId, packId, pressure, recorder, sessionId, tts]);
+  }, [activeSid, checkpointKey, interviewerTurnId, packId, pressure, recorder, sessionId, tts, voiceMockEnabled]);
 
   // Pause & persist checkpoint on visibilitychange hidden or offline
   useEffect(() => {
@@ -234,10 +299,53 @@ export function VoiceCallPod({
     };
   }, [pauseAndSaveCheckpoint]);
 
-  function handleStartOrResume() {
+  async function handleStartOrResume() {
     tts.unlockAudio();
+    if (voiceMockEnabled) {
+      setManagedBusy(true);
+      setQuotaBlock(null);
+      try {
+        if (callPhase === "paused" && activeSid) {
+          const res = (await api.post(`/voice-mock/${activeSid}/resume`, {})) as {
+            auto_finished?: boolean;
+            battle_report?: VoiceMockBattleReport;
+          };
+          if (res.auto_finished && res.battle_report) {
+            setBattleReport(res.battle_report);
+            onReportReady?.(res.battle_report);
+            setCallPhase("ready");
+            return;
+          }
+        } else {
+          const res = (await api.post("/voice-mock/start", {
+            session_id: activeSid ?? null,
+            duration_minutes: managedDurationMin,
+            pressure: pressure === "stress" ? "realistic" : "normal",
+          })) as {
+            ok?: boolean;
+            error_code?: string;
+            message?: string;
+            ui_navigate?: string;
+            session_id?: number;
+            duration_minutes?: number;
+            interviewer_text?: string;
+            exhibit?: VoiceCallPodExhibit | null;
+          };
+          if (res.ok === false && res.error_code === "DAILY_MOCK_LIMIT_REACHED") {
+            setQuotaBlock({ message: res.message || label("今日模拟次数已达上限，请配置 BYOK 密钥。", "Daily mock limit reached."), ui_navigate: res.ui_navigate });
+            return;
+          }
+          if (res.session_id) setManagedSessionId(res.session_id);
+          if (res.duration_minutes) setManagedDurationMin(res.duration_minutes);
+          if (res.interviewer_text) setManagedInterviewerText(res.interviewer_text);
+          if (res.exhibit !== undefined) setManagedExhibit(res.exhibit ?? null);
+        }
+      } finally {
+        setManagedBusy(false);
+      }
+    }
     const activeCp: VoiceMockCheckpoint = {
-      sessionId,
+      sessionId: activeSid,
       elapsedSeconds,
       pausedAt: Date.now(),
       lastConfirmedTurnId: interviewerTurnId,
@@ -287,13 +395,50 @@ export function VoiceCallPod({
     }
   }
 
-  function handleFinishCall() {
+  async function handleFinishCall() {
     tts.bargeInStop();
     if (recorder.phase === "recording" || recorder.phase === "cancelling") {
       recorder.cancelRecording();
     }
     writeCheckpoint(checkpointKey, null);
-    onFinish();
+    if (voiceMockEnabled && activeSid) {
+      setManagedBusy(true);
+      try {
+        const res = (await api.post(`/voice-mock/${activeSid}/finish`, {})) as {
+          calibration_questions?: VoiceMockCalibrationItem[];
+        };
+        setConfirmItems(res.calibration_questions ?? []);
+      } finally {
+        setManagedBusy(false);
+      }
+      return;
+    }
+    onFinish?.();
+  }
+
+  async function handleSubmitConfirmTranscript() {
+    if (!activeSid || !confirmItems) return;
+    setManagedBusy(true);
+    try {
+      const res = (await api.post(`/voice-mock/${activeSid}/confirm-transcript`, {
+        confirmations: confirmItems.map((it) => ({
+          order_no: it.order_no,
+          transcript: it.transcript,
+          is_major_edit: Boolean(it.is_major_edit),
+          edit_reason: it.edit_reason || "",
+        })),
+      })) as { battle_report?: VoiceMockBattleReport };
+      setConfirmItems(null);
+      if (res.battle_report) {
+        setBattleReport(res.battle_report);
+        onReportReady?.(res.battle_report);
+        setCallPhase("ready");
+        return;
+      }
+      onFinish?.();
+    } finally {
+      setManagedBusy(false);
+    }
   }
 
   function handleClosePod() {
@@ -306,14 +451,40 @@ export function VoiceCallPod({
   }
 
   const canProjectExhibit =
-    exhibit != null &&
+    effectiveExhibit != null &&
     (packCapabilities?.case_exhibit !== false ||
-      exhibit.type === "code_block" ||
-      exhibit.type === "chart" ||
-      exhibit.type === "table");
+      effectiveExhibit.type === "code_block" ||
+      effectiveExhibit.type === "chart" ||
+      effectiveExhibit.type === "table");
 
   const subtitlesBlurred = !subtitlesRevealed;
   const isRecording = recorder.phase === "recording" || recorder.phase === "cancelling";
+
+  async function handleStuckClick() {
+    tts.bargeInStop();
+    if (voiceMockEnabled && activeSid) {
+      setManagedBusy(true);
+      try {
+        const res = (await api.post(`/voice-mock/${activeSid}/stuck`, {})) as { hint?: string };
+        if (res.hint) setStuckHint(res.hint);
+      } finally {
+        setManagedBusy(false);
+      }
+      return;
+    }
+    onStuck?.();
+  }
+
+  async function handleExtendCall() {
+    if (!voiceMockEnabled || !activeSid) return;
+    setManagedBusy(true);
+    try {
+      const res = (await api.post(`/voice-mock/${activeSid}/extend`, {})) as { duration_minutes?: number };
+      if (res.duration_minutes) setManagedDurationMin(res.duration_minutes);
+    } finally {
+      setManagedBusy(false);
+    }
+  }
 
   return (
     <div
@@ -370,14 +541,14 @@ export function VoiceCallPod({
       </header>
 
       <main className="cp-voice-pod__stage">
-        {canProjectExhibit && exhibit && (
+        {canProjectExhibit && effectiveExhibit && (
           <section
             className="cp-voice-pod__exhibit"
             data-testid="voice-pod-exhibit-card"
-            aria-label={exhibit.title}
+            aria-label={effectiveExhibit.title}
           >
             <div className="cp-voice-pod__exhibit-head">
-              <strong>{exhibit.title}</strong>
+              <strong>{effectiveExhibit.title}</strong>
               <button
                 type="button"
                 className="cp-voice-pod__mini-link"
@@ -388,19 +559,19 @@ export function VoiceCallPod({
             </div>
             {!exhibitCollapsed && (
               <div className="cp-voice-pod__exhibit-body">
-                {exhibit.summary && <p className="cp-voice-pod__exhibit-summary">{exhibit.summary}</p>}
-                {exhibit.type === "table" && exhibit.columns && exhibit.rows && (
+                {effectiveExhibit.summary && <p className="cp-voice-pod__exhibit-summary">{effectiveExhibit.summary}</p>}
+                {effectiveExhibit.type === "table" && effectiveExhibit.columns && effectiveExhibit.rows && (
                   <div className="cp-voice-pod__table-scroll">
                     <table className="cp-voice-pod__table">
                       <thead>
                         <tr>
-                          {exhibit.columns.map((col, idx) => (
+                          {effectiveExhibit.columns.map((col, idx) => (
                             <th key={idx}>{col}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {exhibit.rows.map((row, rIdx) => (
+                        {effectiveExhibit.rows.map((row, rIdx) => (
                           <tr key={rIdx}>
                             {row.map((cell, cIdx) => (
                               <td key={cIdx}>{cell}</td>
@@ -411,9 +582,9 @@ export function VoiceCallPod({
                     </table>
                   </div>
                 )}
-                {exhibit.type === "chart" && exhibit.points && (
+                {effectiveExhibit.type === "chart" && effectiveExhibit.points && (
                   <ul className="cp-voice-pod__chart-list">
-                    {exhibit.points.map((pt, idx) => {
+                    {effectiveExhibit.points.map((pt, idx) => {
                       const ptLabel = Array.isArray(pt) ? String(pt[0]) : pt.label;
                       const ptVal = Array.isArray(pt) ? String(pt[1]) : String(pt.value);
                       const ptDelta = !Array.isArray(pt) ? pt.delta : "";
@@ -422,7 +593,7 @@ export function VoiceCallPod({
                           <span>{ptLabel}</span>
                           <strong className="cp-tabular">
                             {ptVal}
-                            {exhibit.unit ? ` ${exhibit.unit}` : ""}
+                            {effectiveExhibit.unit ? ` ${effectiveExhibit.unit}` : ""}
                           </strong>
                           {ptDelta ? <small>{ptDelta}</small> : null}
                         </li>
@@ -430,9 +601,9 @@ export function VoiceCallPod({
                     })}
                   </ul>
                 )}
-                {exhibit.type === "code_block" && exhibit.lines && (
+                {effectiveExhibit.type === "code_block" && effectiveExhibit.lines && (
                   <pre className="cp-voice-pod__code">
-                    <code>{exhibit.lines.map((l) => l.code).join("\n")}</code>
+                    <code>{effectiveExhibit.lines.map((l) => l.code).join("\n")}</code>
                   </pre>
                 )}
               </div>
@@ -495,10 +666,105 @@ export function VoiceCallPod({
             <span>{subtitlesBlurred ? label("盲听模式 · 点按展开字幕", "Blind mode · tap to reveal") : label("字幕已展开 · 点按恢复盲听", "Subtitles visible · tap to blur")}</span>
           </div>
           <p className="cp-voice-pod__subtitle-text">
-            {interviewerText.trim() ||
+            {effectiveInterviewerText.trim() ||
               label("开始后，面试官的提问将以实时字幕在此显示。", "Interviewer prompts will appear here.")}
           </p>
         </section>
+
+        {quotaBlock && (
+          <section className="cp-voice-pod__feedback" data-testid="voice-pod-quota-banner" role="alert">
+            <span>{quotaBlock.message}</span>
+            {quotaBlock.ui_navigate && (
+              <a href={quotaBlock.ui_navigate}>{label("前往配置 BYOK 模型密钥", "Configure BYOK")}</a>
+            )}
+          </section>
+        )}
+
+        {stuckHint && (
+          <section className="cp-voice-pod__feedback" data-testid="voice-pod-stuck-hint" role="status">
+            <span>{stuckHint}</span>
+          </section>
+        )}
+
+        {confirmItems && (
+          <section className="cp-voice-pod__review-tray" data-testid="voice-pod-confirm-panel">
+            <h4>{label("30秒标尺题转写核对（确认后正式评分）", "Confirm calibration transcripts before grading")}</h4>
+            {confirmItems.map((it, idx) => (
+              <div key={it.order_no} style={{ marginBottom: "0.75rem" }}>
+                <p>
+                  <strong>Q{it.order_no}: {it.title}</strong>
+                  {it.assisted ? <span> · {label("已用卡住提示（仅点评不改能力分）", "Assisted")}</span> : null}
+                </p>
+                {it.corrections && it.corrections.length > 0 && (
+                  <div className="cp-voice-pod__corrections">
+                    {it.corrections.map((c, ci) => (
+                      <span key={ci} className="cp-voice-pod__corr-chip">{c.raw} → {c.replaced}</span>
+                    ))}
+                  </div>
+                )}
+                <textarea
+                  rows={2}
+                  data-testid={`voice-pod-confirm-input-${it.order_no}`}
+                  value={it.transcript}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setConfirmItems((prev) =>
+                      prev ? prev.map((row, rIdx) => (rIdx === idx ? { ...row, transcript: nextVal } : row)) : prev,
+                    );
+                  }}
+                />
+              </div>
+            ))}
+            <div className="cp-voice-pod__review-actions">
+              <button
+                type="button"
+                className="cp-voice-pod__primary-btn"
+                data-testid="voice-pod-confirm-submit-btn"
+                disabled={effectiveBusy}
+                onClick={handleSubmitConfirmTranscript}
+              >
+                <span>{label("确认无误并生成战报", "Confirm & generate report")}</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {battleReport && (
+          <section className="cp-voice-pod__review-tray" data-testid="voice-pod-battle-report">
+            <h4>
+              {label("语音模考战报", "Voice Mock Battle Report")}
+              {battleReport.jd_match?.score_pct != null ? ` · ${battleReport.jd_match.score_pct}%` : ""}
+            </h4>
+            {battleReport.jd_match?.summary && <p>{battleReport.jd_match.summary}</p>}
+            {battleReport.habit_hits && battleReport.habit_hits.length > 0 && (
+              <ul>
+                {battleReport.habit_hits.map((h, i) => (
+                  <li key={i}>{h.title_zh || h.habit_id}：{h.quote}</li>
+                ))}
+              </ul>
+            )}
+            {battleReport.scripts_90s && battleReport.scripts_90s.length > 0 && (
+              <div>
+                {battleReport.scripts_90s.map((sc, i) => (
+                  <p key={i}><strong>{sc.title}</strong>：{sc.script}</p>
+                ))}
+              </div>
+            )}
+            {battleReport.cost_summary && (
+              <div data-testid="voice-pod-cost-summary">
+                <span>
+                  {label("本次真实成本", "Actual Cost")}: ¥{battleReport.cost_summary.total_cost_cny}
+                  {" "}（LLM ¥{battleReport.cost_summary.llm_cost_cny} / ASR ¥{battleReport.cost_summary.asr_cost_cny} / TTS ¥{battleReport.cost_summary.tts_cost_cny}）
+                </span>
+              </div>
+            )}
+            {battleReport.retest_batch_proposal && (
+              <div data-testid="voice-pod-retest-card">
+                <PolicyDecisionCard proposal={battleReport.retest_batch_proposal} />
+              </div>
+            )}
+          </section>
+        )}
 
         {draftReview && (
           <section className="cp-voice-pod__review-tray" data-testid="voice-pod-review-tray">
@@ -529,11 +795,11 @@ export function VoiceCallPod({
                 type="button"
                 className="cp-voice-pod__primary-btn"
                 data-testid="voice-pod-confirm-send-btn"
-                disabled={!draftReview.text.trim() || busy}
+                disabled={!draftReview.text.trim() || effectiveBusy}
                 onClick={() => {
                   const payload = draftReview;
                   setDraftReview(null);
-                  void onSendTranscript(payload.text.trim(), {
+                  void onSendTranscript?.(payload.text.trim(), {
                     rawTranscript: payload.rawTranscript,
                     corrections: payload.corrections,
                   });
@@ -555,15 +821,32 @@ export function VoiceCallPod({
 
       <footer className="cp-voice-pod__footer">
         {callPhase === "ready" ? (
-          <button
-            type="button"
-            className="cp-voice-pod__primary-btn is-large"
-            data-testid="voice-pod-start-btn"
-            onClick={handleStartOrResume}
-          >
-            <Play size={16} aria-hidden="true" />
-            <span>{label("开始语音面试", "Start voice interview")}</span>
-          </button>
+          <div className="cp-voice-pod__footer-row">
+            {voiceMockEnabled && (
+              <div className="cp-voice-pod__duration-group" role="group" aria-label={label("面试时长", "Duration")}>
+                {[15, 30, 45].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    className={`cp-voice-pod__toggle${managedDurationMin === mins ? " is-active" : ""}`}
+                    data-testid={`voice-pod-duration-${mins}`}
+                    onClick={() => setManagedDurationMin(mins)}
+                  >
+                    {mins}m
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              className="cp-voice-pod__primary-btn is-large"
+              data-testid="voice-pod-start-btn"
+              onClick={handleStartOrResume}
+            >
+              <Play size={16} aria-hidden="true" />
+              <span>{label("开始语音面试", "Start voice interview")}</span>
+            </button>
+          </div>
         ) : callPhase === "paused" ? (
           <div className="cp-voice-pod__footer-row">
             <button
@@ -642,20 +925,29 @@ export function VoiceCallPod({
                 type="button"
                 className="cp-voice-pod__action-btn"
                 data-testid="voice-pod-stuck-btn"
-                disabled={busy}
-                onClick={() => {
-                  tts.bargeInStop();
-                  onStuck();
-                }}
+                disabled={effectiveBusy}
+                onClick={handleStuckClick}
               >
                 {label("我卡住了", "I'm stuck")}
               </button>
+
+              {voiceMockEnabled && (
+                <button
+                  type="button"
+                  className="cp-voice-pod__action-btn"
+                  data-testid="voice-pod-extend-btn"
+                  disabled={effectiveBusy}
+                  onClick={handleExtendCall}
+                >
+                  {label(`加面 10 分钟 (${managedDurationMin}m)`, `Extend +10m (${managedDurationMin}m)`)}
+                </button>
+              )}
 
               <button
                 type="button"
                 className={`cp-voice-pod__mic-btn${isRecording ? " is-recording" : ""}`}
                 data-testid="voice-pod-mic-btn"
-                disabled={busy || recorder.phase === "transcribing"}
+                disabled={effectiveBusy || recorder.phase === "transcribing"}
                 onPointerDown={handleMicPointerDown}
                 onPointerMove={handleMicPointerMove}
                 onPointerUp={handleMicPointerUp}

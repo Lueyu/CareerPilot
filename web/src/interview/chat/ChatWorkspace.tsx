@@ -58,6 +58,8 @@ import {
 } from "./DataCards";
 import { InlinePressureCard } from "./InlinePressureCard";
 import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
+import { CoachRetakeCard } from "./CoachRetakeCard";
+import { DebriefPanel } from "./DebriefPanel";
 import { ProjectImportCard } from "./ProjectImportCard";
 import { CitationSourceItem } from "./CitationSourceItem";
 import { GrillProgressBar } from "./GrillProgressBar";
@@ -464,6 +466,10 @@ function Conversation({
   const [splitDismissed, setSplitDismissed] = useState<boolean>(false);
   const [mobileSplitTab, setMobileSplitTab] = useState<"report" | "chat">("report");
   const [voiceCallOpen, setVoiceCallOpen] = useState<boolean>(false);
+  const [voiceMockDuration, setVoiceMockDuration] = useState<number>(30);
+  const [debriefOpen, setDebriefOpen] = useState<boolean>(false);
+  const [manualRetakeMsgId, setManualRetakeMsgId] = useState<number | null>(null);
+  const [coachFeedbackMuted, setCoachFeedbackMuted] = useState<boolean>(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<number | null>(null);
   const chatTts = useSentenceTts({ speed: pressure === "stress" ? 1.12 : 1.0 });
   const wasChatSpeakingRef = useRef(false);
@@ -639,6 +645,7 @@ function Conversation({
   useEffect(() => {
     if (!session?.id || hydratedPinnedSessionRef.current === session.id) return;
     hydratedPinnedSessionRef.current = session.id;
+    setCoachFeedbackMuted(session.context?.coach_feedback === "off");
     const pinned = session.context?.pinned_contexts ?? [];
     if (pinned.length > 0) {
       setContextAttachments(
@@ -2134,7 +2141,25 @@ function Conversation({
 
   function handleSaveVoiceCheckpoint(checkpoint: VoiceMockCheckpoint) {
     if (!sessionId) return;
-    void api.patch(sessionPath(sessionId), { voice_mock: checkpoint }).catch(() => {});
+    void api.patch(sessionPath(sessionId), { voice_mock_checkpoint: checkpoint }).catch(() => {});
+  }
+
+  async function handleToggleCoachFeedback() {
+    const nextMuted = !coachFeedbackMuted;
+    setCoachFeedbackMuted(nextMuted);
+    if (!sessionId) return;
+    try {
+      await api.patch(sessionPath(sessionId), {
+        coach_feedback: nextMuted ? "off" : "on",
+      });
+    } catch {
+      setCoachFeedbackMuted(!nextMuted);
+    }
+  }
+
+  function handleStartBattlegroundMock(duration: 15 | 30 | 45) {
+    setVoiceMockDuration(duration);
+    setVoiceCallOpen(true);
   }
 
   const isSplitExamOpen = Boolean(activeReportId);
@@ -2236,14 +2261,24 @@ function Conversation({
               {!isMinimalEmpty && (
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
-                  <button
-                    type="button"
-                    className="cp-voice-pod-launch-btn"
-                    data-testid="open-voice-call-pod-btn"
-                    onClick={() => setVoiceCallOpen(true)}
-                  >
-                    <span>🎙️ {label("语音通话舱", "Voice Call")}</span>
-                  </button>
+                  <div className="cp-chat-head-actions">
+                    <button
+                      type="button"
+                      className="cp-voice-pod-launch-btn"
+                      data-testid="open-debrief-panel-btn"
+                      onClick={() => setDebriefOpen(true)}
+                    >
+                      <span>🧭 {label("面后复盘", "Debrief")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-voice-pod-launch-btn"
+                      data-testid="open-voice-call-pod-btn"
+                      onClick={() => setVoiceCallOpen(true)}
+                    >
+                      <span>🎙️ {label("语音通话舱", "Voice Call")}</span>
+                    </button>
+                  </div>
                 </header>
               )}
 
@@ -2456,14 +2491,24 @@ function Conversation({
                         </button>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      className="cp-voice-pod-launch-btn"
-                      data-testid="hero-voice-call-pod-btn"
-                      onClick={() => setVoiceCallOpen(true)}
-                    >
-                      <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
-                    </button>
+                    <div className="cp-hero-cta-row">
+                      <button
+                        type="button"
+                        className="cp-voice-pod-launch-btn"
+                        data-testid="hero-voice-call-pod-btn"
+                        onClick={() => setVoiceCallOpen(true)}
+                      >
+                        <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cp-voice-pod-launch-btn"
+                        data-testid="hero-debrief-panel-btn"
+                        onClick={() => setDebriefOpen(true)}
+                      >
+                        <span>🧭 {label("真题复盘审核", "Interview Debrief")}</span>
+                      </button>
+                    </div>
                   </section>
                 );
               })()}
@@ -2730,6 +2775,8 @@ function Conversation({
                         blocks={primaryVisualBlocks}
                         sources={message.sources ?? []}
                         onRetest={(topic) => open("exam", topic)}
+                        sessionId={sessionId}
+                        onStartMock={(dur) => handleStartBattlegroundMock(dur)}
                       />
                     ) : null}
 
@@ -2825,6 +2872,8 @@ function Conversation({
                         blocks={postProseBlocks}
                         sources={message.sources ?? []}
                         onRetest={(topic) => open("exam", topic)}
+                        sessionId={sessionId}
+                        onStartMock={(dur) => handleStartBattlegroundMock(dur)}
                       />
                     ) : null}
 
@@ -2953,6 +3002,35 @@ function Conversation({
                           {text && !message.workflow && message.status === "completed" && sessionId && (
                             <SaveNote sessionId={sessionId} messageId={message.id} />
                           )}
+                          {message.status === "completed" && (
+                            <>
+                              <button
+                                type="button"
+                                className="ia-minimal-action-btn"
+                                data-testid={`message-retake-btn-${message.id}`}
+                                onClick={() =>
+                                  setManualRetakeMsgId((cur) => (cur === message.id ? null : message.id))
+                                }
+                              >
+                                <span>{label("帮我改口重练", "Retake")}</span>
+                              </button>
+                              {sessionId && (
+                                <button
+                                  type="button"
+                                  className="ia-minimal-action-btn"
+                                  data-testid={`message-mute-coach-btn-${message.id}`}
+                                  aria-pressed={coachFeedbackMuted}
+                                  onClick={() => void handleToggleCoachFeedback()}
+                                >
+                                  <span>
+                                    {coachFeedbackMuted
+                                      ? label("已开启静默（点此恢复点评）", "Coach muted (resume)")
+                                      : label("本会话别点评", "Mute coach")}
+                                  </span>
+                                </button>
+                              )}
+                            </>
+                          )}
                           {message.status === "completed" && sessionId && (
                             <MessageFeedbackBar
                               sessionId={sessionId}
@@ -3051,6 +3129,29 @@ function Conversation({
                           </span>
                         )}
                       </footer>
+                    )}
+                    {manualRetakeMsgId === message.id && (
+                      <div className="cp-manual-retake-wrap">
+                        <CoachRetakeCard
+                          sessionId={sessionId}
+                          language={english ? "en" : "zh-CN"}
+                          block={{
+                            type: "coach_retake_card",
+                            title: label("改口重练建议", "Coach Retake Card"),
+                            content_points: [
+                              label(
+                                "先给出核心结论与量化依据，再展开架构取舍与个人主导细节。",
+                                "Lead with core conclusion & metrics, then trade-offs and personal ownership.",
+                              ),
+                            ],
+                            evidence_anchors: (message.sources ?? [])
+                              .map((s) => s.label)
+                              .filter(Boolean)
+                              .slice(0, 3),
+                            force_retake: true,
+                          }}
+                        />
+                      </div>
                     )}
                   </article>
                 );
@@ -3441,6 +3542,8 @@ function Conversation({
       {voiceCallOpen && (
         <VoiceCallPod
           sessionId={sessionId}
+          voiceMockEnabled={true}
+          defaultDurationMinutes={voiceMockDuration}
           pressure={pressure}
           packId={activePack?.id}
           packCapabilities={activePack?.ui_capabilities}
@@ -3461,7 +3564,39 @@ function Conversation({
           onFinish={handleVoicePodFinish}
           onClose={() => setVoiceCallOpen(false)}
           onSaveCheckpoint={handleSaveVoiceCheckpoint}
+          onReportReady={() => {
+            if (sessionId) void refresh().catch(() => {});
+          }}
         />
+      )}
+      {debriefOpen && (
+        <div
+          className="cp-debrief-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={label("面试后复盘与真题入库", "Post-Interview Debrief")}
+        >
+          <div className="cp-debrief-modal-card">
+            <div className="cp-debrief-modal-head">
+              <strong>{label("面后真题复盘与三色审校", "Post-Interview Debrief & Evidence Audit")}</strong>
+              <button
+                type="button"
+                className="ia-minimal-action-btn"
+                data-testid="close-debrief-panel-btn"
+                onClick={() => setDebriefOpen(false)}
+              >
+                {label("关闭", "Close")}
+              </button>
+            </div>
+            <DebriefPanel
+              sessionId={sessionId}
+              english={english}
+              onCommitted={() => {
+                if (sessionId) void refresh().catch(() => {});
+              }}
+            />
+          </div>
+        </div>
       )}
     </section>
   );

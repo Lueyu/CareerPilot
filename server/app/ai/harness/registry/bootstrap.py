@@ -214,6 +214,7 @@ class HarnessRegistry:
 
 _DEFAULT_HARNESS_REGISTRY = HarnessRegistry()
 _PLUGINS_BOOTSTRAPPED = False
+_BOOTSTRAPPING_PLUGINS = False
 
 
 def get_harness_registry() -> HarnessRegistry:
@@ -221,12 +222,18 @@ def get_harness_registry() -> HarnessRegistry:
 
 
 def ensure_plugins_bootstrapped(reset: bool = False) -> HarnessRegistry:
-    global _PLUGINS_BOOTSTRAPPED
+    global _PLUGINS_BOOTSTRAPPED, _BOOTSTRAPPING_PLUGINS
+    if _BOOTSTRAPPING_PLUGINS and not reset:
+        return _DEFAULT_HARNESS_REGISTRY
     if _PLUGINS_BOOTSTRAPPED and not reset and _DEFAULT_HARNESS_REGISTRY.list_plugins():
         return _DEFAULT_HARNESS_REGISTRY
+    _BOOTSTRAPPING_PLUGINS = True
     _PLUGINS_BOOTSTRAPPED = True
-    mod = importlib.import_module("app.entrypoints.capability_plugins")
-    reg = mod.bootstrap_all_plugins(reset=reset, registry=_DEFAULT_HARNESS_REGISTRY)
-    if reset or not reg.packs.all():
-        reg.packs.load_default_packs()
-    return reg
+    try:
+        mod = importlib.import_module("app.entrypoints.capability_plugins")
+        reg = mod.bootstrap_all_plugins(reset=reset, registry=_DEFAULT_HARNESS_REGISTRY)
+        if reset or not reg.packs.all():
+            reg.packs.load_default_packs()
+        return reg
+    finally:
+        _BOOTSTRAPPING_PLUGINS = False

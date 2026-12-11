@@ -1,0 +1,399 @@
+"""4-block <=1200-token ProfileCard builder for static prefix pinning and /settings/twin."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from typing import Any
+
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.domains.learning.delivery_habits import STATUS_PINNED_ACTIVE, list_delivery_habits
+from app.models import (
+    Exam,
+    ExamAnswer,
+    ExamQuestion,
+    JdSource,
+    LearningSubmission,
+    LearningTask,
+    MemoryItem,
+    Project,
+    ProjectCard,
+    Question,
+    Skill,
+    SkillState,
+    Workspace,
+)
+
+EMPTY_BLOCK_FALLBACK = "尚未了解，可在『分身眼中的你』补充"
+MAX_PROFILE_CARD_TOKENS = 1200
+
+_BLOCK_LABELS_ZH = (("target_focus", "求职靶心"), ("project_chips", "项目底牌"), ("combat_power", "真实战力"), ("pinned_habits", "盯防病灶"))
+_BLOCK_LABELS_EN = (("target_focus", "Target Focus"), ("project_chips", "Project Chips"), ("combat_power", "Verified Combat Power"), ("pinned_habits", "Pinned Delivery Habits"))
+_LOCALE_COPY: dict[str, dict[str, Any]] = {
+    "zh-CN": {
+        "labels": _BLOCK_LABELS_ZH, "empty": EMPTY_BLOCK_FALLBACK, "tbd": "未定",
+        "target_line": "目标方向: {role} | 职级: {level} | Track: {pack}", "active_jd": "在投JD({name}): ",
+        "rate": "可答率", "chip": "  底牌: ", "weak": "  短板: ",
+        "strengths": "已验证强项: ", "misses": "近期独立失分: ", "retests": "到期复测: ",
+        "habit": "{label} (原话「{quote}」, 连续达标 {streak}/3)",
+    },
+    "en": {
+        "labels": _BLOCK_LABELS_EN, "empty": "Not yet known; update in Twin Profile", "tbd": "TBD",
+        "target_line": "Target Role: {role} | Level: {level} | Track: {pack}", "active_jd": "Active JD ({name}): ",
+        "rate": "Answerability", "chip": "  Highlights: ", "weak": "  Weakness: ",
+        "strengths": "Verified strengths: ", "misses": "Recent independent misses: ", "retests": "Due retests: ",
+        "habit": "{label} (quote '{quote}', clean streak {streak}/3)",
+    },
+}
+
+
+def _copy_for(language: str) -> dict[str, Any]:
+    return _LOCALE_COPY["en" if language == "en" else "zh-CN"]
+
+
+@dataclass
+class ProfileCard:
+    workspace_id: int
+    pack_id: str
+    blocks: dict[str, list[str]]
+    empty_block_count: int
+    needs_cold_start: bool
+    token_count: int
+    generated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    prompt_text: str = ""
+
+    def to_prompt_text(self) -> str:
+        if self.prompt_text:
+            return self.prompt_text
+        return _render_card_text(self.blocks)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "workspace_id": self.workspace_id,
+            "pack_id": self.pack_id,
+            "blocks": {k: list(v) for k, v in self.blocks.items()},
+            "empty_block_count": self.empty_block_count,
+            "needs_cold_start": self.needs_cold_start,
+            "token_count": self.token_count,
+            "generated_at": self.generated_at,
+            "prompt_text": self.to_prompt_text(),
+        }
+
+
+def _render_card_text(blocks: dict[str, list[str]], language: str = "zh-CN") -> str:
+    c = _copy_for(language)
+    sections: list[str] = ["<digital_twin_profile_card>"]
+    for key, title in c["labels"]:
+        items = blocks.get(key) or []
+        sections.append(f"【{title}】" if language != "en" else f"[{title}]")
+        if not items:
+            sections.append(f"- {c['empty']}")
+        else:
+            for entry in items:
+                for line in str(entry).splitlines():
+                    clean = line.strip()
+                    if clean:
+                        sections.append(clean if clean.startswith("- ") else f"- {clean}")
+    sections.append("</digital_twin_profile_card>")
+    return "\n".join(sections)
+
+
+def _extract_jd_reqs(jd: JdSource) -> list[str]:
+    parsed = jd.parsed if isinstance(jd.parsed, dict) else {}
+    raw_reqs = parsed.get("requirements") or parsed.get("must_have") or []
+    reqs: list[str] = []
+    for item in raw_reqs:
+        if isinstance(item, dict):
+            txt = str(item.get("text") or item.get("title") or item.get("summary") or "").strip()
+        else:
+            txt = str(item or "").strip()
+        if txt:
+            reqs.append(txt[:72])
+        if len(reqs) >= 3:
+            break
+    if not reqs and jd.raw_text:
+        reqs.append(str(jd.raw_text).strip().splitlines()[0][:72])
+    return reqs
+
+
+async def _load_target_focus(session: AsyncSession, workspace_id: int, pack_id: str, language: str = "zh-CN") -> list[str]:
+    ws = await session.get(Workspace, workspace_id)
+    jds = (
+        await session.scalars(
+            select(JdSource)
+            .where(JdSource.workspace_id == workspace_id, JdSource.status == "active")
+            .order_by(JdSource.id.desc())
+            .limit(2)
+        )
+    ).all()
+    role = str(getattr(ws, "target_role", "") or "").strip() if ws is not None else ""
+    level = str(getattr(ws, "target_level", "") or "").strip() if ws is not None else ""
+    if not role and jds:
+        role = str(jds[0].role or "").strip()
+    if not level and jds:
+        level = str(jds[0].level or "").strip()
+    if not role and not level and not jds:
+        return []
+
+    c = _copy_for(language)
+    lines: list[str] = [c["target_line"].format(role=role or c["tbd"], level=level or c["tbd"], pack=pack_id)]
+    if jds:
+        jd = jds[0]
+        reqs = _extract_jd_reqs(jd)
+        if reqs:
+            sep = "; " if language == "en" else "；"
+            lines.append(c["active_jd"].format(name=jd.company or jd.title) + sep.join(reqs[:3]))
+    return lines
+
+
+async def _load_project_chips(session: AsyncSession, workspace_id: int, language: str = "zh-CN") -> list[str]:
+    projects = (
+        await session.scalars(
+            select(Project)
+            .where(Project.workspace_id == workspace_id, Project.archived_at.is_(None))
+            .order_by(Project.id.desc())
+            .limit(4)
+        )
+    ).all()
+    if not projects:
+        return []
+
+    proj_ids = [p.id for p in projects]
+    cards = (
+        await session.scalars(
+            select(ProjectCard)
+            .where(ProjectCard.workspace_id == workspace_id, ProjectCard.project_id.in_(proj_ids))
+            .order_by(ProjectCard.updated_at.desc(), ProjectCard.id.desc())
+        )
+    ).all()
+    latest_card: dict[int, ProjectCard] = {}
+    for card in cards:
+        latest_card.setdefault(card.project_id, card)
+
+    active_mems = (
+        await session.scalars(
+            select(MemoryItem)
+            .where(
+                MemoryItem.workspace_id == workspace_id,
+                MemoryItem.status == MemoryItem.STATUS_ACTIVE,
+                MemoryItem.mtype.in_(("ProjectDecision", "ProjectUnderstanding", "ProjectIssue")),
+            )
+            .order_by(MemoryItem.updated_at.desc(), MemoryItem.id.desc())
+            .limit(24)
+        )
+    ).all()
+    mems_by_proj: dict[int, list[MemoryItem]] = {}
+    for mem in active_mems:
+        pid = (mem.meta or {}).get("project_id")
+        if isinstance(pid, int):
+            mems_by_proj.setdefault(pid, []).append(mem)
+
+    c = _copy_for(language)
+    chips: list[str] = []
+    for proj in projects[:3]:
+        card = latest_card.get(proj.id)
+        p_mems = mems_by_proj.get(proj.id, [])
+        if card is None and not p_mems:
+            continue
+        lines: list[str] = []
+        if card is not None:
+            rate_pct = f"{round(float(card.answerability_score or 0.0) * 100)}%"
+            cjson = card.card_json if isinstance(card.card_json, dict) else {}
+            decs = cjson.get("decisions") or []
+            chip_bits = [f"{str(d.get('title') or '')[:32]}[{d.get('provenance') or 'code_ast'}]" for d in decs[:2] if d.get("title")]
+            lines.append(f"{proj.name[:28]} ({c['rate']} {rate_pct})")
+            if chip_bits:
+                lines.append(c["chip"] + "; ".join(chip_bits))
+            elif card.summary:
+                lines.append(f"{c['chip']}{str(card.summary)[:64]} [repository_observation]")
+            weak = (cjson.get("weak_points") or [])[:1]
+            risks = (card.risks_json or [])[:1]
+            limit_txt = (weak[0].get("claim") if weak else "") or (risks[0].get("summary") if risks else "")
+            if limit_txt:
+                lines.append(f"{c['weak']}{str(limit_txt)[:56]}")
+        else:
+            lines.append(f"{proj.name[:28]}")
+            for m in p_mems[:2]:
+                prov = (m.meta or {}).get("provenance") or m.source or "user_statement"
+                lines.append(f"  [{prov}] {str(m.content or '')[:58]}")
+        chips.append("\n".join(lines[:3]))
+    return chips
+
+
+async def _load_combat_power(session: AsyncSession, workspace_id: int, language: str = "zh-CN") -> list[str]:
+    c = _copy_for(language)
+    lines: list[str] = []
+    # Top 3 verified strengths
+    strengths = (
+        await session.execute(
+            select(Skill.name, SkillState.estimated_level, SkillState.status)
+            .join(Skill, Skill.id == SkillState.skill_id)
+            .where(
+                SkillState.workspace_id == workspace_id,
+                SkillState.status.in_((SkillState.STATUS_ABOVE_TARGET, SkillState.STATUS_MEETS_TARGET)),
+            )
+            .order_by(SkillState.estimated_level.desc(), SkillState.evidence_coverage.desc())
+            .limit(3)
+        )
+    ).all()
+    if strengths:
+        lines.append(c["strengths"] + ", ".join(f"{name}(L{lvl})" for name, lvl, _ in strengths))
+
+    # Latest 3 independent exam misses (exclude ASSISTED submissions/exams)
+    sub_rows = (
+        await session.execute(
+            select(LearningSubmission.exam_id, LearningSubmission.assistance).where(
+                LearningSubmission.workspace_id == workspace_id,
+                LearningSubmission.exam_id.is_not(None),
+            )
+        )
+    ).all()
+    assisted_exam_ids: set[int] = set()
+    for eid, assoc in sub_rows:
+        if eid is None:
+            continue
+        if isinstance(assoc, str) and assoc.upper() == "ASSISTED":
+            assisted_exam_ids.add(eid)
+        elif isinstance(assoc, dict) and (
+            str(assoc.get("mode") or "").upper() == "ASSISTED"
+            or assoc.get("assisted") is True
+            or assoc.get("independent") is False
+        ):
+            assisted_exam_ids.add(eid)
+    miss_rows = (
+        await session.execute(
+            select(Exam.id, Exam.interview_config, Question.title, ExamAnswer.verdict)
+            .join(ExamQuestion, ExamQuestion.exam_id == Exam.id)
+            .join(ExamAnswer, ExamAnswer.exam_question_id == ExamQuestion.id)
+            .join(Question, Question.id == ExamQuestion.question_id)
+            .where(
+                Exam.workspace_id == workspace_id,
+                ExamAnswer.verdict.in_(("WRONG", "PARTIAL")),
+            )
+            .order_by(desc(ExamAnswer.updated_at), desc(ExamAnswer.id))
+            .limit(12)
+        )
+    ).all()
+    indep_misses: list[str] = []
+    for exam_id, cfg, q_title, verdict in miss_rows:
+        cfg_dict = cfg if isinstance(cfg, dict) else {}
+        if exam_id in assisted_exam_ids or cfg_dict.get("assistance") == "ASSISTED" or cfg_dict.get("assisted"):
+            continue
+        indep_misses.append(f"{str(q_title or '')[:42]}({verdict})")
+        if len(indep_misses) >= 3:
+            break
+    sep = "; " if language == "en" else "；"
+    if indep_misses:
+        lines.append(c["misses"] + sep.join(indep_misses))
+
+    # Due RETEST tasks
+    due_retests = (
+        await session.scalars(
+            select(LearningTask)
+            .where(
+                LearningTask.workspace_id == workspace_id,
+                LearningTask.kind == LearningTask.KIND_RETEST,
+                LearningTask.status != LearningTask.STATUS_DONE,
+                LearningTask.due_date <= date.today(),
+            )
+            .order_by(LearningTask.due_date.asc(), LearningTask.id.asc())
+            .limit(3)
+        )
+    ).all()
+    if due_retests:
+        lines.append(c["retests"] + sep.join(str(t.title or "")[:36] for t in due_retests))
+    return lines
+
+
+async def _load_pinned_habits(session: AsyncSession, workspace_id: int, language: str = "zh-CN") -> list[str]:
+    c = _copy_for(language)
+    habits = await list_delivery_habits(session, workspace_id)
+    pinned = [h for h in habits if h["status"] == STATUS_PINNED_ACTIVE][:2]
+    return [c["habit"].format(label=h["label"], quote=str(h["quote"] or "")[:32], streak=h["opportunity_streak_clean"]) for h in pinned]
+
+
+def _enforce_token_budget(blocks: dict[str, list[str]], language: str = "zh-CN") -> tuple[dict[str, list[str]], str, int]:
+    working = {k: list(v) for k, v in blocks.items()}
+    text = _render_card_text(working, language)
+    tokens = DEFAULT_TOKEN_COUNTER.count_text(text).tokens
+    if tokens <= MAX_PROFILE_CARD_TOKENS:
+        return working, text, tokens
+
+    # Pass 1: cap projects to 2 and truncate lines
+    if len(working["project_chips"]) > 2:
+        working["project_chips"] = working["project_chips"][:2]
+    for key in working:
+        working[key] = [
+            "\n".join(line[:72] for line in item.splitlines()[:3])
+            for item in working[key]
+        ]
+    text = _render_card_text(working, language)
+    tokens = DEFAULT_TOKEN_COUNTER.count_text(text).tokens
+    if tokens <= MAX_PROFILE_CARD_TOKENS:
+        return working, text, tokens
+
+    # Pass 2: trim entries per block progressively
+    max_per_line = 56
+    while tokens > MAX_PROFILE_CARD_TOKENS and max_per_line >= 20:
+        for key in working:
+            working[key] = [
+                "\n".join(line[:max_per_line] for line in item.splitlines()[:2])
+                for item in working[key][:2]
+            ]
+        text = _render_card_text(working, language)
+        tokens = DEFAULT_TOKEN_COUNTER.count_text(text).tokens
+        max_per_line -= 12
+
+    if tokens > MAX_PROFILE_CARD_TOKENS:
+        # Hard byte-safe cap fallback preserving closing tag
+        lines = text.splitlines()
+        while len(lines) > 4 and DEFAULT_TOKEN_COUNTER.count_text("\n".join(lines)).tokens > MAX_PROFILE_CARD_TOKENS:
+            lines.pop(-2)
+        text = "\n".join(lines)
+        tokens = DEFAULT_TOKEN_COUNTER.count_text(text).tokens
+    return working, text, tokens
+
+
+async def build_profile_card(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    pack_id: str | None = None,
+    language: str = "zh-CN",
+) -> ProfileCard:
+    """Build deterministic 4-block <=1200-token ProfileCard for messages[0] and Twin UI."""
+    ws = await session.get(Workspace, workspace_id)
+    effective_pack = pack_id or (str(getattr(ws, "pack_id", "") or "").strip() if ws is not None else "") or "ai-engineering"
+
+    target_focus = await _load_target_focus(session, workspace_id, effective_pack, language=language)
+    project_chips = await _load_project_chips(session, workspace_id, language=language)
+    combat_power = await _load_combat_power(session, workspace_id, language=language)
+    pinned_habits = await _load_pinned_habits(session, workspace_id, language=language)
+
+    raw_blocks = {
+        "target_focus": target_focus,
+        "project_chips": project_chips,
+        "combat_power": combat_power,
+        "pinned_habits": pinned_habits,
+    }
+    empty_count = sum(1 for v in raw_blocks.values() if not v)
+    fitted_blocks, rendered_text, token_count = _enforce_token_budget(raw_blocks, language=language)
+    return ProfileCard(
+        workspace_id=workspace_id,
+        pack_id=effective_pack,
+        blocks=fitted_blocks,
+        empty_block_count=empty_count,
+        needs_cold_start=empty_count >= 2,
+        token_count=token_count,
+        prompt_text=rendered_text,
+    )
+
+
+__all__ = [
+    "EMPTY_BLOCK_FALLBACK",
+    "MAX_PROFILE_CARD_TOKENS",
+    "ProfileCard",
+    "build_profile_card",
+]

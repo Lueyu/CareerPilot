@@ -84,7 +84,10 @@
     "mock",
     "import",
     "ingest",
-    "case"
+    "case",
+    "project_intake",
+    "voice_mock",
+    "interview_debrief"
   ],
   "pack_skills": [
     "case",

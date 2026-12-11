@@ -251,6 +251,9 @@ async def deep_dive_start_wf(session: AsyncSession, ctx: Any, params: Any) -> di
     return {"ok": summary.status in ("ok", "partial"), **summary.model_dump(mode="json")}
 
 
+from app.domains.project.debrief_workflow import INTERVIEW_DEBRIEF_WORKFLOW_SPEC
+from app.domains.project.intake_workflow import PROJECT_INTAKE_WORKFLOW_SPEC
+
 PROJECT_PLUGIN = CapabilityPlugin(
     id="project",
     description="Project dossiers, SSRF-guarded URL/text import, deep-dive code subagent, and CodeSourceBridge.",
@@ -305,6 +308,8 @@ PROJECT_PLUGIN = CapabilityPlugin(
                 ),
             },
         ),
+        PROJECT_INTAKE_WORKFLOW_SPEC,
+        INTERVIEW_DEBRIEF_WORKFLOW_SPEC,
     ),
     code_bridge=ProjectCodeSourceBridge(),
 )

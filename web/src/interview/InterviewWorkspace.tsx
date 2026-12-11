@@ -22,6 +22,7 @@ import "./mobile/mobile-native.css";
 const Library = lazy(() => import("./library/Library"));
 const Competency = lazy(() => import("./library/Competency"));
 const DevTelemetryPage = lazy(() => import("./dev/DevTelemetryPage"));
+const TwinProfile = lazy(() => import("./settings/TwinProfile"));
 
 function RedirectToInterview() {
   const location = useLocation();
@@ -66,6 +67,7 @@ export default function InterviewWorkspace() {
                 <Route path="/library/:section?" element={<Library />} />
                 <Route path="/competency" element={<Competency />} />
                 <Route path="/settings" element={<InterviewSettings />} />
+                <Route path="/settings/twin" element={<TwinProfile />} />
                 <Route path="/settings/account" element={<InterviewSettings />} />
                 <Route path="/settings/devices" element={<Navigate replace to="/settings?tab=devices" />} />
               </Route>

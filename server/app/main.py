@@ -59,6 +59,9 @@ from app.api.v1 import (
     runtime,
     sandbox,
     settings,
+    debrief,
+    dreaming,
+    mcp_http,
     study_chat,
     study_notes,
     study_practice,
@@ -66,7 +69,10 @@ from app.api.v1 import (
     telemetry,
     tool_invocations,
     trajectories,
+    twin,
+    voice_mock,
 )
+from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.ai.rsi.overrides import refresh_active_tier1_experiments, run_tier1_override_refresher
@@ -114,6 +120,7 @@ async def lifespan(app: FastAPI):
     rsi_override_refresher = None
     rag_warmup_task = None
     try:
+        ensure_plugins_bootstrapped()
         set_device_lookup_hook(lookup_workspace_devices)
         get_settings().require_secure_personal_startup()
         # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
@@ -171,6 +178,7 @@ async def lifespan(app: FastAPI):
             shutdown_live_exam_tasks(),
             shutdown_active_generations(),
             shutdown_knowledge_tasks(),
+            mcp_http.shutdown_mcp_http_managers(),
             bank.shutdown_import_tasks(),
             question_generation.shutdown_generation_tasks(),
             return_exceptions=True,
@@ -250,6 +258,11 @@ app.include_router(runtime.router, prefix="/api/v1")
 app.include_router(devices.router, prefix="/api/v1")
 app.include_router(packs.router, prefix="/api/v1")
 app.include_router(captures.router, prefix="/api/v1")
+app.include_router(twin.router, prefix="/api/v1")
+app.include_router(dreaming.router, prefix="/api/v1")
+app.include_router(voice_mock.router, prefix="/api/v1")
+app.include_router(debrief.router, prefix="/api/v1")
+app.include_router(mcp_http.router)
 app.include_router(metrics_api.router)
 set_device_lookup_hook(lookup_workspace_devices)
 

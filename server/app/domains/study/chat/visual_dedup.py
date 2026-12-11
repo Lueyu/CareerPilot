@@ -14,6 +14,8 @@ _VISUAL_PRIORITY: dict[str, int] = {
     "demo": 9,
     "interview_playbook": 10,
     "micro_check": 11,
+    "coach_retake_card": 12,
+    "jd_battleground_card": 13,
 }
 
 
@@ -94,6 +96,39 @@ def assemble_study_blocks_and_prose(
         trace["dsml_stripped"] = True
     content, fence_blocks = extract_blocks_fn(cleaned_raw, sources)
     blocks = [] if text_only_request else _dedup_and_order_blocks(tool_blocks, fence_blocks, max_blocks=max_blocks)
+    if blocks:
+        from app.domains.study.coach_contract import validate_coach_retake_card
+
+        coach_ctx = (trace or {}).get("coach_context") if isinstance(trace, dict) else {}
+        if not isinstance(coach_ctx, dict):
+            coach_ctx = {}
+        if not coach_ctx:
+            for src in sources or ():
+                if isinstance(src, dict) and src.get("kind") in ("coach_context", "turn_context"):
+                    coach_ctx = src
+                    break
+        validated_blocks: list[dict] = []
+        for blk in blocks:
+            bkind = str(blk.get("type") or blk.get("kind") or "")
+            if bkind == "coach_retake_card":
+                payload = blk["data"] if isinstance(blk.get("data"), dict) else blk
+                cleaned, err = validate_coach_retake_card(
+                    payload,
+                    user_answer=str(coach_ctx.get("user_answer") or ""),
+                    pack_id=str(coach_ctx.get("pack_id") or "ai-engineering"),
+                    coach_feedback=str(coach_ctx.get("coach_feedback") or "on"),
+                    auto_retake_count=int(coach_ctx.get("auto_retake_count") or 0),
+                    force_retake=bool(coach_ctx.get("force_retake") or payload.get("force_retake")),
+                )
+                if err or cleaned is None:
+                    trace["coach_retake_suppressed"] = True
+                    continue
+                if isinstance(blk.get("data"), dict):
+                    blk = {**blk, "data": cleaned}
+                else:
+                    blk = {**blk, **cleaned}
+            validated_blocks.append(blk)
+        blocks = validated_blocks
     if blocks:
         trace["visual_tools"] = [b.get("tool") or b.get("type") for b in blocks]
     if proposal_blocks:

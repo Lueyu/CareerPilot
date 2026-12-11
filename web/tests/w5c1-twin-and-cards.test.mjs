@@ -1,0 +1,154 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { CoachRetakeCard } from "../src/interview/chat/CoachRetakeCard.tsx";
+import { JdBattlegroundCard } from "../src/interview/chat/JdBattlegroundCard.tsx";
+import { TwinProfile } from "../src/interview/settings/TwinProfile.tsx";
+import { inferBlockLayout, blockCategoryMeta } from "../src/interview/teaching/teachingTypes.ts";
+import { TeachingBlockBody } from "../src/interview/teaching/TeachingRenderers.tsx";
+import { TeachingLayoutComposer } from "../src/interview/teaching/TeachingLayoutComposer.tsx";
+import { setLocale } from "../src/i18n.ts";
+
+test("teaching registry supports coach_retake_card and jd_battleground_card", () => {
+  const retakeBlock = { id: "r1", title: "改口", summary: "", type: "coach_retake_card", content_points: ["先结论"], evidence_anchors: ["Gateway:L10"] };
+  const jdBlock = { id: "j1", title: "战况图", summary: "", type: "jd_battleground_card", green_home: [], yellow_defense: [], red_danger: [] };
+  assert.equal(inferBlockLayout(retakeBlock), "wide");
+  assert.equal(inferBlockLayout(jdBlock), "wide");
+  const retakeMeta = blockCategoryMeta(retakeBlock, (zh) => zh);
+  assert.ok(retakeMeta.shortLabel.length > 0 && retakeMeta.badgeLabel.length > 0);
+  const bgMeta = blockCategoryMeta(jdBlock, (_zh, en) => en);
+  assert.ok(bgMeta.shortLabel.length > 0 && bgMeta.badgeLabel.length > 0);
+
+  const arrangedHtml = renderToStaticMarkup(
+    React.createElement(TeachingLayoutComposer, { messageId: 1, blocks: [retakeBlock, jdBlock], sources: [] }),
+  );
+  assert.match(arrangedHtml, /改口重练|Coach Retake/);
+  assert.match(arrangedHtml, /JD 战况图|JD Battleground/);
+});
+
+test("CoachRetakeCard hides stripped delivery_issue, hides script_90s when degraded, and renders covered retake UI in zh-CN & en", () => {
+  const fullBlock = {
+    id: "r2",
+    title: "改口重练建议",
+    summary: "",
+    type: "coach_retake_card",
+    content_points: ["先给 P99 42ms 结果", "再展开 iterative_scan 原理"],
+    script_90s: "我在项目中通过 iterative_scan 将召回率从 42% 恢复到 96%。",
+    evidence_anchors: ["Gateway outbox.py:L12-48"],
+    delivery_issue: {
+      habit_id: "missing_quant_metrics",
+      user_quote: "大概有三千并发吧",
+      coach_tip: "去掉大概，直接报实测数值。",
+    },
+  };
+  const zhHtml = renderToStaticMarkup(
+    React.createElement(CoachRetakeCard, { block: fullBlock, language: "zh-CN" }),
+  );
+  assert.match(zhHtml, /遮住重说/);
+  assert.match(zhHtml, /帮我改口重练/);
+  assert.match(zhHtml, /大概有三千并发吧/);
+  assert.match(zhHtml, /iterative_scan/);
+
+  const enHtml = renderToStaticMarkup(
+    React.createElement(CoachRetakeCard, { block: fullBlock, language: "en" }),
+  );
+  assert.match(enHtml, /Blind Retake|Practice Covered/i);
+  assert.match(enHtml, /Gateway outbox.py:L12-48/);
+
+  // Degraded card: script_90s=null, delivery_issue=null -> must render outline-only notice without crash
+  const degradedHtml = renderToStaticMarkup(
+    React.createElement(CoachRetakeCard, {
+      block: {
+        id: "r3",
+        title: "改口重练建议",
+        summary: "",
+        type: "coach_retake_card",
+        content_points: ["补齐真实系统压测指标"],
+        script_90s: null,
+        evidence_anchors: [],
+        delivery_issue: null,
+      },
+      language: "zh-CN",
+    }),
+  );
+  assert.match(degradedHtml, /补齐真实系统压测指标/);
+  assert.doesNotMatch(degradedHtml, /习惯提醒/);
+
+  // Render through TeachingBlockBody dispatch
+  const dispatchHtml = renderToStaticMarkup(
+    React.createElement(TeachingBlockBody, { block: fullBlock, sources: [] }),
+  );
+  assert.match(dispatchHtml, /遮住重说|Practice Covered/i);
+});
+
+test("JdBattlegroundCard renders 3 zones and 15/30/45m mock controls", () => {
+  const bgBlock = {
+    id: "j2",
+    title: "Senior Agent Architect",
+    summary: "",
+    type: "jd_battleground_card",
+    jd_title: "Senior Agent Architect",
+    company: "Acme AI",
+    duration_minutes: 30,
+    green_home: [{ requirement: "Hybrid RAG & HNSW tuning", evidence: "ProjectCard: rag-engine" }],
+    yellow_defense: [{ requirement: "Multi-tenant rate limiting", evidence: "SkillState L3" }],
+    red_danger: [{ requirement: "RLHF distributed PPO", reason: "No production evidence" }],
+  };
+  const zhHtml = renderToStaticMarkup(
+    React.createElement(JdBattlegroundCard, { block: bgBlock, language: "zh-CN" }),
+  );
+  assert.match(zhHtml, /主场/);
+  assert.match(zhHtml, /防守/);
+  assert.match(zhHtml, /高危/);
+  assert.match(zhHtml, /开始语音模拟面/);
+  assert.match(zhHtml, /15/);
+  assert.match(zhHtml, /30/);
+  assert.match(zhHtml, /45/);
+
+  setLocale("en");
+  try {
+    const enHtml = renderToStaticMarkup(
+      React.createElement(TeachingBlockBody, { block: bgBlock, sources: [] }),
+    );
+    assert.match(enHtml, /Start Voice Mock/i);
+  } finally {
+    setLocale("zh-CN");
+  }
+});
+
+test("TwinProfile renders 4 blocks, correction/dismiss/agent.md sections, and cold-start action", () => {
+  const profile = {
+    needs_cold_start: true,
+    empty_block_count: 2,
+    token_count: 420,
+    blocks: {
+      target_focus: ["目标岗位: ai_agent_engineer (P7)", "JD要求: Multi-Agent 编排"],
+      project_chips: ["rag-engine (answerability 92%): 采用 iterative_scan [code_ast]"],
+      combat_power: ["强项: Hybrid RAG L4", "近期独立失分: Outbox 锁竞争"],
+      pinned_habits: [],
+    },
+    facts: [
+      { id: 11, content: "生产环境峰值 QPS 320", source: "user_statement" },
+    ],
+    habits: [
+      { memory_id: 21, habit_id: "hedge_language", status: "PinnedActive", quote: "大概几千吧", streak: 1 },
+    ],
+    agent_md: {
+      explain_style: ["先给直觉比喻，再落代码边界"],
+      exam_rubric: ["ai_agent_engineer P7 严守生产量化与源码依据"],
+    },
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(TwinProfile, { initialProfile: profile, language: "zh-CN" }),
+  );
+  assert.match(html, /求职靶心/);
+  assert.match(html, /项目底牌/);
+  assert.match(html, /真实战力/);
+  assert.match(html, /盯防病灶/);
+  assert.match(html, /这条不准/);
+  assert.match(html, /对内讲解风格/);
+  assert.match(html, /对外考场标尺/);
+  assert.match(html, /冷启动/);
+});

@@ -63,7 +63,10 @@
     "mock",
     "import",
     "ingest",
-    "project_deep_dive"
+    "project_deep_dive",
+    "project_intake",
+    "voice_mock",
+    "interview_debrief"
   ],
   "pack_skills": [
     "sysdesign",

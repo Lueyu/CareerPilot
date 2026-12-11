@@ -301,49 +301,32 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                     turn.get("project_conditional_state") is not None
                     or turn.get("c2_context_updates") is not None
                     or turn.get("grill_state") is not None
+                    or bool(turn.get("retired_habit_notices"))
                 ):
                     try:
                         from sqlalchemy import text as sql_text
+                        from app.domains.learning.delivery_habits import ack_retired_habit_notices
 
                         async with _pkg().SessionLocal() as proj_session:
                             await proj_session.execute(sql_text("SET LOCAL lock_timeout = '150ms'"))
-                            ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
-                            if turn.get("project_conditional_state") is not None:
-                                ctx_expr = func.jsonb_set(
-                                    ctx_expr,
-                                    array(["project_subagent_state"]),
-                                    literal(turn["project_conditional_state"], type_=JSONB),
-                                    True,
+                            if (turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None or turn.get("grill_state") is not None):
+                                ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
+                                if turn.get("project_conditional_state") is not None:
+                                    ctx_expr = func.jsonb_set(ctx_expr, array(["project_subagent_state"]), literal(turn["project_conditional_state"], type_=JSONB), True)
+                                if turn.get("grill_state") is not None:
+                                    ctx_expr = func.jsonb_set(ctx_expr, array(["grill_state"]), literal(turn["grill_state"], type_=JSONB), True)
+                                c2_upd = turn.get("c2_context_updates")
+                                if c2_upd is not None:
+                                    c2_facts, c2_summary = c2_upd
+                                    if c2_facts:
+                                        ctx_expr = func.jsonb_set(ctx_expr, array(["pinned_facts"]), literal(c2_facts, type_=JSONB), True)
+                                    if c2_summary is not None:
+                                        ctx_expr = func.jsonb_set(ctx_expr, array(["rolling_summary"]), literal(c2_summary, type_=JSONB), True)
+                                await proj_session.execute(update(StudySession).where(StudySession.id == turn["row"].id).values(context=ctx_expr))
+                            if turn.get("retired_habit_notices"):
+                                await ack_retired_habit_notices(
+                                    proj_session, turn["row"].workspace_id, [int(n["memory_id"]) for n in turn["retired_habit_notices"] if n.get("memory_id")],
                                 )
-                            if turn.get("grill_state") is not None:
-                                ctx_expr = func.jsonb_set(
-                                    ctx_expr,
-                                    array(["grill_state"]),
-                                    literal(turn["grill_state"], type_=JSONB),
-                                    True,
-                                )
-                            c2_upd = turn.get("c2_context_updates")
-                            if c2_upd is not None:
-                                c2_facts, c2_summary = c2_upd
-                                if c2_facts:
-                                    ctx_expr = func.jsonb_set(
-                                        ctx_expr,
-                                        array(["pinned_facts"]),
-                                        literal(c2_facts, type_=JSONB),
-                                        True,
-                                    )
-                                if c2_summary is not None:
-                                    ctx_expr = func.jsonb_set(
-                                        ctx_expr,
-                                        array(["rolling_summary"]),
-                                        literal(c2_summary, type_=JSONB),
-                                        True,
-                                    )
-                            await proj_session.execute(
-                                update(StudySession)
-                                .where(StudySession.id == turn["row"].id)
-                                .values(context=ctx_expr)
-                            )
                             await proj_session.commit()
                     except Exception as proj_exc:
                         logging.getLogger(__name__).warning(

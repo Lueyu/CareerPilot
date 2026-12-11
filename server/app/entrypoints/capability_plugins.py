@@ -64,4 +64,11 @@ def bootstrap_all_plugins(
     for plugin in get_tier_a_plugins():
         if not reg.has_plugin(plugin.id):
             reg.register_plugin(plugin)
+    from app.ai.memory.long_term import ensure_dreaming_hitl_committer
+    from app.domains.project.debrief_workflow import register_debrief_runtime_hooks
+    from app.domains.study.voice_mock_workflow import register_voice_mock_runtime_hooks
+
+    ensure_dreaming_hitl_committer()
+    register_debrief_runtime_hooks()
+    register_voice_mock_runtime_hooks()
     return reg

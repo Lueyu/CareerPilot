@@ -27,6 +27,7 @@ class ProfileDefaults:
     invite_code_optional: bool
     demo_readonly: bool
     dreaming_default_enabled: bool
+    dreaming_requires_byok: bool
     device_relay_repo_daily_limit: int | None
 
     @property
@@ -46,6 +47,7 @@ _CLOUD_DEFAULTS = ProfileDefaults(
     invite_code_optional=True,
     demo_readonly=True,
     dreaming_default_enabled=False,
+    dreaming_requires_byok=True,
     device_relay_repo_daily_limit=1,
 )
 
@@ -59,6 +61,7 @@ _SELF_HOSTED_DEFAULTS = ProfileDefaults(
     invite_code_optional=True,
     demo_readonly=True,
     dreaming_default_enabled=True,
+    dreaming_requires_byok=False,
     device_relay_repo_daily_limit=None,
 )
 

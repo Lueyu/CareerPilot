@@ -19,9 +19,11 @@ from app.models.study_chat import StudyMessage, StudySession
 async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
     if (
         turn.get("authored_agent_md_to_pin") is None
+        and turn.get("pinned_profile_card_to_save") is None
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
         and turn.get("pinned_pack_id_to_save") is None
+        and turn.get("auto_retake_cards_count_next") is None
     ):
         return
     from sqlalchemy import text as sql_text
@@ -30,6 +32,8 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
     pin_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
     if turn.get("authored_agent_md_to_pin") is not None:
         pin_expr = func.jsonb_set(pin_expr, array(["authored_agent_md"]), literal(turn["authored_agent_md_to_pin"], type_=JSONB), True)
+    if turn.get("pinned_profile_card_to_save") is not None:
+        pin_expr = func.jsonb_set(pin_expr, array(["pinned_profile_card"]), literal(turn["pinned_profile_card_to_save"], type_=JSONB), True)
     if turn.get("pinned_prompt_action_to_save") is not None:
         pin_expr = func.jsonb_set(pin_expr, array(["pinned_prompt_action"]), literal(turn["pinned_prompt_action_to_save"], type_=JSONB), True)
     if turn.get("pinned_pack_id_to_save") is not None:
@@ -38,6 +42,8 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
         p_flags, p_fp = turn["toolset_pins_to_save"]
         pin_expr = func.jsonb_set(pin_expr, array(["toolset_pinned_flags"]), literal(p_flags, type_=JSONB), True)
         pin_expr = func.jsonb_set(pin_expr, array(["toolset_fingerprint"]), literal(p_fp, type_=JSONB), True)
+    if turn.get("auto_retake_cards_count_next") is not None:
+        pin_expr = func.jsonb_set(pin_expr, array(["auto_retake_cards_count"]), literal(int(turn["auto_retake_cards_count_next"]), type_=JSONB), True)
     await session.execute(update(StudySession).where(StudySession.id == turn["row"].id).values(context=pin_expr))
 
 
@@ -45,9 +51,11 @@ async def persist_session_prefix_pins(pkg: Any, turn: dict[str, Any]) -> None:
     """Persist session-level byte-stable prompt/toolset pins cleanly when post-turn hook is skipped."""
     if (
         turn.get("authored_agent_md_to_pin") is None
+        and turn.get("pinned_profile_card_to_save") is None
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
         and turn.get("pinned_pack_id_to_save") is None
+        and turn.get("auto_retake_cards_count_next") is None
     ):
         return
     try:
@@ -82,9 +90,11 @@ async def run_post_turn_memory_consolidation(
             )
         pinned_dirty = (
             turn.get("authored_agent_md_to_pin") is not None
+            or turn.get("pinned_profile_card_to_save") is not None
             or turn.get("toolset_pins_to_save") is not None
             or turn.get("pinned_prompt_action_to_save") is not None
             or turn.get("pinned_pack_id_to_save") is not None
+            or turn.get("auto_retake_cards_count_next") is not None
         )
         clean_text = (effective_user_text or "").strip()
         needs_memory_consolidation = (

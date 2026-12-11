@@ -77,6 +77,7 @@ class AgentToolContext:
     settings_values: Mapping[str, Any] = field(default_factory=dict)
     has_ephemeral_code_upload: bool = False
     web_search_enabled: bool = False
+    mcp_scopes: frozenset[str] | None = None
 
 
 class StrictToolArgs(BaseModel):

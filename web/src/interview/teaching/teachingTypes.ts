@@ -224,6 +224,33 @@ export interface MindmapBlock extends BaseTeachingBlock {
   branches: MindmapBranch[];
 }
 
+export interface CoachRetakeCardBlock extends BaseTeachingBlock {
+  type: "coach_retake_card";
+  content_points: string[];
+  script_90s?: string | null;
+  evidence_anchors?: string[];
+  delivery_issue?: {
+    habit_id: string;
+    user_quote: string;
+    coach_tip: string;
+    dismiss_action?: string;
+    memory_id?: number;
+  } | null;
+  covered_mode_available?: boolean;
+  force_retake?: boolean;
+}
+
+export interface JdBattlegroundCardBlock extends BaseTeachingBlock {
+  type: "jd_battleground_card";
+  jd_id?: number;
+  jd_title?: string;
+  company?: string;
+  duration_minutes?: 15 | 30 | 45;
+  green_home: Array<{ requirement: string; evidence?: string; reason?: string }>;
+  yellow_defense: Array<{ requirement: string; evidence?: string; reason?: string }>;
+  red_danger: Array<{ requirement: string; evidence?: string; reason?: string }>;
+}
+
 export type TeachingBlock =
   | AnalogyCardBlock
   | DiagramBlock
@@ -236,7 +263,9 @@ export type TeachingBlock =
   | MicroCheckBlock
   | InterviewPlaybookBlock
   | FormulaBreakdownBlock
-  | MindmapBlock;
+  | MindmapBlock
+  | CoachRetakeCardBlock
+  | JdBattlegroundCardBlock;
 
 export function inferBlockLayout(block: TeachingBlock): BlockLayout {
   if (block.layout === "compact" || block.layout === "wide") return block.layout;
@@ -272,6 +301,9 @@ export function inferBlockLayout(block: TeachingBlock): BlockLayout {
         : "wide";
     case "formula_breakdown":
       return block.terms.length <= 3 ? "compact" : "wide";
+    case "coach_retake_card":
+    case "jd_battleground_card":
+      return "wide";
   }
 }
 
@@ -377,6 +409,20 @@ export function blockCategoryMeta(
         shortLabel: copy("思维导图", "Mindmap"),
         badgeLabel: copy("概念导图", "Mindmap"),
         tone: "teal",
+      };
+    case "coach_retake_card":
+      return {
+        icon: "target",
+        shortLabel: copy("改口重练", "Retake"),
+        badgeLabel: copy("表达改口重练", "Coach Retake"),
+        tone: "teal",
+      };
+    case "jd_battleground_card":
+      return {
+        icon: "layers",
+        shortLabel: copy("JD 战况图", "Battleground"),
+        badgeLabel: copy("在投 JD 战况图", "JD Battleground"),
+        tone: "rose",
       };
   }
 }
