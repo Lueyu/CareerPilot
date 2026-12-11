@@ -16,7 +16,11 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
   const [preference, update] = useState<ThemePreference>(() => {
     try {
       const stored = globalThis.localStorage?.getItem(key);
-      return stored === "light" || stored === "dark" ? stored : "system";
+      if (stored === "light" || stored === "dark") return stored;
+      const v3 = globalThis.localStorage?.getItem("ib-theme-v3");
+      if (v3 === "day") return "light";
+      if (v3 === "night") return "dark";
+      return "system";
     } catch {
       return "system";
     }
@@ -51,6 +55,7 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
     const previous = root.dataset.theme;
     const theme = dark ? "dark" : "light";
     root.dataset.theme = theme;
+    root.dataset.ibTheme = dark ? "night" : "day";
     if (root.style) {
       root.style.colorScheme = theme;
       root.style.backgroundColor = "";
@@ -64,6 +69,9 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
   function setPreference(value: ThemePreference) {
     try {
       globalThis.localStorage?.setItem(key, value);
+      if (value === "light" || value === "dark") {
+        globalThis.localStorage?.setItem("ib-theme-v3", value === "dark" ? "night" : "day");
+      }
     } catch {
       /* ignore storage errors */
     }

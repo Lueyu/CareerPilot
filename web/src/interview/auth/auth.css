@@ -1,8 +1,49 @@
-/* InterviewBuddy v4.7 Auth & Login System — Apple Liquid Glass x Precision Instrument
- * Strictly consumes --cp-* dual-theme tokens from interview/styles/tokens-v4.css
+/* InterviewBuddy v3 Auth & Login System — Warm Xuan-Paper & Pine-Soot Editorial Craft
+ * Aligned 1:1 with Figma Screen 06B while preserving all form/step invariants.
  */
 
 .cp-auth-root {
+  --cp-font-serif: "Noto Serif SC", "Newsreader", "Source Han Serif SC", "Songti SC", Georgia, serif;
+  --cp-bg-canvas: #F6F3EC;
+  --cp-bg-canvas-glow: none;
+  --cp-surface-card: #FFFEFA;
+  --cp-bg-surface: #FAF8F3;
+  --cp-bg-elevated: #FFFEFA;
+  --cp-bg-subtle: #EAE4D7;
+  --cp-bg-well: #EFECE3;
+  --cp-surface-recessed: #EFECE3;
+  --cp-surface-active: #FFFEFA;
+  --cp-text-primary: #1C1A17;
+  --cp-prose-body: #1C1A17;
+  --cp-text-secondary: #57524A;
+  --cp-text-muted: #787166;
+  --cp-text-placeholder: #787166;
+  --cp-text-on-accent: #FFFEFA;
+  --cp-border-subtle: rgba(28, 26, 23, 0.08);
+  --cp-border-default: #DDD7C8;
+  --cp-border-strong: #C5BDA9;
+  --cp-border-control: #CFC7B5;
+  --cp-border-control-hover: #1C1A17;
+  --cp-border-active: #2A5568;
+  --cp-focus-ring: #2A5568;
+  --cp-accent-solid: #1C1A17;
+  --cp-accent-hover: #2E2B26;
+  --cp-accent-gradient: linear-gradient(180deg, #1C1A17 0%, #1C1A17 100%);
+  --cp-accent-text: #2A5568;
+  --cp-accent-tint: #E6EFF2;
+  --cp-accent-border: rgba(42, 85, 104, 0.26);
+  --cp-status-pass-fg: #216E4E;
+  --cp-status-pass-bg: #E6F2EC;
+  --cp-status-partial-fg: #8A5A19;
+  --cp-status-partial-bg: #F6ECD8;
+  --cp-status-gap-fg: #A8382B;
+  --cp-status-gap-bg: #F7EAE7;
+  --cp-status-unknown-fg: #57524A;
+  --cp-status-unknown-bg: #EFECE3;
+  --cp-shadow-ceramic: 0 18px 40px -16px rgba(28, 24, 18, 0.14), 0 2px 8px rgba(28, 24, 18, 0.04);
+  --cp-shadow-primary-btn: 0 2px 6px rgba(28, 24, 18, 0.18);
+  --cp-rim-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
   position: relative;
   min-height: 100dvh;
   width: 100%;
@@ -14,6 +55,49 @@
   scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-auth-root,
+:root[data-ib-theme="night"] .cp-auth-root {
+  --cp-bg-canvas: #141311;
+  --cp-bg-canvas-glow: none;
+  --cp-surface-card: #201E1A;
+  --cp-bg-surface: #181714;
+  --cp-bg-elevated: #201E1A;
+  --cp-bg-subtle: #292620;
+  --cp-bg-well: #181714;
+  --cp-surface-recessed: #292620;
+  --cp-surface-active: #201E1A;
+  --cp-text-primary: #F2EFE9;
+  --cp-prose-body: #F2EFE9;
+  --cp-text-secondary: #BAB3A7;
+  --cp-text-muted: #878074;
+  --cp-text-placeholder: #878074;
+  --cp-text-on-accent: #141311;
+  --cp-border-subtle: rgba(242, 239, 233, 0.08);
+  --cp-border-default: #35312A;
+  --cp-border-strong: #4A443A;
+  --cp-border-control: #4A443A;
+  --cp-border-control-hover: #F2EFE9;
+  --cp-border-active: #7AB0C7;
+  --cp-focus-ring: #7AB0C7;
+  --cp-accent-solid: #F2EFE9;
+  --cp-accent-hover: #E2DDD3;
+  --cp-accent-gradient: linear-gradient(180deg, #F2EFE9 0%, #F2EFE9 100%);
+  --cp-accent-text: #7AB0C7;
+  --cp-accent-tint: #1C2B33;
+  --cp-accent-border: rgba(122, 176, 199, 0.28);
+  --cp-status-pass-fg: #5EC295;
+  --cp-status-pass-bg: #172E24;
+  --cp-status-partial-fg: #E5B96E;
+  --cp-status-partial-bg: #302617;
+  --cp-status-gap-fg: #E47C70;
+  --cp-status-gap-bg: #361F1C;
+  --cp-status-unknown-fg: #BAB3A7;
+  --cp-status-unknown-bg: #292620;
+  --cp-shadow-ceramic: 0 24px 52px -14px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.34);
+  --cp-shadow-primary-btn: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --cp-rim-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 @media (min-width: 1121px) and (min-height: 600px) {
@@ -38,6 +122,7 @@
   .cp-auth-panel {
     height: 100%;
     min-height: 0;
+    overflow-y: auto;
   }
 }
 
@@ -1872,6 +1957,99 @@
   .cp-auth-recovery-actions {
     grid-template-columns: 1fr;
   }
+}
+
+/* ==================== EDITORIAL PAPER & INK OVERRIDES (FIGMA 06B) ==================== */
+.cp-auth-root .cp-auth-hero-copy h1,
+.cp-auth-root .cp-auth-card-head h2 {
+  font-family: var(--cp-font-serif);
+  font-weight: 500;
+  letter-spacing: -0.018em;
+}
+
+.cp-auth-root .cp-auth-card,
+.cp-auth-root .cp-auth-instrument-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 16px;
+}
+
+.cp-auth-brand-sub {
+  font-family: var(--cp-font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.05em;
+  color: var(--cp-text-muted);
+}
+
+.cp-auth-nav-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cp-auth-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.32rem 0.7rem;
+  border-radius: 7px;
+  border: 1px solid var(--cp-border-default);
+  background-color: var(--cp-surface-card);
+  color: var(--cp-text-secondary);
+  font-size: var(--cp-font-size-xs);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--cp-dur-fast) var(--cp-ease-out), color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-auth-nav-link:hover {
+  border-color: var(--cp-text-primary);
+  color: var(--cp-text-primary);
+}
+
+.cp-auth-edge-pairing-card {
+  padding: 0.95rem 1.1rem;
+  border-radius: 14px;
+  background-color: var(--cp-surface-card);
+  border: 1px solid var(--cp-border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.cp-auth-edge-pairing-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cp-auth-edge-pairing-title {
+  font-family: var(--cp-font-serif);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+}
+
+.cp-auth-edge-seal-pill {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background-color: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+  font-family: var(--cp-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.cp-auth-edge-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--cp-text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

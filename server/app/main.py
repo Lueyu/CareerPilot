@@ -311,11 +311,17 @@ if static_dir:
     _static_files = StaticFiles(directory=_static_root, check_dir=False)
     _has_assets = (_static_root / "assets").is_dir()
 
+    _SPA_PUBLIC_EXACT = {"", "welcome", "docs", "login", "register"}
+
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa_fallback(request: Request, full_path: str):
-        namespace = full_path.partition("/")[0]
+        normalized = full_path.strip("/")
+        namespace = normalized.partition("/")[0]
         if namespace == "api":
             raise HTTPException(status_code=404, detail="Not Found")
+
+        if normalized in _SPA_PUBLIC_EXACT or normalized.startswith("docs/"):
+            return await _static_files.get_response("index.html", request.scope)
 
         try:
             return await _static_files.get_response(full_path, request.scope)

@@ -37,6 +37,9 @@ type Theme = 'light' | 'dark';
 
 export function currentTheme(): Theme {
   try {
+    const v3 = localStorage.getItem('ib-theme-v3');
+    if (v3 === 'day') return 'light';
+    if (v3 === 'night') return 'dark';
     const key = workspaceStorageKey('cp-theme');
     const saved = localStorage.getItem(key) ?? (key !== 'cp-theme' ? localStorage.getItem('cp-theme') : null);
     if (saved === 'light' || saved === 'dark') return saved;
@@ -50,7 +53,7 @@ export function currentTheme(): Theme {
   } catch {
     // Theme remains usable when storage is unavailable.
   }
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  return document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
 }
 
 export interface TopbarActions {

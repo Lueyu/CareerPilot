@@ -50,10 +50,12 @@ export function beginLocalSession(slug: string, token: string) {
   if (token) {
     globalThis.sessionStorage?.setItem?.('cp-login-token', token);
     globalThis.sessionStorage?.setItem?.('cp-login-account', 'pat');
+    globalThis.localStorage?.setItem?.('ib-has-session-v3', '1');
     browserAccount = 'pat';
   } else {
     globalThis.sessionStorage?.removeItem?.('cp-login-token');
     globalThis.sessionStorage?.removeItem?.('cp-login-account');
+    globalThis.localStorage?.removeItem?.('ib-has-session-v3');
     browserAccount = undefined;
   }
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
@@ -67,6 +69,7 @@ export function beginCookieWorkspace(slug: string, accountId?: number | string |
   globalThis.sessionStorage?.removeItem?.('cp-login-token');
   globalThis.sessionStorage?.setItem?.('cp-login-account', acct);
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
+  globalThis.localStorage?.setItem?.('ib-has-session-v3', '1');
   browserWorkspace = slug;
   browserAccount = acct;
   notifySessionChanged();
@@ -77,6 +80,7 @@ export function clearLocalSession() {
   globalThis.sessionStorage?.removeItem?.('cp-login-token');
   globalThis.sessionStorage?.removeItem?.('cp-login-account');
   globalThis.localStorage?.removeItem?.('cp-workspace');
+  globalThis.localStorage?.removeItem?.('ib-has-session-v3');
   browserWorkspace = undefined;
   browserAccount = undefined;
   notifySessionChanged();

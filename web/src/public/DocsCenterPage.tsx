@@ -1,0 +1,338 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useLocale } from '../i18n';
+import { DOC_GUIDES, searchDocsCatalog, type DocGuide, type LocalizedText } from './docsContent';
+import { EdgeCloudArchDiagram, SearchIcon } from './EditorialArtwork';
+import { OsCommandTerminal, PublicNavbar } from './PublicChrome';
+import { useEditorialTheme } from './editorialTheme';
+import './public.css';
+
+export default function DocsCenterPage() {
+  const { slug } = useParams<{ slug?: string }>();
+  const navigate = useNavigate();
+  const locale = useLocale();
+  const english = locale === 'en';
+  const [theme] = useEditorialTheme();
+
+  const pick = (item: LocalizedText) => (english ? item.en : item.zh);
+  const text = (zh: string, en: string) => (english ? en : zh);
+
+  const activeGuide: DocGuide = useMemo(() => {
+    return DOC_GUIDES.find((g) => g.slug === slug) ?? DOC_GUIDES[0];
+  }, [slug]);
+
+  const currentIdx = DOC_GUIDES.findIndex((g) => g.slug === activeGuide.slug);
+  const prevGuide = currentIdx > 0 ? DOC_GUIDES[currentIdx - 1] : null;
+  const nextGuide = currentIdx >= 0 && currentIdx < DOC_GUIDES.length - 1 ? DOC_GUIDES[currentIdx + 1] : null;
+
+  // Cmd/Ctrl+K Instant Search Modal
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [selectedHitIdx, setSelectedHitIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const hits = useMemo(() => searchDocsCatalog(query, english), [query, english]);
+
+  useEffect(() => {
+    setSelectedHitIdx(0);
+  }, [query, searchOpen]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+        return;
+      }
+      if (event.key === 'Escape' && searchOpen) {
+        event.preventDefault();
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [searchOpen]);
+
+  const selectSearchHit = (index: number) => {
+    const hit = hits[index];
+    if (!hit) return;
+    setSearchOpen(false);
+    setQuery('');
+    navigate(`/docs/${hit.slug}#${hit.sectionId}`);
+  };
+
+  const handleModalKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setSelectedHitIdx((prev) => (hits.length ? (prev + 1) % hits.length : 0));
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setSelectedHitIdx((prev) => (hits.length ? (prev - 1 + hits.length) % hits.length : 0));
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      selectSearchHit(selectedHitIdx);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setSearchOpen(false);
+    }
+  };
+
+  return (
+    <div className="ib-ed-root" data-ib-theme={theme} data-testid="ib-docs-center">
+      <div className="ib-ed-grain" aria-hidden="true" />
+      <PublicNavbar activeSection="docs" onOpenDocSearch={() => setSearchOpen(true)} />
+
+      <div className="ib-docs-shell">
+        {/* Left Column: 240px Sticky Documentation Guide Sidebar */}
+        <aside className="ib-docs-sidebar" aria-label={text('工程文档目录', 'Documentation guides')}>
+          <div className="ib-docs-sidebar-group-title">
+            {text('InterviewBuddy v3 手册', 'InterviewBuddy v3 Manual')}
+          </div>
+          {DOC_GUIDES.map((guide) => {
+            const active = guide.slug === activeGuide.slug;
+            return (
+              <Link
+                key={guide.slug}
+                to={`/docs/${guide.slug}`}
+                data-testid={`ib-docs-nav-${guide.slug}`}
+                className={`ib-docs-nav-item ${active ? 'is-active' : ''}`}
+              >
+                <span className="ib-docs-nav-num">CHAPTER {guide.order}</span>
+                <span>{pick(guide.shortTitle)}</span>
+              </Link>
+            );
+          })}
+
+          <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-hairline)' }}>
+            <Link to="/welcome" className="ib-docs-toc-link">
+              {text('← 返回产品首页', '← Back to Product Home')}
+            </Link>
+          </div>
+        </aside>
+
+        {/* Center Column: Prose + Mobile Chapter Rail */}
+        <main className="ib-docs-article">
+          {/* Mobile / Tablet Compact Chapter Switcher + Search Pill */}
+          <div className="ib-docs-mobile-bar">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span className="ib-ed-bento-kicker">
+                /docs/{activeGuide.slug}
+              </span>
+              <button
+                type="button"
+                className="ib-ed-locale-btn"
+                onClick={() => setSearchOpen(true)}
+              >
+                <SearchIcon size={12} />
+                <span>{text('搜索文档 Ctrl+K', 'Search Ctrl+K')}</span>
+              </button>
+            </div>
+            <div className="ib-docs-mobile-pills">
+              {DOC_GUIDES.map((guide) => (
+                <Link
+                  key={guide.slug}
+                  to={`/docs/${guide.slug}`}
+                  className={`ib-ed-scrub-pill ${guide.slug === activeGuide.slug ? 'is-active' : ''}`}
+                  style={{ textDecoration: 'none' }}
+                >
+                  {guide.order} · {pick(guide.shortTitle)}
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div className="ib-ed-bento-kicker">
+            ENGINEERING GUIDE {activeGuide.order} · /docs/{activeGuide.slug}
+          </div>
+          <h1>{pick(activeGuide.title)}</h1>
+          <p className="ib-docs-lead">{pick(activeGuide.lead)}</p>
+
+          {activeGuide.sections.map((sec) => (
+            <section key={sec.id} id={sec.id} className="ib-docs-section">
+              <h2>{pick(sec.heading)}</h2>
+              {sec.paragraphs.map((p, idx) => (
+                <p key={idx}>{pick(p)}</p>
+              ))}
+
+              {sec.diagram === 'edge-cloud-arch' && <EdgeCloudArchDiagram english={english} />}
+
+              {sec.bullets && (
+                <ul className="ib-docs-bullets">
+                  {sec.bullets.map((b, idx) => (
+                    <li key={idx}>{pick(b)}</li>
+                  ))}
+                </ul>
+              )}
+
+              {sec.table && (
+                <table className="ib-docs-table">
+                  <thead>
+                    <tr>
+                      {sec.table.headers.map((h, idx) => (
+                        <th key={idx}>{pick(h)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sec.table.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cell, cIdx) => (
+                          <td key={cIdx}>{pick(cell)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {sec.codeBlock && (
+                <div className="ib-ed-code-box" style={{ margin: '14px 0' }}>
+                  <div className="ib-ed-code-head">
+                    <span>{sec.codeBlock.label}</span>
+                  </div>
+                  <pre className="ib-ed-code-pre">
+                    <code>{sec.codeBlock.code}</code>
+                  </pre>
+                </div>
+              )}
+
+              {sec.command && (
+                <OsCommandTerminal
+                  testIdPrefix={`ib-doc-cmd-${sec.command.id}`}
+                  title={pick(sec.command.title)}
+                  powershell={sec.command.powershell}
+                  posix={sec.command.posix}
+                />
+              )}
+
+              {sec.callout && <div className="ib-docs-callout">{pick(sec.callout)}</div>}
+            </section>
+          ))}
+
+          {/* Chapter Pagination Footer */}
+          <nav
+            aria-label={text('上下章节切换', 'Chapter pagination')}
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              gap: '12px',
+              paddingTop: '20px',
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+          >
+            {prevGuide ? (
+              <Link to={`/docs/${prevGuide.slug}`} className="ib-ed-btn-ghost">
+                ← {prevGuide.order} · {pick(prevGuide.shortTitle)}
+              </Link>
+            ) : (
+              <Link to="/welcome" className="ib-ed-btn-ghost">
+                {text('← 返回产品首页', '← Product Home')}
+              </Link>
+            )}
+            {nextGuide ? (
+              <Link to={`/docs/${nextGuide.slug}`} className="ib-ed-btn-ghost">
+                {nextGuide.order} · {pick(nextGuide.shortTitle)} →
+              </Link>
+            ) : (
+              <Link to="/login" className="ib-ed-btn-primary">
+                {text('进入费曼伴学工作台 →', 'Enter Feynman Workspace →')}
+              </Link>
+            )}
+          </nav>
+        </main>
+
+        {/* Right Column: 220px Sticky On-This-Page TOC */}
+        <aside className="ib-docs-toc" aria-label={text('本页目录', 'On this page')}>
+          <div className="ib-docs-toc-title">{text('本页目录', 'On This Page')}</div>
+          <ul className="ib-docs-toc-list">
+            {activeGuide.sections.map((sec) => (
+              <li key={sec.id}>
+                <a href={`#${sec.id}`} className="ib-docs-toc-link">
+                  {pick(sec.heading)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      </div>
+
+      {/* 100% Opaque Cmd/Ctrl+K Instant Search Modal */}
+      {searchOpen && (
+        <div
+          className="ib-cmdk-scrim"
+          data-testid="ib-docs-cmdk-scrim"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSearchOpen(false);
+          }}
+        >
+          <div
+            className="ib-cmdk-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={text('检索工程文档', 'Search engineering docs')}
+            data-testid="ib-docs-cmdk-modal"
+            onKeyDown={handleModalKeyDown}
+          >
+            <div className="ib-cmdk-input-row">
+              <SearchIcon size={15} />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                data-testid="ib-docs-cmdk-input"
+                className="ib-cmdk-input"
+                placeholder={text(
+                  '搜索 CLI 命令、plugin.json、KV Cache、degraded_no_llm…',
+                  'Search CLI commands, plugin.json, KV Cache, degraded_no_llm…',
+                )}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button
+                type="button"
+                className="ib-cmdk-esc"
+                data-testid="ib-docs-cmdk-esc"
+                onClick={() => setSearchOpen(false)}
+              >
+                ESC
+              </button>
+            </div>
+
+            <div className="ib-cmdk-results" role="listbox" data-testid="ib-docs-cmdk-results">
+              {hits.length === 0 ? (
+                <div style={{ padding: '18px 14px', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  {text('未匹配到相关文档章节，请尝试其他关键词。', 'No matching guide sections found.')}
+                </div>
+              ) : (
+                hits.map((hit, idx) => (
+                  <button
+                    key={`${hit.slug}:${hit.sectionId}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === selectedHitIdx}
+                    data-testid={`ib-docs-cmdk-hit-${idx}`}
+                    className={`ib-cmdk-item ${idx === selectedHitIdx ? 'is-selected' : ''}`}
+                    onMouseEnter={() => setSelectedHitIdx(idx)}
+                    onClick={() => selectSearchHit(idx)}
+                  >
+                    <span className="ib-cmdk-item-title">
+                      {hit.guideTitle} → {hit.sectionHeading}
+                    </span>
+                    <span className="ib-cmdk-item-sub">{hit.snippet}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
