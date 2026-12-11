@@ -34,11 +34,11 @@ _STATUS_BY_COLOR: dict[str, str] = {
 class _DebriefItemAuditDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    qa_id: str = Field(min_length=1, max_length=32)
+    qa_id: str = Field(min_length=1, max_length=64)
     color: Literal["green", "yellow", "red"]
-    reason: str = Field(min_length=6, max_length=360)
-    cited_refs: list[str] = Field(default_factory=list, max_length=4)
-    script_90s: str = Field(default="", max_length=1400)
+    reason: str = Field(min_length=4, max_length=1600)
+    cited_refs: list[str] = Field(default_factory=list, max_length=16)
+    script_90s: str = Field(default="", max_length=3200)
 
 
 class _DebriefAuditEnvelope(BaseModel):

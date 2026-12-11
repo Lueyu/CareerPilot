@@ -43,47 +43,89 @@ $DefaultServer = '{origin}'
 $ServerUrl = if ($env:IB_SERVER_URL) {{ $env:IB_SERVER_URL.TrimEnd('/') }} else {{ $DefaultServer }}
 $IbHome = if ($env:IB_HOME) {{ $env:IB_HOME }} else {{ Join-Path $HOME '.interviewbuddy' }}
 $VenvDir = Join-Path $IbHome 'venv'
-$BinDir = Join-Path $HOME '.local\\bin'
+$BinDir = if ($env:IB_BIN_DIR) {{ $env:IB_BIN_DIR }} else {{ Join-Path $HOME '.local\\bin' }}
 
 New-Item -ItemType Directory -Force -Path $IbHome | Out-Null
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
 $PythonExe = $null
+$PrevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 if (Get-Command py -ErrorAction SilentlyContinue) {{
-    & py -3.12 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" 2>$null
+    & py -3.12 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" *> $null
     if ($LASTEXITCODE -eq 0) {{
         $PythonExe = 'py'
         $PythonArgs = @('-3.12')
     }}
 }}
 if (-not $PythonExe -and (Get-Command python -ErrorAction SilentlyContinue)) {{
-    & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" 2>$null
+    & python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" *> $null
     if ($LASTEXITCODE -eq 0) {{
         $PythonExe = 'python'
         $PythonArgs = @()
     }}
 }}
+$ErrorActionPreference = $PrevEap
 if (-not $PythonExe) {{
     throw 'Python 3.12+ is required to install interviewbuddy-cli. Install Python 3.12 from https://www.python.org/downloads/'
 }}
 
+$BasePythonPath = (& $PythonExe @PythonArgs -c "import sys; print(sys.executable)").Trim()
 $VenvPython = Join-Path $VenvDir 'Scripts\\python.exe'
+$UsedSystemSiteFallback = $false
 if (-not (Test-Path $VenvPython)) {{
-    & $PythonExe @PythonArgs -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0) {{
-        throw 'Failed to create isolated InterviewBuddy virtual environment.'
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $PythonExe @PythonArgs -m venv $VenvDir *> $null
+    $VenvExit = $LASTEXITCODE
+    $ErrorActionPreference = $PrevEap
+    if ($VenvExit -ne 0) {{
+        if (Test-Path $VenvDir) {{ Remove-Item -Recurse -Force $VenvDir }}
+        & $PythonExe @PythonArgs -m venv --without-pip --system-site-packages $VenvDir
+        if ($LASTEXITCODE -ne 0) {{
+            throw 'Failed to create isolated InterviewBuddy virtual environment.'
+        }}
+        $UsedSystemSiteFallback = $true
     }}
 }}
 
 $PackageSpec = if ($env:IB_CLI_PACKAGE_SPEC) {{ $env:IB_CLI_PACKAGE_SPEC }} else {{ 'interviewbuddy-cli' }}
-& $VenvPython -m pip install --disable-pip-version-check --upgrade $PackageSpec
-if ($LASTEXITCODE -ne 0) {{
-    throw "Failed to install package: $PackageSpec"
+$PipInstalled = $false
+$PrevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $VenvPython -c "import ssl, ctypes" *> $null
+$VenvDllOk = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $PrevEap
+
+if ($VenvDllOk) {{
+    $PipArgs = @('-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade')
+    if ($env:IB_PIP_FIND_LINKS) {{
+        $PipArgs += @('--find-links', $env:IB_PIP_FIND_LINKS)
+    }}
+    if ($env:IB_CLI_CODEKIT_SPEC) {{
+        $PipArgs += @($env:IB_CLI_CODEKIT_SPEC)
+    }}
+    $PipArgs += @($PackageSpec)
+    & $VenvPython @PipArgs
+    if ($LASTEXITCODE -eq 0) {{
+        $PipInstalled = $true
+    }}
 }}
 
 $TargetExe = Join-Path $VenvDir 'Scripts\\interviewbuddy.exe'
 $ShimCmd = Join-Path $BinDir 'interviewbuddy.cmd'
-$ShimBody = "@echo off`r`n`"$TargetExe`" %*`r`n"
+if ($PipInstalled -and (Test-Path $TargetExe)) {{
+    $ShimBody = "@echo off`r`n`"$TargetExe`" %*`r`n"
+}} elseif (Test-Path $PackageSpec) {{
+    $PyPaths = @((Resolve-Path $PackageSpec).Path)
+    if ($env:IB_CLI_CODEKIT_SPEC -and (Test-Path $env:IB_CLI_CODEKIT_SPEC)) {{
+        $PyPaths += @((Resolve-Path $env:IB_CLI_CODEKIT_SPEC).Path)
+    }}
+    $JoinedPyPath = ($PyPaths -join ';')
+    $ShimBody = "@echo off`r`nset `"PYTHONPATH=$JoinedPyPath;%PYTHONPATH%`"`r`n`"$BasePythonPath`" -m interviewbuddy_cli.main %*`r`n"
+}} else {{
+    throw "Failed to install package: $PackageSpec"
+}}
 Set-Content -LiteralPath $ShimCmd -Value $ShimBody -Encoding Ascii
 
 $PathEntries = ($env:PATH -split ';') | Where-Object {{ $_ -ne '' }}
@@ -94,11 +136,11 @@ if ($PathEntries -notcontains $BinDir) {{
 Write-Host "[InterviewBuddy] Installed CLI shim -> $ShimCmd (server: $ServerUrl)" -ForegroundColor Green
 
 if ($env:IB_PAIR_CODE) {{
-    & $TargetExe pair $env:IB_PAIR_CODE --server $ServerUrl
+    & $ShimCmd pair $env:IB_PAIR_CODE --server $ServerUrl
     if ($LASTEXITCODE -ne 0) {{
         throw 'Device pairing failed.'
     }}
-    & $TargetExe daemon start
+    & $ShimCmd daemon start
     if ($LASTEXITCODE -ne 0) {{
         throw 'Failed to start InterviewBuddy Edge daemon.'
     }}

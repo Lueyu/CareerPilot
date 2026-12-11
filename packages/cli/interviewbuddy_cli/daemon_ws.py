@@ -622,13 +622,13 @@ class EdgeDaemonWsClient:
         end_line = int(params.get("end_line") or (start_line + 59))
         if symbol and target_file is None:
             idx = self._get_or_build_repo_index(repo_root)
-            hits = idx.find_definitions(symbol, limit=5)
+            hits = idx.find_definitions(symbol, limit=5) or idx.search(symbol, limit=5)
             if not hits:
                 return {"_rpc_error": True, "error_code": "SYMBOL_NOT_FOUND", "message": f"Symbol not found: {symbol!r}"}
             best = hits[0]
             rel_path = str(best["path"])
             target_file = (repo_root / rel_path).resolve()
-            start_line = int(best.get("line_start") or 1)
+            start_line = max(1, int(best.get("line_start") or best.get("line") or 1))
             end_line = int(best.get("line_end") or (start_line + 40))
 
         if target_file is None or not target_file.is_file():

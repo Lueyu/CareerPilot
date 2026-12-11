@@ -22,17 +22,17 @@ from app.models import JdSource, MemoryItem, ProjectCard, Skill, SkillState
 class _JdZoneClassificationDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    requirement_index: int = Field(ge=0, le=20)
+    requirement_index: int = Field(ge=0, le=32)
     zone: Literal["green_home", "yellow_defense", "red_danger"]
-    cited_evidence_refs: list[str] = Field(default_factory=list, max_length=4)
-    evidence_summary: str = Field(default="", max_length=220)
-    defense_talking_point: str = Field(min_length=6, max_length=240)
+    cited_evidence_refs: list[str] = Field(default_factory=list, max_length=16)
+    evidence_summary: str = Field(default="", max_length=1200)
+    defense_talking_point: str = Field(min_length=4, max_length=1200)
 
 
 class _JdBattlegroundEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    classifications: list[_JdZoneClassificationDraft] = Field(min_length=1, max_length=16)
+    classifications: list[_JdZoneClassificationDraft] = Field(min_length=1, max_length=32)
 
 
 def _tokenize(text: str) -> set[str]:

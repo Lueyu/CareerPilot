@@ -286,7 +286,16 @@ class EdgeWsHub:
 
         default_ms = 90_000 if method == "deep_research" else 5_000 if method in ("git_forensics", "call_local_plugin") else 2_000
         eff_ms = int(timeout_ms) if timeout_ms is not None else default_ms
-        if conn.policy_mode == "ask" or payload_params.get("approval_tier") == "ask":
+        plugin_ov = (
+            self._plugin_overrides.get((conn.device_id, str(payload_params.get("plugin_id") or "").strip()))
+            if method == "call_local_plugin"
+            else None
+        )
+        if (
+            conn.policy_mode == "ask"
+            or payload_params.get("approval_tier") == "ask"
+            or (plugin_ov is not None and plugin_ov.get("approval_tier") == "ask")
+        ):
             eff_ms = max(eff_ms, (ASK_APPROVAL_TTL_SECONDS + 5) * 1000)
 
         request_id = f"rpc_{uuid4().hex[:16]}"

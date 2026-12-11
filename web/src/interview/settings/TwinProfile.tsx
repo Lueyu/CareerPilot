@@ -32,12 +32,22 @@ export interface TwinHabitItem {
   opportunity_streak_clean?: number;
 }
 
+export interface TwinSpokenNarrativeTier {
+  duration_minutes?: number;
+  script?: string;
+  bullet_outline?: string[];
+  evidence_refs?: string[];
+}
+
 export interface TwinSpokenNarratives {
   project_id?: number | string;
   project_name?: string;
   pitch_1m?: string;
   narrative_3m?: string;
   deep_dive_10m?: string;
+  one_min?: TwinSpokenNarrativeTier;
+  three_min?: TwinSpokenNarrativeTier;
+  ten_min?: TwinSpokenNarrativeTier;
   evidence_refs?: string[];
   generation_mode?: string | null;
   degraded?: boolean | null;
@@ -297,7 +307,20 @@ export function TwinProfile({
   }
 
   const effectiveNarratives: TwinSpokenNarratives = useMemo(() => {
-    if (narratives) return narratives;
+    if (narratives) {
+      return {
+        ...narratives,
+        pitch_1m: narratives.pitch_1m || narratives.one_min?.script || "",
+        narrative_3m: narratives.narrative_3m || narratives.three_min?.script || "",
+        deep_dive_10m: narratives.deep_dive_10m || narratives.ten_min?.script || "",
+        evidence_refs:
+          narratives.evidence_refs ||
+          narratives.one_min?.evidence_refs ||
+          narratives.three_min?.evidence_refs ||
+          narratives.ten_min?.evidence_refs ||
+          [],
+      };
+    }
     const firstChip = profile?.blocks?.project_chips?.[0];
     return {
       project_name: firstChip

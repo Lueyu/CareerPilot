@@ -54,16 +54,16 @@ class CommutePodcastListArgs(BaseModel):
 class _CommuteDialogueTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    speaker: str = Field(min_length=1, max_length=32)
-    line: str = Field(min_length=6, max_length=1200)
+    speaker: str = Field(min_length=1, max_length=64)
+    line: str = Field(min_length=4, max_length=2400)
 
 
 class _CommutePodcastDraftEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    episode_title: str = Field(min_length=4, max_length=180)
-    turns: list[_CommuteDialogueTurn] = Field(min_length=3, max_length=16)
-    closing_interview_answer: str = Field(min_length=20, max_length=1500)
+    episode_title: str = Field(min_length=2, max_length=240)
+    turns: list[_CommuteDialogueTurn] = Field(min_length=2, max_length=28)
+    closing_interview_answer: str = Field(min_length=10, max_length=3200)
 
 
 def _ws_id(ctx: Any) -> int:
@@ -227,7 +227,7 @@ async def synthesize_commute_podcast_handler(
             session=session,
         )
         if res.ok and res.parsed is not None:
-            ep_title = res.parsed.episode_title.strip() or ep_title
+            ep_title = (res.parsed.episode_title.strip() or ep_title)[:180]
             lines = [f"{t.speaker.strip()}：{t.line.strip()}" for t in res.parsed.turns if t.line.strip()]
             lines.append(f"考场示范回答：{res.parsed.closing_interview_answer.strip()}")
             script_text = "\n\n".join(lines)

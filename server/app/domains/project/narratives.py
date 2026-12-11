@@ -25,9 +25,9 @@ from app.models import Project
 class _NarrativeTierDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    script: str = Field(min_length=16, max_length=3600)
-    bullet_outline: list[str] = Field(min_length=2, max_length=8)
-    evidence_refs: list[str] = Field(default_factory=list, max_length=12)
+    script: str = Field(min_length=12, max_length=8000)
+    bullet_outline: list[str] = Field(min_length=1, max_length=16)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=24)
 
 
 class _ProjectNarrativesEnvelope(BaseModel):
@@ -42,16 +42,16 @@ class _FollowupQuestionDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dimension: DimensionLiteral
-    question: str = Field(min_length=8, max_length=300)
-    evidence_anchors: list[str] = Field(default_factory=list, max_length=4)
-    expected_points: list[str] = Field(default_factory=list, max_length=4)
-    answer_outline: str = Field(default="", max_length=360)
+    question: str = Field(min_length=4, max_length=1000)
+    evidence_anchors: list[str] = Field(default_factory=list, max_length=16)
+    expected_points: list[str] = Field(default_factory=list, max_length=16)
+    answer_outline: str = Field(default="", max_length=2000)
 
 
 class _FollowupBank30Envelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    questions: list[_FollowupQuestionDraft] = Field(min_length=24, max_length=36)
+    questions: list[_FollowupQuestionDraft] = Field(min_length=15, max_length=45)
 
 
 def _first_texts(items: list[dict[str, str]], limit: int = 2) -> list[str]:
@@ -158,7 +158,8 @@ async def generate_project_narratives(
         prompt_messages(sys_prompt, serialize_bundle_for_prompt(bundle, gaps)),
         _ProjectNarrativesEnvelope,
         repair_shots=1,
-        max_tokens=4096,
+        max_tokens=6144,
+        timeout=150.0,
         span_name="project:narratives",
         session=session,
     )
@@ -343,7 +344,8 @@ async def generate_followup_bank_30(
         prompt_messages(sys_prompt, serialize_bundle_for_prompt(bundle, gaps)),
         _FollowupBank30Envelope,
         repair_shots=1,
-        max_tokens=6144,
+        max_tokens=10240,
+        timeout=180.0,
         span_name="project:followup_bank_30",
         session=session,
     )

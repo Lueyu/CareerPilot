@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from collections.abc import Callable, Sequence
@@ -133,34 +134,65 @@ def _synthesize_deep_report_via_byok(
 
     url = plan.base_url.rstrip("/") + "/chat/completions"
     own_client = http_client is None
-    client = http_client or httpx.Client(timeout=60.0)
+    if http_client is not None:
+        client = http_client
+    else:
+        import urllib.parse
+        import urllib.request
+
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        raw_no = urllib.request.getproxies().get("no", "")
+        no_suffixes = tuple(
+            s.strip().lstrip("*.").lower()
+            for s in raw_no.replace(";", ",").split(",")
+            if s.strip()
+        ) + ("127.0.0.1", "localhost", "volceapi.com", "aliyuncs.com", "deepseek.com")
+        bypass_proxy = any(host == suf or host.endswith(f".{suf}") for suf in no_suffixes if suf)
+        client = httpx.Client(timeout=60.0, trust_env=not bypass_proxy)
     try:
+        req_body: dict[str, Any] = {
+            "model": plan.model,
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 8192,
+        }
+        if "deepseek" in (plan.model or "").lower() or "volceapi.com" in url.lower():
+            req_body["thinking"] = {"type": "disabled"}
         resp = client.post(
             url,
             headers={"Authorization": f"Bearer {plan.api_key}", "Content-Type": "application/json"},
-            json={
-                "model": plan.model,
-                "messages": messages,
-                "temperature": 0.2,
-                "max_tokens": 2048,
-            },
+            json=req_body,
         )
+        if resp.status_code == 400 and "thinking" in req_body:
+            req_body.pop("thinking", None)
+            resp = client.post(
+                url,
+                headers={"Authorization": f"Bearer {plan.api_key}", "Content-Type": "application/json"},
+                json=req_body,
+            )
         resp.raise_for_status()
         body = resp.json()
         usage = body.get("usage") or {}
         tokens = int(usage.get("total_tokens") or 0)
         msg = ((body.get("choices") or [{}])[0].get("message") or {})
         raw_content = str(msg.get("content") or "").strip()
-        if raw_content.startswith("```"):
-            raw_content = raw_content.strip("`")
-            if raw_content.lower().startswith("json"):
-                raw_content = raw_content[4:].strip()
-        start_brace = raw_content.find("{")
-        end_brace = raw_content.rfind("}")
-        if start_brace >= 0 and end_brace > start_brace:
-            parsed = json.loads(raw_content[start_brace : end_brace + 1])
-            if isinstance(parsed, dict):
-                return parsed, "llm", max(tokens, 1)
+        raw_content = re.sub(r"^\s*<think>.*?</think>\s*", "", raw_content, flags=re.DOTALL | re.IGNORECASE).strip()
+        fenced = re.search(r"```(?:json)?\s*\n?(\{.*?\})\n?```", raw_content, flags=re.DOTALL | re.IGNORECASE)
+        candidates = ([fenced.group(1).strip()] if fenced else []) + [raw_content]
+        decoder = json.JSONDecoder()
+        for cand in candidates:
+            pos = 0
+            while True:
+                brace_idx = cand.find("{", pos)
+                if brace_idx < 0:
+                    break
+                try:
+                    parsed, _end = decoder.raw_decode(cand, brace_idx)
+                    if isinstance(parsed, dict) and ("summary" in parsed or "decisions" in parsed):
+                        return parsed, "llm", max(tokens, 1)
+                except ValueError:
+                    pass
+                pos = brace_idx + 1
     except Exception:
         return None, "degraded_no_llm", 0
     finally:
