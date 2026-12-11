@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { api, normalizeError } from '../../api/client';
 import { ErrorNotice, type ErrorLike } from '../kit/ErrorNotice';
+import { VoiceCallPod } from '../voice/VoiceCallPod';
 import { ExamConfiguration } from './ExamConfiguration';
 import { ExamReport } from './ExamReport';
 import { TimedExam } from './TimedExam';
@@ -19,6 +20,7 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
   const [attempts, setAttempts] = useState<AttemptSummary[]>();
   const [error, setError] = useState<ErrorLike>(null);
   const [retry, setRetry] = useState(0);
+  const [voicePodOpen, setVoicePodOpen] = useState(false);
   useEffect(() => {
     let ignore = false;
     api.get<{ history: AttemptSummary[] }>('/exams').then(
@@ -32,8 +34,46 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
     );
     return () => { ignore = true; };
   }, [sessionId, retry]);
-  return <main className="ia-exam-page ia-exam-setup-page">
-    <h1>{copy('模拟考试', 'Mock exam')}</h1>
+  return <main className="ia-exam-page ia-exam-setup-page" data-testid="hub-exam-stage">
+    <header className="ib-v5-page-header">
+      <div className="ib-v5-page-title-block">
+        <span className="ib-v5-kicker">
+          {copy('HUB 02 · 严肃考核场 (20% 独立定级与压力盲测)', 'HUB 02 · FORMAL ASSESSMENT ROOM')}
+        </span>
+        <h1>{copy('模拟考试与全屏口述考核', 'Closed-Book Exam & Spoken Voice Assessment')}</h1>
+        <p>
+          {copy(
+            '只有闭卷独立考核与 1/3/7d 复测可正式调高能力雷达；桌面端代码题内置 Pyodide WebAssembly 零上云自验。',
+            'Only closed-book exams and 1/3/7d retests elevate your competency radar; desktop code runs locally via Pyodide WASM.',
+          )}
+        </p>
+      </div>
+      <div className="ib-v5-hub-toolbar">
+        <button
+          type="button"
+          className="ib-v5-btn ib-v5-btn--cinnabar"
+          data-testid="exam-open-voice-mock-btn"
+          onClick={() => setVoicePodOpen(true)}
+        >
+          {copy('开启全屏口述语音模拟面', 'Launch Full-Screen Voice Mock')}
+        </button>
+        <Link
+          to="/competency"
+          className="ib-v5-btn"
+          data-testid="exam-competency-tab-link"
+        >
+          {copy('能力雷达与岗位对标 →', 'Competency Radar →')}
+        </Link>
+      </div>
+    </header>
+    {voicePodOpen ? (
+      <VoiceCallPod
+        sessionId={sessionId}
+        voiceMockEnabled
+        packId="ai-engineering"
+        onClose={() => setVoicePodOpen(false)}
+      />
+    ) : null}
     <ExamConfiguration sessionId={sessionId} topic={topic} />
     {(attempts?.length || error) ? <details className="ia-exam-card ia-exam-recent" open>
       <summary>{copy('最近的组卷记录', 'Recent papers')}</summary>

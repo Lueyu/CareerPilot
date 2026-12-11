@@ -347,10 +347,10 @@ test("desktop rail collapse toggles data-rail-collapsed, persists to localStorag
       0,
       "Collapsed rail should hide recent chats section",
     );
-    // Keep BrandEmblem and 4 primary nav links accessible in collapsed rail
+    // Keep BrandEmblem and 5 converged primary nav links accessible in collapsed rail
     assert.ok(view.root.findAllByProps({ "data-testid": "cp-brand-emblem" }).length >= 1);
     const railNavLinks = view.root.findByProps({ className: "ia-nav" }).findAllByType("a");
-    assert.equal(railNavLinks.length, 4);
+    assert.equal(railNavLinks.length, 5);
     for (const link of railNavLinks) {
       assert.ok(link.props.title, "Collapsed nav link must retain tooltip title");
       assert.ok(link.props["aria-label"], "Collapsed nav link must retain aria-label");
@@ -1162,7 +1162,7 @@ test("shell rail, topbar, drawer, and command palette support full zh-CN / en bi
     assert.equal(topTools.findAllByProps({ className: "ia-theme" }).length, 1);
 
     let out = JSON.stringify(view.toJSON());
-    assert.ok(out.includes("聊天工作台"));
+    assert.ok(out.includes("费曼伴学台"));
     assert.ok(out.includes("新对话"));
     assert.ok(out.includes("最近对话"));
 
@@ -1171,7 +1171,7 @@ test("shell rail, topbar, drawer, and command palette support full zh-CN / en bi
       setLocale("en");
     });
     out = JSON.stringify(view.toJSON());
-    assert.ok(out.includes("Chat workspace"));
+    assert.ok(out.includes("Feynman Companion"));
     assert.ok(out.includes("New conversation"));
     assert.ok(out.includes("Recent conversations"));
 

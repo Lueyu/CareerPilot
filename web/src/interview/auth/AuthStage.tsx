@@ -119,16 +119,16 @@ export default function AuthStage({ children }: { children: ReactNode }) {
       <div className="cp-auth-split">
         {/* Left 56% Editorial Paper & Ink Product + Edge Pairing Stage (Figma 06B) */}
         <section className="cp-auth-stage" aria-label={text('InterviewBuddy 产品介绍', 'InterviewBuddy overview')}>
-          <div className="cp-auth-brand-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div className="cp-auth-brand-row">
+            <div className="cp-auth-brand-identity">
               <EditorialBrandMark size={32} />
-              <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+              <div className="cp-auth-brand-titles">
                 <span className="cp-auth-brand-name">InterviewBuddy</span>
                 <span className="cp-auth-brand-sub">EDGE-CLOUD FEYNMAN v3</span>
               </div>
             </div>
 
-            <div className="cp-auth-nav-strip">
+            <nav className="cp-auth-nav-strip" aria-label={text('登录页快捷导航', 'Auth quick links')}>
               <SafeAuthLink
                 to="/welcome"
                 testId="cp-auth-back-home"
@@ -157,14 +157,11 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               >
                 {text('免登录体验只读 Demo', 'Read-Only Demo')}
               </SafeAuthLink>
-            </div>
+            </nav>
           </div>
 
-          <div className="cp-auth-hero-stack" style={{ gap: '1.15rem' }}>
-            <div
-              className="cp-auth-hero-copy"
-              style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}
-            >
+          <div className="cp-auth-hero-stack">
+            <div className="cp-auth-hero-copy cp-auth-hero-copy-row">
               <div>
                 <h1>
                   {text('真正懂你背景的', 'A personal interviewer')}

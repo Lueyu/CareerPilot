@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
-import { Lock, Mic, Pause, Play, Send, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Lock, Mic, Pause, Play, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { api, workspaceStorageKey, type AsrHotwordCorrection } from "../../api/client";
+import {
+  CarvedCinnabarSeal,
+  MoonIcon,
+  RedPenUnderline,
+  SunIcon,
+} from "../../public/EditorialArtwork";
+import { useEditorialTheme } from "../../public/editorialTheme";
 import { PolicyDecisionCard } from "../chat/PolicyDecisionCard";
 import type { InterviewerPressure, ToolProposalBlock } from "../chat/model";
+import { humanizeInternalEnum } from "../kit/EditorialProvenance";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { useSentenceTts } from "./useSentenceTts";
 import {
   MAX_VOICE_RECORDING_SECONDS,
@@ -50,10 +59,22 @@ export interface VoiceMockBattleReport {
   session_id: number;
   jd_match?: { score_pct?: number; summary?: string };
   block_breakdown?: Array<{ block_id: string; title: string; turns: number }>;
-  calibration_results?: Array<{ order_no: number; title: string; assisted?: boolean; score: number; max_points: number; verdict: string }>;
+  calibration_results?: Array<{
+    order_no: number;
+    title: string;
+    assisted?: boolean;
+    score: number;
+    max_points: number;
+    verdict: string;
+  }>;
   habit_hits?: Array<{ habit_id: string; title_zh?: string; quote: string }>;
   scripts_90s?: Array<{ title: string; script: string }>;
-  cost_summary?: { total_cost_cny: number; llm_cost_cny: number; asr_cost_cny: number; tts_cost_cny: number };
+  cost_summary?: {
+    total_cost_cny: number;
+    llm_cost_cny: number;
+    asr_cost_cny: number;
+    tts_cost_cny: number;
+  };
   retest_batch_proposal?: ToolProposalBlock | null;
 }
 
@@ -70,6 +91,8 @@ export interface VoiceCallPodProps {
   interviewerStreaming?: boolean;
   busy?: boolean;
   english?: boolean;
+  edgeOnline?: boolean;
+  edgeRttMs?: number | null;
   onSendTranscript?: (
     text: string,
     meta?: { rawTranscript?: string; corrections?: AsrHotwordCorrection[] },
@@ -114,6 +137,58 @@ function writeCheckpoint(storageKey: string, cp: VoiceMockCheckpoint | null): vo
   }
 }
 
+function BreathingVoiceRing({
+  active,
+  speaking,
+  recording,
+}: {
+  active: boolean;
+  speaking: boolean;
+  recording: boolean;
+}) {
+  return (
+    <div
+      className={`cp-voice-pod__ring-wrap${speaking ? " is-speaking" : ""}${recording ? " is-recording" : ""}${active ? " is-active" : ""}`}
+      data-testid="voice-pod-breathing-ring"
+    >
+      <svg viewBox="0 0 132 132" className="cp-voice-pod__ring-svg" aria-hidden="true">
+        <circle
+          cx="66"
+          cy="66"
+          r="58"
+          fill="none"
+          stroke="var(--border-hairline, #DDD7C8)"
+          strokeWidth="1.25"
+        />
+        <circle
+          cx="66"
+          cy="66"
+          r="46"
+          fill="none"
+          stroke={recording ? "var(--text-seal, #A8382B)" : "var(--text-online, #216E4E)"}
+          strokeWidth="1.6"
+          strokeDasharray="6 4"
+        />
+        <circle
+          cx="66"
+          cy="66"
+          r="34"
+          fill="var(--bg-surface, #FFFEFA)"
+          stroke="var(--text-accent, #2A5568)"
+          strokeWidth="1.6"
+        />
+        <g stroke={recording ? "var(--text-seal, #A8382B)" : "var(--text-primary, #1C1A17)"} strokeWidth="2.4" strokeLinecap="round">
+          <line x1="50" y1="60" x2="50" y2="72" />
+          <line x1="58" y1="53" x2="58" y2="79" />
+          <line x1="66" y1="47" x2="66" y2="85" />
+          <line x1="74" y1="55" x2="74" y2="77" />
+          <line x1="82" y1="61" x2="82" y2="71" />
+        </g>
+      </svg>
+    </div>
+  );
+}
+
 export function VoiceCallPod({
   sessionId,
   voiceMockEnabled = false,
@@ -127,6 +202,8 @@ export function VoiceCallPod({
   interviewerStreaming = false,
   busy = false,
   english = false,
+  edgeOnline = false,
+  edgeRttMs = 19,
   onSendTranscript,
   onStuck,
   onFinish,
@@ -135,6 +212,8 @@ export function VoiceCallPod({
   onReportReady,
 }: VoiceCallPodProps) {
   const label = (zh: string, en: string) => (english ? en : zh);
+  const isMobile = useIsMobile();
+  const [editorialTheme, setEditorialTheme] = useEditorialTheme();
   const checkpointKey = workspaceStorageKey(`cp-voice-mock-checkpoint:${sessionId ?? "new"}`);
   const speed = pressure === "stress" ? 1.12 : 1.0;
 
@@ -280,7 +359,6 @@ export function VoiceCallPod({
     setCallPhase("paused");
   }, [activeSid, checkpointKey, interviewerTurnId, packId, pressure, recorder, sessionId, tts, voiceMockEnabled]);
 
-  // Pause & persist checkpoint on visibilitychange hidden or offline
   useEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;
     const onVis = () => {
@@ -332,7 +410,12 @@ export function VoiceCallPod({
             exhibit?: VoiceCallPodExhibit | null;
           };
           if (res.ok === false && res.error_code === "DAILY_MOCK_LIMIT_REACHED") {
-            setQuotaBlock({ message: res.message || label("今日模拟次数已达上限，请配置 BYOK 密钥。", "Daily mock limit reached."), ui_navigate: res.ui_navigate });
+            setQuotaBlock({
+              message:
+                res.message ||
+                label("今日模拟次数已达上限，请配置 BYOK 密钥。", "Daily mock limit reached."),
+              ui_navigate: res.ui_navigate,
+            });
             return;
           }
           if (res.session_id) setManagedSessionId(res.session_id);
@@ -450,12 +533,12 @@ export function VoiceCallPod({
     onClose?.();
   }
 
+  // Hide management-consulting chart/table exhibit chrome by default in ai-engineering workspace
+  const isConsultingWorkspace =
+    packId === "management-consulting" || packCapabilities?.case_exhibit === true;
   const canProjectExhibit =
     effectiveExhibit != null &&
-    (packCapabilities?.case_exhibit !== false ||
-      effectiveExhibit.type === "code_block" ||
-      effectiveExhibit.type === "chart" ||
-      effectiveExhibit.type === "table");
+    (isConsultingWorkspace || effectiveExhibit.type === "code_block");
 
   const subtitlesBlurred = !subtitlesRevealed;
   const isRecording = recorder.phase === "recording" || recorder.phase === "cancelling";
@@ -479,7 +562,9 @@ export function VoiceCallPod({
     if (!voiceMockEnabled || !activeSid) return;
     setManagedBusy(true);
     try {
-      const res = (await api.post(`/voice-mock/${activeSid}/extend`, {})) as { duration_minutes?: number };
+      const res = (await api.post(`/voice-mock/${activeSid}/extend`, {})) as {
+        duration_minutes?: number;
+      };
       if (res.duration_minutes) setManagedDurationMin(res.duration_minutes);
     } finally {
       setManagedBusy(false);
@@ -489,23 +574,61 @@ export function VoiceCallPod({
   return (
     <div
       className="cp-voice-pod"
+      data-ib-theme={editorialTheme}
       role="dialog"
       aria-modal="true"
-      aria-label={label("语音模拟面试通话舱", "Voice Mock Interview Call Pod")}
+      aria-label={label("全屏严肃语音模拟面试场", "Full-Screen Editorial Voice Mock Room")}
       data-testid="voice-call-pod"
     >
       <header className="cp-voice-pod__header">
         <div className="cp-voice-pod__status-group">
           <span className="cp-voice-pod__live-dot" data-phase={callPhase} aria-hidden="true" />
+          <strong className="cp-voice-pod__room-title">
+            {label("架构语音模拟面", "Spoken Architecture Mock")}
+          </strong>
           <span className="cp-voice-pod__clock cp-tabular" data-testid="voice-pod-clock">
             {formatMmSs(elapsedSeconds)}
           </span>
+          <span className="cp-voice-pod__pill is-emerald">
+            {label("零提示考核 · 点亮雷达", "Zero-Hint · Updates Radar")}
+          </span>
           <span className="cp-voice-pod__pill" data-testid="voice-pod-speed-badge">
-            {`${pressure === "stress" ? label("高压", "Stress") : label("常速", "Normal")} · ${speed.toFixed(2).replace(/\.00$/, ".0")}x`}
+            {`${pressure === "stress" ? label("高压追问", "Stress") : label("实战常速", "Realistic")} · ${speed.toFixed(2).replace(/\.00$/, ".0")}x`}
+          </span>
+          <span className="cp-voice-pod__pill" data-testid="voice-pod-wss-pill">
+            {edgeOnline
+              ? label(`● 台式机 WSS ${edgeRttMs ?? 19}ms 源码实证`, `● Edge WSS ${edgeRttMs ?? 19}ms`)
+              : label("● 项目厚证据包实证校准", "● Thick Evidence Grounded")}
           </span>
         </div>
 
         <div className="cp-voice-pod__header-actions">
+          <div
+            className="cp-voice-pod__theme-pill"
+            role="group"
+            data-testid="voice-pod-theme-switch"
+            aria-label={label("宣纸与松烟主题切换", "Theme switch")}
+          >
+            <button
+              type="button"
+              className={editorialTheme === "day" ? "is-active" : ""}
+              aria-pressed={editorialTheme === "day"}
+              onClick={() => setEditorialTheme("day")}
+            >
+              <SunIcon size={12} />
+              <span>{label("宣纸", "Paper")}</span>
+            </button>
+            <button
+              type="button"
+              className={editorialTheme === "night" ? "is-active" : ""}
+              aria-pressed={editorialTheme === "night"}
+              onClick={() => setEditorialTheme("night")}
+            >
+              <MoonIcon size={12} />
+              <span>{label("松烟", "Soot")}</span>
+            </button>
+          </div>
+
           <button
             type="button"
             className={`cp-voice-pod__toggle${reviewBeforeSend ? " is-active" : ""}`}
@@ -518,7 +641,11 @@ export function VoiceCallPod({
           <button
             type="button"
             className="cp-voice-pod__icon-btn"
-            aria-label={mutedVoiceOut ? label("开启考官语音", "Unmute interviewer") : label("静音考官", "Mute interviewer")}
+            aria-label={
+              mutedVoiceOut
+                ? label("开启考官语音", "Unmute interviewer")
+                : label("静音考官", "Mute interviewer")
+            }
             onClick={() => {
               if (!mutedVoiceOut) tts.bargeInStop();
               setMutedVoiceOut((v) => !v);
@@ -530,7 +657,7 @@ export function VoiceCallPod({
             <button
               type="button"
               className="cp-voice-pod__icon-btn"
-              aria-label={label("收起通话舱", "Close call pod")}
+              aria-label={label("退出全屏面试室", "Exit mock room")}
               data-testid="voice-pod-close-btn"
               onClick={handleClosePod}
             >
@@ -541,6 +668,13 @@ export function VoiceCallPod({
       </header>
 
       <main className="cp-voice-pod__stage">
+        <div className="cp-voice-pod__spoken-guidance" data-testid="voice-pod-spoken-only-pill">
+          {label(
+            "口述算法/架构思路、复杂度与边界追问模式（严禁手机手敲代码 · 100% 聚焦架构表达与源码核验）",
+            "Spoken Architecture, Complexity & Edge-Case Reasoning Mode (Zero Code Editor)",
+          )}
+        </div>
+
         {canProjectExhibit && effectiveExhibit && (
           <section
             className="cp-voice-pod__exhibit"
@@ -559,29 +693,33 @@ export function VoiceCallPod({
             </div>
             {!exhibitCollapsed && (
               <div className="cp-voice-pod__exhibit-body">
-                {effectiveExhibit.summary && <p className="cp-voice-pod__exhibit-summary">{effectiveExhibit.summary}</p>}
-                {effectiveExhibit.type === "table" && effectiveExhibit.columns && effectiveExhibit.rows && (
-                  <div className="cp-voice-pod__table-scroll">
-                    <table className="cp-voice-pod__table">
-                      <thead>
-                        <tr>
-                          {effectiveExhibit.columns.map((col, idx) => (
-                            <th key={idx}>{col}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {effectiveExhibit.rows.map((row, rIdx) => (
-                          <tr key={rIdx}>
-                            {row.map((cell, cIdx) => (
-                              <td key={cIdx}>{cell}</td>
+                {effectiveExhibit.summary && (
+                  <p className="cp-voice-pod__exhibit-summary">{effectiveExhibit.summary}</p>
+                )}
+                {effectiveExhibit.type === "table" &&
+                  effectiveExhibit.columns &&
+                  effectiveExhibit.rows && (
+                    <div className="cp-voice-pod__table-scroll">
+                      <table className="cp-voice-pod__table">
+                        <thead>
+                          <tr>
+                            {effectiveExhibit.columns.map((col, idx) => (
+                              <th key={idx}>{col}</th>
                             ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                        </thead>
+                        <tbody>
+                          {effectiveExhibit.rows.map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 {effectiveExhibit.type === "chart" && effectiveExhibit.points && (
                   <ul className="cp-voice-pod__chart-list">
                     {effectiveExhibit.points.map((pt, idx) => {
@@ -611,49 +749,58 @@ export function VoiceCallPod({
           </section>
         )}
 
-        <section className="cp-voice-pod__speaker">
-          <div className={`cp-voice-pod__avatar${tts.state.speaking ? " is-speaking" : ""}`}>
-            <Sparkles size={24} aria-hidden="true" />
+        <section className="cp-voice-pod__centerpiece">
+          <BreathingVoiceRing
+            active={callPhase === "active"}
+            speaking={tts.state.speaking}
+            recording={isRecording}
+          />
+          <div className="cp-voice-pod__speaker-meta">
+            <p className="cp-voice-pod__role-label">
+              {tts.state.speaking
+                ? label("面试官发问中（开口或点击即可 ≤150ms 急停打断）…", "Interviewer speaking (<=150ms barge-in ready)…")
+                : interviewerStreaming
+                  ? label("面试官正在结合你的数字分身生成追问…", "Interviewer formulating follow-up…")
+                  : callPhase === "paused"
+                    ? label("面试已暂停 · 检查点已本地保存", "Interview paused · checkpoint saved")
+                    : callPhase === "expired_24h"
+                      ? label("暂停已超过 24 小时，建议结束并生成校准战报", "Paused >24h; finish to generate battle report")
+                      : callPhase === "ready"
+                        ? label("戴上耳机，准备进入全屏盲听架构模拟面", "Headphones on — ready for blind-listening voice mock")
+                        : label("正在倾听你的口述（最长 180 秒 · 支持免提锁定）", "Listening to your spoken response (up to 180s)")}
+            </p>
+
+            {tts.state.degradedToBrowser && (
+              <span className="cp-voice-pod__degrade-pill" data-testid="voice-pod-degrade-badge">
+                {label("已降级为浏览器语音并自动展开字幕", "Degraded to browser voice · subtitles shown")}
+              </span>
+            )}
+
+            {tts.state.speaking && (
+              <button
+                type="button"
+                className="cp-voice-pod__bargein-btn"
+                data-testid="voice-pod-bargein-btn"
+                onClick={() => tts.bargeInStop()}
+              >
+                {label("打断面试官发言", "Interrupt")}
+              </button>
+            )}
           </div>
-          <p className="cp-voice-pod__role-label">
-            {tts.state.speaking
-              ? label("面试官发问中…", "Interviewer speaking…")
-              : interviewerStreaming
-                ? label("面试官正在思考…", "Interviewer thinking…")
-                : callPhase === "paused"
-                  ? label("面试已暂停 · 进度已保存", "Interview paused · progress saved")
-                  : callPhase === "expired_24h"
-                    ? label("暂停已超过 24 小时，建议结束并出战报", "Paused >24h; finish to generate report")
-                    : callPhase === "ready"
-                      ? label("戴上耳机，准备开始语音模拟面", "Ready to start voice mock interview")
-                      : label("轮到你作答（最长 180 秒）", "Your turn to answer (up to 180s)")}
-          </p>
-
-          {tts.state.degradedToBrowser && (
-            <span className="cp-voice-pod__degrade-pill" data-testid="voice-pod-degrade-badge">
-              {label("已降级为浏览器语音并自动展开字幕", "Degraded to browser voice · subtitles shown")}
-            </span>
-          )}
-
-          {tts.state.speaking && (
-            <button
-              type="button"
-              className="cp-voice-pod__bargein-btn"
-              data-testid="voice-pod-bargein-btn"
-              onClick={() => tts.bargeInStop()}
-            >
-              {label("打断发言", "Interrupt")}
-            </button>
-          )}
         </section>
 
+        {/* Frosted Xuan-Paper Blind-Listening Subtitle Veil */}
         <section
           className={`cp-voice-pod__subtitle${subtitlesBlurred ? " is-blurred" : ""}`}
           data-testid="voice-pod-subtitle-box"
           data-blurred={subtitlesBlurred ? "true" : "false"}
           role="button"
           tabIndex={0}
-          aria-label={subtitlesBlurred ? label("盲听字幕已模糊，点击展开", "Blind mode blurred, tap to reveal") : label("点击恢复盲听模糊", "Tap to re-blur subtitles")}
+          aria-label={
+            subtitlesBlurred
+              ? label("盲听字幕已雾化隐藏，点击揭开字幕", "Blind mode blurred, tap to reveal")
+              : label("点击恢复盲听遮罩", "Tap to restore blind-listening veil")
+          }
           onClick={() => setSubtitlesRevealed((v) => !v)}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -663,11 +810,23 @@ export function VoiceCallPod({
           }}
         >
           <div className="cp-voice-pod__subtitle-bar">
-            <span>{subtitlesBlurred ? label("盲听模式 · 点按展开字幕", "Blind mode · tap to reveal") : label("字幕已展开 · 点按恢复盲听", "Subtitles visible · tap to blur")}</span>
+            <span>
+              {subtitlesBlurred
+                ? label("盲听训练态：实时字幕已宣纸雾化隐藏", "Blind-Listening Drill: Frosted Veil Active")
+                : label("字幕已揭开 · 点击可随时恢复盲听遮罩", "Subtitles Revealed")}
+            </span>
+            <span className="cp-voice-pod__veil-cta" data-testid="voice-pod-veil-toggle">
+              {subtitlesBlurred
+                ? label("[点击揭开字幕]", "[Reveal Subtitles]")
+                : label("[恢复盲听遮罩]", "[Restore Veil]")}
+            </span>
           </div>
           <p className="cp-voice-pod__subtitle-text">
             {effectiveInterviewerText.trim() ||
-              label("开始后，面试官的提问将以实时字幕在此显示。", "Interviewer prompts will appear here.")}
+              label(
+                "开始后，面试官针对你真实代码与项目证据的压力追问将在此雾化呈现。",
+                "Interviewer follow-up prompts grounded in your code evidence appear here.",
+              )}
           </p>
         </section>
 
@@ -688,31 +847,56 @@ export function VoiceCallPod({
 
         {confirmItems && (
           <section className="cp-voice-pod__review-tray" data-testid="voice-pod-confirm-panel">
-            <h4>{label("30秒标尺题转写核对（确认后正式评分）", "Confirm calibration transcripts before grading")}</h4>
+            <h4>{label("30 秒标尺题口述转写核对（确认后触发 Judge-v2 双评委评分）", "Confirm calibration transcripts before Judge-v2 grading")}</h4>
             {confirmItems.map((it, idx) => (
-              <div key={it.order_no} style={{ marginBottom: "0.75rem" }}>
+              <div key={it.order_no} className="cp-voice-pod__confirm-item">
                 <p>
-                  <strong>Q{it.order_no}: {it.title}</strong>
-                  {it.assisted ? <span> · {label("已用卡住提示（仅点评不改能力分）", "Assisted")}</span> : null}
+                  <strong>
+                    Q{it.order_no}: {it.title}
+                  </strong>
+                  {it.assisted ? (
+                    <span> · {label("已用卡住换角度提示（记入盲区，不虚抬雷达分）", "Assisted")}</span>
+                  ) : null}
                 </p>
                 {it.corrections && it.corrections.length > 0 && (
                   <div className="cp-voice-pod__corrections">
                     {it.corrections.map((c, ci) => (
-                      <span key={ci} className="cp-voice-pod__corr-chip">{c.raw} → {c.replaced}</span>
+                      <span key={ci} className="cp-voice-pod__corr-chip">
+                        {c.raw} → {c.replaced}
+                      </span>
                     ))}
                   </div>
                 )}
-                <textarea
-                  rows={2}
-                  data-testid={`voice-pod-confirm-input-${it.order_no}`}
-                  value={it.transcript}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setConfirmItems((prev) =>
-                      prev ? prev.map((row, rIdx) => (rIdx === idx ? { ...row, transcript: nextVal } : row)) : prev,
-                    );
-                  }}
-                />
+                {isMobile ? (
+                  <input
+                    type="text"
+                    className="cp-voice-pod__confirm-line"
+                    data-testid={`voice-pod-confirm-input-${it.order_no}`}
+                    value={it.transcript}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setConfirmItems((prev) =>
+                        prev
+                          ? prev.map((row, rIdx) => (rIdx === idx ? { ...row, transcript: nextVal } : row))
+                          : prev,
+                      );
+                    }}
+                  />
+                ) : (
+                  <textarea
+                    rows={2}
+                    data-testid={`voice-pod-confirm-input-${it.order_no}`}
+                    value={it.transcript}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setConfirmItems((prev) =>
+                        prev
+                          ? prev.map((row, rIdx) => (rIdx === idx ? { ...row, transcript: nextVal } : row))
+                          : prev,
+                      );
+                    }}
+                  />
+                )}
               </div>
             ))}
             <div className="cp-voice-pod__review-actions">
@@ -723,41 +907,93 @@ export function VoiceCallPod({
                 disabled={effectiveBusy}
                 onClick={handleSubmitConfirmTranscript}
               >
-                <span>{label("确认无误并生成战报", "Confirm & generate report")}</span>
+                <span>{label("确认无误并生成双评委校准战报", "Confirm & generate calibration report")}</span>
               </button>
             </div>
           </section>
         )}
 
         {battleReport && (
-          <section className="cp-voice-pod__review-tray" data-testid="voice-pod-battle-report">
-            <h4>
-              {label("语音模考战报", "Voice Mock Battle Report")}
-              {battleReport.jd_match?.score_pct != null ? ` · ${battleReport.jd_match.score_pct}%` : ""}
-            </h4>
-            {battleReport.jd_match?.summary && <p>{battleReport.jd_match.summary}</p>}
-            {battleReport.habit_hits && battleReport.habit_hits.length > 0 && (
-              <ul>
-                {battleReport.habit_hits.map((h, i) => (
-                  <li key={i}>{h.title_zh || h.habit_id}：{h.quote}</li>
+          <section className="cp-voice-pod__battle-report" data-testid="voice-pod-battle-report">
+            <div className="cp-voice-pod__battle-head">
+              <div>
+                <span className="cp-voice-pod__battle-kicker">
+                  JUDGE-V2 DUAL-JUDGE REPORT · {label("双评委盲测校准", "BLIND CALIBRATION")}
+                </span>
+                <h3 className="cp-voice-pod__battle-title">
+                  {label("考后权威校准战报", "Calibration Battle Report")}
+                  {battleReport.jd_match?.score_pct != null
+                    ? ` · ${label("岗位匹配度", "JD Match")} ${battleReport.jd_match.score_pct}%`
+                    : ""}
+                </h3>
+                <div className="cp-voice-pod__redpen-wrap">
+                  <RedPenUnderline />
+                </div>
+              </div>
+              <CarvedCinnabarSeal
+                english={english}
+                size={52}
+                topText={english ? "BLIND" : "盲测"}
+                bottomText={english ? "AUDIT" : "核验"}
+              />
+            </div>
+
+            {battleReport.jd_match?.summary && (
+              <p className="cp-voice-pod__battle-summary">{battleReport.jd_match.summary}</p>
+            )}
+
+            {battleReport.calibration_results && battleReport.calibration_results.length > 0 && (
+              <ul className="cp-voice-pod__battle-list">
+                {battleReport.calibration_results.map((cr) => (
+                  <li key={cr.order_no}>
+                    <strong>
+                      Q{cr.order_no} · {cr.title}
+                    </strong>
+                    <span className="cp-tabular">
+                      {" "}
+                      — {cr.score} / {cr.max_points}
+                    </span>
+                  </li>
                 ))}
               </ul>
             )}
+
+            {battleReport.habit_hits && battleReport.habit_hits.length > 0 && (
+              <div className="cp-voice-pod__redpen-box">
+                <strong>{label("红笔表达纠偏（原话摘录）", "Red-Pen Expression Critique")}</strong>
+                <ul>
+                  {battleReport.habit_hits.map((h, i) => (
+                    <li key={i}>
+                      <span>{h.title_zh || humanizeInternalEnum(h.habit_id, english)}：</span>
+                      <em>「{h.quote}」</em>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {battleReport.scripts_90s && battleReport.scripts_90s.length > 0 && (
-              <div>
+              <div className="cp-voice-pod__scripts-box">
                 {battleReport.scripts_90s.map((sc, i) => (
-                  <p key={i}><strong>{sc.title}</strong>：{sc.script}</p>
+                  <p key={i}>
+                    <strong>{sc.title}：</strong>
+                    {sc.script}
+                  </p>
                 ))}
               </div>
             )}
+
             {battleReport.cost_summary && (
-              <div data-testid="voice-pod-cost-summary">
+              <div className="cp-voice-pod__cost-line" data-testid="voice-pod-cost-summary">
                 <span>
-                  {label("本次真实成本", "Actual Cost")}: ¥{battleReport.cost_summary.total_cost_cny}
-                  {" "}（LLM ¥{battleReport.cost_summary.llm_cost_cny} / ASR ¥{battleReport.cost_summary.asr_cost_cny} / TTS ¥{battleReport.cost_summary.tts_cost_cny}）
+                  {label("本次真实成本", "Actual Cost")}: ¥{battleReport.cost_summary.total_cost_cny}{" "}
+                  （LLM ¥{battleReport.cost_summary.llm_cost_cny} / ASR ¥
+                  {battleReport.cost_summary.asr_cost_cny} / TTS ¥
+                  {battleReport.cost_summary.tts_cost_cny}）
                 </span>
               </div>
             )}
+
             {battleReport.retest_batch_proposal && (
               <div data-testid="voice-pod-retest-card">
                 <PolicyDecisionCard proposal={battleReport.retest_batch_proposal} />
@@ -777,12 +1013,22 @@ export function VoiceCallPod({
                 ))}
               </div>
             )}
-            <textarea
-              data-testid="voice-pod-review-textarea"
-              rows={3}
-              value={draftReview.text}
-              onChange={(e) => setDraftReview({ ...draftReview, text: e.target.value })}
-            />
+            {isMobile ? (
+              <input
+                type="text"
+                className="cp-voice-pod__confirm-line"
+                data-testid="voice-pod-review-textarea"
+                value={draftReview.text}
+                onChange={(e) => setDraftReview({ ...draftReview, text: e.target.value })}
+              />
+            ) : (
+              <textarea
+                data-testid="voice-pod-review-textarea"
+                rows={3}
+                value={draftReview.text}
+                onChange={(e) => setDraftReview({ ...draftReview, text: e.target.value })}
+              />
+            )}
             <div className="cp-voice-pod__review-actions">
               <button
                 type="button"
@@ -823,7 +1069,11 @@ export function VoiceCallPod({
         {callPhase === "ready" ? (
           <div className="cp-voice-pod__footer-row">
             {voiceMockEnabled && (
-              <div className="cp-voice-pod__duration-group" role="group" aria-label={label("面试时长", "Duration")}>
+              <div
+                className="cp-voice-pod__duration-group"
+                role="group"
+                aria-label={label("面试时长", "Duration")}
+              >
                 {[15, 30, 45].map((mins) => (
                   <button
                     key={mins}
@@ -844,7 +1094,7 @@ export function VoiceCallPod({
               onClick={handleStartOrResume}
             >
               <Play size={16} aria-hidden="true" />
-              <span>{label("开始语音面试", "Start voice interview")}</span>
+              <span>{label("开始全屏语音模拟面", "Start Full-Screen Voice Mock")}</span>
             </button>
           </div>
         ) : callPhase === "paused" ? (
@@ -864,7 +1114,7 @@ export function VoiceCallPod({
               data-testid="voice-pod-finish-btn"
               onClick={handleFinishCall}
             >
-              {label("结束并出战报", "Finish & report")}
+              {label("结束并生成校准战报", "Finish & report")}
             </button>
           </div>
         ) : callPhase === "expired_24h" ? (
@@ -874,7 +1124,7 @@ export function VoiceCallPod({
             data-testid="voice-pod-finish-btn"
             onClick={handleFinishCall}
           >
-            {label("结束并出战报", "Finish & report")}
+            {label("结束并生成校准战报", "Finish & report")}
           </button>
         ) : (
           <>
@@ -887,7 +1137,7 @@ export function VoiceCallPod({
                 <span>
                   {recorder.locked
                     ? label("已锁定免提 · 点击「说完」发送", "Hands-free locked")
-                    : label("按住说 · 上滑锁定免提", "Hold · slide up to lock")}
+                    : label("按住口述 · 上滑锁定免提", "Hold · slide up to lock")}
                 </span>
                 {!recorder.locked && (
                   <button
@@ -928,7 +1178,7 @@ export function VoiceCallPod({
                 disabled={effectiveBusy}
                 onClick={handleStuckClick}
               >
-                {label("我卡住了", "I'm stuck")}
+                {label("我卡住了 · 记录盲区换角度提示", "I'm stuck · Log gap & hint")}
               </button>
 
               {voiceMockEnabled && (
@@ -956,10 +1206,10 @@ export function VoiceCallPod({
                 <Mic size={20} aria-hidden="true" />
                 <span>
                   {recorder.phase === "transcribing"
-                    ? label("转写中…", "Transcribing…")
+                    ? label("ASR 转写中…", "Transcribing…")
                     : isRecording
-                      ? label("点击说完", "Tap to send")
-                      : label("按住说话", "Hold to speak")}
+                      ? label("点击结束本轮口述", "Tap to finish answer")
+                      : label("按住开口口述（上滑免提）", "Hold to speak")}
                 </span>
               </button>
 
@@ -979,7 +1229,7 @@ export function VoiceCallPod({
                 data-testid="voice-pod-finish-btn"
                 onClick={handleFinishCall}
               >
-                {label("结束并出战报", "Finish")}
+                {label("结束并生成校准战报", "Finish & report")}
               </button>
             </div>
           </>

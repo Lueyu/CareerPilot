@@ -1159,7 +1159,7 @@
   padding: 20px;
   border-radius: var(--cp-radius-lg);
   border: 1px solid var(--cp-border-default);
-  background: var(--cp-bg-elevated);
+  background-color: var(--bg-surface, var(--cp-bg-elevated));
   box-shadow: var(--cp-shadow-popover), var(--cp-rim-highlight);
 }
 

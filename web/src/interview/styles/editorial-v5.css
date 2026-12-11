@@ -1,0 +1,737 @@
+/* ==========================================================================
+ * InterviewBuddy v3 Wave 5 — Editorial 5-Hub Workspace, Edge-WSS Capsule,
+ * Cross-Device Ask Approval, Tier-C Plugins Console, Digital Twin Narratives,
+ * Pyodide WASM Runner & 100% Opaque Overlays
+ * Strictly scoped under .interview-app.
+ * ========================================================================== */
+
+/* 100% Opaque Overlay Guarantee Across All Drawers, Popovers & Modals */
+.interview-app .cp-tc-drawer,
+.interview-app .cp-skill-popover,
+.interview-app .cp-add-ctx-popover,
+.interview-app .ia-inspector,
+.interview-app .ib-v5-opaque-modal,
+.interview-app .ib-v5-opaque-drawer {
+  background-color: var(--bg-surface, #fffefa) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ==================== TOPBAR EDGE-WSS STATUS CAPSULE & THEME PILL ==================== */
+.interview-app .ib-v5-topbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.interview-app .ib-v5-edge-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-secondary, #57524a);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.interview-app .ib-v5-edge-capsule:hover {
+  border-color: var(--text-primary, #1c1a17);
+}
+
+.interview-app .ib-v5-edge-capsule.is-online {
+  background-color: var(--text-online-bg, #e6f2ec);
+  border-color: var(--cp-status-pass-border);
+  color: var(--text-online, #216e4e);
+}
+
+.interview-app .ib-v5-edge-capsule.is-offline {
+  background-color: var(--bg-subtle, #eae4d7);
+  border-color: var(--border-hairline, #ddd7c8);
+  color: var(--text-secondary, #57524a);
+}
+
+.interview-app .ib-v5-edge-capsule.is-demo {
+  background-color: var(--text-accent-bg, #e6eff2);
+  border-color: var(--cp-accent-border);
+  color: var(--text-accent, #2a5568);
+  cursor: default;
+}
+
+.interview-app .ib-v5-edge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.interview-app .ib-v5-theme-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-subtle, #eae4d7);
+  gap: 2px;
+}
+
+.interview-app .ib-v5-theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted, #666057);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.interview-app .ib-v5-theme-seg.is-active {
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  box-shadow: var(--cp-shadow-sm);
+}
+
+/* ==================== RAIL EDITORIAL PACK & PUBLIC FOOTER LINKS ==================== */
+.interview-app .ib-v5-rail-pack-card {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-rail-pack-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-accent, #2a5568);
+}
+
+.interview-app .ib-v5-rail-pack-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary, #1c1a17);
+}
+
+.interview-app .ib-v5-rail-pack-sub {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted, #666057);
+}
+
+.interview-app .ib-v5-rail-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 2px 4px;
+}
+
+.interview-app .ib-v5-rail-link {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary, #57524a);
+  text-decoration: none;
+  border-bottom: 1px dashed var(--border-strong, #c5bda9);
+}
+
+.interview-app .ib-v5-rail-link:hover {
+  color: var(--text-primary, #1c1a17);
+  border-bottom-style: solid;
+}
+
+/* ==================== 100% OPAQUE EDGE PAIRING DRAWER ==================== */
+.interview-app .ib-v5-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background-color: rgba(18, 16, 14, 0.56);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.interview-app .ib-v5-edge-drawer {
+  width: min(520px, 100vw);
+  max-width: 100%;
+  height: 100dvh;
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  border-left: 1px solid var(--border-hairline, #ddd7c8);
+  box-shadow: var(--cp-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.interview-app .ib-v5-edge-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+}
+
+.interview-app .ib-v5-edge-drawer-head h2 {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.interview-app .ib-v5-edge-drawer-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary, #57524a);
+}
+
+.interview-app .ib-v5-edge-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ==================== CROSS-DEVICE ASK PERMISSION CONFIRMATION CARD ==================== */
+.interview-app .ib-v5-ask-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  z-index: 1100;
+  width: min(420px, calc(100vw - 28px));
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.interview-app .ib-v5-ask-card {
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  border: 1.5px solid var(--text-seal, #a8382b);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: var(--cp-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.interview-app .ib-v5-ask-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: var(--text-seal-bg, #f7eae7);
+  color: var(--text-seal, #a8382b);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.interview-app .ib-v5-ask-device {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary, #57524a);
+}
+
+.interview-app .ib-v5-ask-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.interview-app .ib-v5-ask-target {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--bg-canvas, #faf8f3);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary, #1c1a17);
+  overflow-wrap: anywhere;
+}
+
+.interview-app .ib-v5-ask-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  gap: 8px;
+}
+
+/* ==================== EXPLICIT NO-SILENT-FALLBACK DEGRADED BANNER ==================== */
+.interview-app .ib-v5-degraded-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--cp-status-partial-border);
+  background-color: var(--text-amber-bg, #f6ecd8);
+  color: var(--text-amber, #7a4e14);
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-degraded-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-degraded-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.interview-app .ib-v5-degraded-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background-color: var(--text-primary, #1c1a17);
+  color: var(--bg-paper, #f6f3ec);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* ==================== PROVENANCE BADGES & EDITORIAL CARDS ==================== */
+.interview-app .ib-v5-prov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  white-space: nowrap;
+}
+
+.interview-app .ib-v5-prov-badge.is-code {
+  background-color: var(--text-seal-bg, #f7eae7);
+  color: var(--text-seal, #a8382b);
+  border-color: var(--cp-status-gap-border);
+}
+
+.interview-app .ib-v5-prov-badge.is-oral {
+  background-color: var(--bg-subtle, #eae4d7);
+  color: var(--text-secondary, #57524a);
+}
+
+.interview-app .ib-v5-prov-badge.is-rubric {
+  background-color: var(--text-accent-bg, #e6eff2);
+  color: var(--text-accent, #2a5568);
+  border-color: var(--cp-accent-border);
+}
+
+.interview-app .ib-v5-prov-badge.is-llm {
+  background-color: var(--text-online-bg, #e6f2ec);
+  color: var(--text-online, #216e4e);
+  border-color: var(--cp-status-pass-border);
+}
+
+/* ==================== HUB LAYOUTS & EDITORIAL SURFACES ==================== */
+.interview-app .ib-v5-hub-page {
+  width: min(1180px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 22px 0 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.interview-app .ib-v5-hub-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
+}
+
+.interview-app .ib-v5-hub-header h1 {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: clamp(22px, 2.3vw, 28px);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--text-primary, #1c1a17);
+}
+
+.interview-app .ib-v5-hub-header p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-secondary, #57524a);
+  max-width: 68ch;
+}
+
+.interview-app .ib-v5-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 18px;
+  align-items: start;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-card {
+  background-color: var(--bg-surface, #fffefa);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.interview-app .ib-v5-card.is-celadon {
+  background-color: var(--text-online-bg, #e6f2ec);
+}
+
+.interview-app .ib-v5-card.is-sand {
+  background-color: var(--bg-canvas, #faf8f3);
+}
+
+.interview-app .ib-v5-kicker {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-accent, #2a5568);
+}
+
+.interview-app .ib-v5-kicker.is-seal {
+  color: var(--text-seal, #a8382b);
+}
+
+.interview-app .ib-v5-card-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary, #1c1a17);
+}
+
+.interview-app .ib-v5-code-slab {
+  background-color: var(--bg-code, #191815);
+  color: #f2efe9;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.interview-app .ib-v5-code-slab pre {
+  margin: 0;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.interview-app .ib-v5-pill-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-secondary, #57524a);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.interview-app .ib-v5-tab-pill.is-active {
+  background-color: var(--text-primary, #1c1a17);
+  border-color: var(--text-primary, #1c1a17);
+  color: var(--bg-paper, #f6f3ec);
+}
+
+/* ==================== TIER-C LOCAL PLUGINS LIST ==================== */
+.interview-app .ib-v5-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.interview-app .ib-v5-plugin-row {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-plugin-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.interview-app .ib-v5-plugin-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.interview-app .ib-v5-input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--cp-border-control, #cfc7b5);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* ==================== FEYNMAN COMPANION HEADER & SKILL BAR ==================== */
+.interview-app .ib-v5-feynman-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+}
+
+.interview-app .ib-v5-feynman-skills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.interview-app .ib-v5-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.interview-app .ib-v5-skill-chip:hover {
+  border-color: var(--text-accent, #2a5568);
+  color: var(--text-accent, #2a5568);
+}
+
+.interview-app .ib-v5-skill-chip.is-primary {
+  background-color: var(--text-primary, #1c1a17);
+  border-color: var(--text-primary, #1c1a17);
+  color: var(--bg-paper, #f6f3ec);
+}
+
+/* ==================== PYODIDE WASM LOCAL RUNNER ==================== */
+.interview-app .ib-v5-wasm-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.interview-app .ib-v5-wasm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ==================== PROGRESS BAR (30-Q >= 90% GATE) ==================== */
+.interview-app .ib-v5-meter-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background-color: var(--bg-subtle, #eae4d7);
+  overflow: hidden;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+}
+
+.interview-app .ib-v5-meter-fill {
+  height: 100%;
+  background-color: var(--text-online, #216e4e);
+  transition: width 220ms ease;
+}
+
+.interview-app .ib-v5-meter-fill.is-gap {
+  background-color: var(--text-seal, #a8382b);
+}
+
+/* ==================== SWISS HAIRLINE LISTS & KNOWLEDGE GRAPH ==================== */
+.interview-app .ib-v5-swiss-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline, #ddd7c8);
+}
+
+.interview-app .ib-v5-swiss-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
+  min-width: 0;
+}
+
+.interview-app .ib-v5-graph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+/* ==================== RESPONSIVE <= 1120px & <= 768px (390x844) ==================== */
+@media (max-width: 1120px) {
+  .interview-app .ib-v5-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .interview-app .ib-v5-hub-page {
+    width: calc(100% - 24px);
+    padding: 14px 0 32px;
+    gap: 14px;
+  }
+
+  .interview-app .ib-v5-card {
+    padding: 14px;
+  }
+
+  .interview-app .ib-v5-edge-capsule {
+    max-width: 158px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+
+  .interview-app .ib-v5-theme-pill {
+    display: none;
+  }
+
+  .interview-app .ib-v5-feynman-skills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  .interview-app .ib-v5-feynman-skills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .interview-app .ib-v5-ask-stack {
+    left: 12px;
+    right: 12px;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+  }
+
+  .interview-app .ib-v5-ask-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .interview-app .ib-v5-input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}

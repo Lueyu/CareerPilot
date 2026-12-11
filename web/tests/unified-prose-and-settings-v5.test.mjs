@@ -518,9 +518,9 @@ test("Static hygiene invariants: tokens-v4 prose vars, OAuth & Memory removal, z
       readFile(new URL("../src/interview/settings/ModelsRegistryPanel.tsx", import.meta.url), "utf8"),
     ]);
 
-  // Prose design tokens
-  assert.match(tokensCss, /--cp-prose-body:\s*#27272a;/i);
-  assert.match(tokensCss, /--cp-prose-body:\s*#d4d4dc;/i);
+  // Prose design tokens (Warm Xuan-Paper Day Ink & Pine-Soot Chalk)
+  assert.match(tokensCss, /--cp-prose-body:\s*#1c1a17;/i);
+  assert.match(tokensCss, /--cp-prose-body:\s*#e6e1d8;/i);
   assert.match(tokensCss, /--cp-prose-measure:\s*72ch;/i);
   assert.match(proseCss, /\.cp-prose\s+h2/);
   assert.match(proseCss, /\.cp-figure-canvas/);

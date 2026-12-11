@@ -117,13 +117,20 @@ export function MenuIcon({ size = 16 }: { size?: number }) {
 export function CarvedCinnabarSeal({
   english = false,
   size = 52,
+  topText,
+  bottomText,
 }: {
   english?: boolean;
   size?: number;
+  topText?: string;
+  bottomText?: string;
 }) {
+  const line1 = topText ?? (english ? 'CODE' : '代码');
+  const line2 = bottomText ?? (english ? 'PROOF' : '实证');
   return (
     <svg
       className="ib-ed-seal"
+      data-testid="carved-cinnabar-seal"
       width={size}
       height={size}
       viewBox="0 0 56 56"
@@ -150,7 +157,7 @@ export function CarvedCinnabarSeal({
         fontSize={english ? '10.5' : '13'}
         fontWeight="700"
       >
-        {english ? 'CODE' : '代码'}
+        {line1}
       </text>
       <text
         x="28"
@@ -161,7 +168,7 @@ export function CarvedCinnabarSeal({
         fontSize={english ? '10.5' : '13'}
         fontWeight="700"
       >
-        {english ? 'PROOF' : '实证'}
+        {line2}
       </text>
     </svg>
   );

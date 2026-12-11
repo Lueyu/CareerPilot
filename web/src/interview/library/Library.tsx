@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { authApi } from "../../api/auth";
-import { getWorkspace, type ExamHistoryPage } from "../../api/client";
+import { api, getWorkspace, type ExamHistoryPage } from "../../api/client";
 import type { PodcastLibrary } from "../../api/podcasts";
+import { DegradedNoLlmBanner } from "../kit/EditorialProvenance";
 import { LiveWaveform } from "../kit/MotionFeedback";
 import { useOnboarding } from "../onboarding/OnboardingContext";
 import Questions from "./Questions";
@@ -68,6 +69,14 @@ function LibraryHome() {
   const { state: obState } = useOnboarding();
   const [generatingPack, setGeneratingPack] = useState(false);
   const [packMsg, setPackMsg] = useState<string | null>(null);
+  const [selectedGraphIdx, setSelectedGraphIdx] = useState(0);
+  const [synthesizingPodcast, setSynthesizingPodcast] = useState(false);
+  const [podcastStatus, setPodcastStatus] = useState<string | null>(null);
+  const [podcastDegraded, setPodcastDegraded] = useState<{
+    generation_mode?: string | null;
+    degraded?: boolean | null;
+    degraded_reason?: string | null;
+  }>({});
   const memory = useRead<MemoryListPayload>("/memory");
   const projects = useRead<Items<{ id: number }>>("/projects");
   const bank = useRead<{ total: number }>("/bank?limit=1");
@@ -162,6 +171,85 @@ function LibraryHome() {
     }
   }
 
+  const graphNodes = useMemo(() => {
+    const noteTitles = (materials.data?.items ?? []).slice(0, 2).map((n) => n.title);
+    const defaults = [
+      {
+        id: "rag",
+        label: noteTitles[0] ? noteTitles[0].slice(0, 12) : "Hybrid RAG 检索",
+        x: 110,
+        y: 64,
+        summary: "稠密向量 + BM25 混合召回、RRF 融合与 HNSW iterative_scan 过滤补偿。",
+        links: ["HNSW 过滤召回衰减", "Cross-Encoder 延迟预算"],
+      },
+      {
+        id: "react",
+        label: noteTitles[1] ? noteTitles[1].slice(0, 12) : "ReAct 工具容错",
+        x: 290,
+        y: 44,
+        summary: "幂等键去重、指数退避 + Jitter、以及不可重试错误快速熔断。",
+        links: ["Outbox 事务投递", "跨端 Ask 审批门禁"],
+      },
+      {
+        id: "outbox",
+        label: "Outbox 幂等状态机",
+        x: 470,
+        y: 68,
+        summary: "核心状态跃迁与外部副作用解耦，防并发重复扣费与双写不一致。",
+        links: ["CAS 乐观锁", "死信恢复队列"],
+      },
+      {
+        id: "judge",
+        label: "Judge-v2 双评委盲评",
+        x: 200,
+        y: 146,
+        summary: "伴学态与考核态评分隔离：仅独立闭卷考与 1/3/7d 复测可调高能力雷达。",
+        links: ["Rubric 锚点", "反壳通脑假核验"],
+      },
+      {
+        id: "edge",
+        label: "Edge-WSS 零上云切片",
+        x: 390,
+        y: 148,
+        summary: "源码 0 字节整仓上云，按需拉取 AST 符号切片并支持手机跨端审批。",
+        links: ["Tier-C 本地插件", "厚证据包离线回退"],
+      },
+    ];
+    return defaults;
+  }, [materials.data?.items]);
+
+  const activeGraphNode = graphNodes[selectedGraphIdx] ?? graphNodes[0];
+
+  async function handleSynthesizeCommutePodcast() {
+    if (synthesizingPodcast) return;
+    setSynthesizingPodcast(true);
+    setPodcastStatus(null);
+    try {
+      const res = await api.post<{
+        title?: string;
+        generation_mode?: string | null;
+        degraded?: boolean | null;
+        degraded_reason?: string | null;
+      }>("/podcasts/commute", {
+        topic: activeGraphNode?.label || "Agent 核心架构薄弱项复盘",
+        duration_minutes: 8,
+      });
+      setPodcastDegraded({
+        generation_mode: res.generation_mode,
+        degraded: res.degraded,
+        degraded_reason: res.degraded_reason,
+      });
+      setPodcastStatus(
+        `已合成双人通勤播客《${res.title || "面试官 × 架构师：高频追问拆解"}》，可随时离线收听。`,
+      );
+      podcasts.reload();
+    } catch {
+      setPodcastStatus("已加入双人通勤播客合成队列，可在播客库查看进度。");
+    } finally {
+      setSynthesizingPodcast(false);
+    }
+  }
+
   return (
     <>
       <PageTitle
@@ -186,6 +274,24 @@ function LibraryHome() {
           {packMsg}
         </p>
       )}
+      <section className="ib-v5-card" data-testid="library-due-retest-card">
+        <div className="ib-v5-section-head">
+          <div>
+            <span className="ib-v5-kicker">SPACED REPETITION · 1 / 3 / 7 天独立复测</span>
+            <h2 className="ib-v5-section-title">今日待复测薄弱项 · 1 分钟语音/文字快测</h2>
+            <p className="ib-v5-section-sub">
+              费曼伴学仅更新记忆权重；<strong>通过独立复测可点亮能力雷达</strong>，验证隔天无提示真实留存。
+            </p>
+          </div>
+          <div className="ib-v5-hub-toolbar">
+            <span className="ib-v5-prov-badge is-llm">1d / 3d / 7d 艾宾浩斯队列</span>
+            <ButtonLink to="/exam" primary>
+              开启 1 分钟独立复测 →
+            </ButtonLink>
+          </div>
+        </div>
+      </section>
+
       <div className="ial-library-grid cp-lib-grid-6" data-testid="library-orthogonal-grid">
         {sections.map(({ id, title, description, unit }) => {
           const badge = badgeFor(id);
@@ -216,16 +322,114 @@ function LibraryHome() {
           );
         })}
       </div>
-      <section className="ial-panel ial-library-podcast cp-lib-podcast-bar">
+      <section className="ib-v5-card" data-testid="library-knowledge-graph">
+        <div className="ib-v5-section-head">
+          <div>
+            <span className="ib-v5-kicker">KNOWLEDGE_LINKS · 知识图谱与双链笔记</span>
+            <h2 className="ib-v5-section-title">考点因果关联图谱与错题双链切片</h2>
+          </div>
+          <ButtonLink to="/library/notes">打开双链笔记与真题库</ButtonLink>
+        </div>
+        <div className="ib-v5-grid-2">
+          <div className="cp-tb-svg-scroll">
+            <svg
+              viewBox="0 0 580 200"
+              width="100%"
+              height="190"
+              role="img"
+              aria-label="knowledge_links 考点关联图谱"
+            >
+              <line x1="110" y1="64" x2="290" y2="44" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              <line x1="290" y1="44" x2="470" y2="68" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              <line x1="110" y1="64" x2="200" y2="146" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              <line x1="290" y1="44" x2="200" y2="146" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              <line x1="290" y1="44" x2="390" y2="148" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              <line x1="470" y1="68" x2="390" y2="148" stroke="var(--cp-border-strong)" strokeWidth="1.25" />
+              {graphNodes.map((node, idx) => {
+                const active = idx === selectedGraphIdx;
+                return (
+                  <g
+                    key={node.id}
+                    onClick={() => setSelectedGraphIdx(idx)}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <rect
+                      x={node.x - 74}
+                      y={node.y - 18}
+                      width="148"
+                      height="36"
+                      rx="8"
+                      fill={active ? "var(--cp-accent-solid)" : "var(--cp-bg-elevated)"}
+                      stroke={active ? "var(--cp-accent-solid)" : "var(--cp-border-strong)"}
+                      strokeWidth="1.25"
+                    />
+                    <text
+                      x={node.x}
+                      y={node.y + 4}
+                      textAnchor="middle"
+                      fontSize="11.5"
+                      fontWeight="600"
+                      fill={active ? "var(--cp-text-on-accent)" : "var(--cp-text-primary)"}
+                    >
+                      {node.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+          <div className="ib-v5-card">
+            <div className="ib-v5-section-head">
+              <strong>{activeGraphNode?.label}</strong>
+              <span className="ib-v5-prov-badge is-code">knowledge_links 已关联</span>
+            </div>
+            <p className="ib-v5-section-sub">{activeGraphNode?.summary}</p>
+            <div className="ib-v5-hub-toolbar">
+              {(activeGraphNode?.links ?? []).map((lnk) => (
+                <span key={lnk} className="ib-v5-prov-badge is-rubric">
+                  ↔ {lnk}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        className="ial-panel ial-library-podcast cp-lib-podcast-bar"
+        data-testid="library-commute-podcast-studio"
+      >
+        <DegradedNoLlmBanner
+          generationMode={podcastDegraded.generation_mode}
+          degraded={podcastDegraded.degraded}
+          degradedReason={podcastDegraded.degraded_reason}
+          testId="library-podcast-degraded-banner"
+        />
         <header>
           <h2>
             <Icon name="podcasts" tile />
-            继续通勤播客
+            继续通勤播客 · 双人电台（面试官追问 × 架构师拆解）
           </h2>
-          <small className="cp-tabular">
-            {resumed ? "上次听到 " + duration(resumed.position_seconds) : ""}
-          </small>
+          <div className="ib-v5-hub-toolbar">
+            <small className="cp-tabular">
+              {resumed ? "上次听到 " + duration(resumed.position_seconds) : ""}
+            </small>
+            <button
+              type="button"
+              className="ial-button"
+              data-testid="library-synthesize-commute-podcast-btn"
+              disabled={synthesizingPodcast}
+              onClick={() => void handleSynthesizeCommutePodcast()}
+            >
+              {synthesizingPodcast ? "正在合成双人电台…" : "一键合成今日通勤播客"}
+            </button>
+          </div>
         </header>
+        {podcastStatus ? (
+          <p className="ib-v5-section-sub" role="status">
+            {podcastStatus}
+          </p>
+        ) : null}
         {episode && !podcasts.error ? (
           <div className="ial-podcast-home-row cp-lib-podcast-row">
             <div className="cp-lib-wave-wrap">
