@@ -1,13 +1,13 @@
 ---
 title: 关于本站
 slug: about
-description: agent-interview.icu 是什么、和 InterviewBuddy 什么关系、内容从哪来、怎么参与。
+description: agent-interview.icu 是什么、和 InterviewBuddy v3 端云费曼伴学台如何联动、内容从哪来、隐私边界在哪里。
 category: about
 tags: [about]
 level: beginner
 estimated_reading_minutes: 4
 published_at: 2026-11-16
-updated_at: 2026-11-16
+updated_at: 2026-12-11
 status: published
 source_type: original
 sources: []
@@ -16,39 +16,21 @@ author: InterviewBuddy
 
 ## 这是什么网站
 
-agent-interview.icu 是一个**公开的知识门户**：面向 AI Agent 方向的工程师，提供学习路线、技术指南、公开面试题和实践实验室（Hands-on Labs）。所有内容免费阅读，遵循 CC BY-NC-SA 协议。
+`agent-interview.icu` 是面向 **AI Agent 工程师求职与架构进阶**的公开研习门户：提供 **0→1 三阶成长路线、64 道社招高频面试题（支持纯前端遮罩自测与 `localStorage` 本地掌握度记忆）、深度工程博客与动手实验室**。所有内容免费公开，遵循 CC BY-NC-SA 4.0 协议。
 
-本站是**纯静态网站**：没有账号系统、没有用户数据库、不收集任何个人信息。
+本站是**零后端负载的纯静态网站**：无登录门槛、无服务端用户数据库、不收集任何个人隐私；你的自测掌握标记仅保存在当前浏览器的 `localStorage` 中。
 
-## 和 InterviewBuddy 的关系
+## 和 InterviewBuddy 的联动分工
 
-[InterviewBuddy](/about/) 是一个运行在**你自己电脑上**的私人职业进阶工作台：导入面经、能力诊断、学习计划、项目资产——你的所有数据（答卷、画像、记忆）只存在本地，绝不上传。
+当你通过本站读透架构原理、自测完得分点后，下一步是**结合你本人的真实项目代码把每个追问开口讲透**——这正是 [InterviewBuddy](https://interview-buddy.com/)（端云协同 AI 工程面试费曼伴学台）解决的核心痛点：
 
-本门户与 InterviewBuddy 职责不同：
-
-| | agent-interview.icu（本站） | InterviewBuddy |
+| 维度 | agent-interview.icu（本站 · 公开研习社） | interview-buddy.com（端云费曼伴学工作台） |
 |---|---|---|
-| 定位 | 公开知识门户 | 私人工作台 |
-| 数据 | 全部公开内容 | 全部本地私有 |
-| 账号 | 无 | 本地单用户 |
+| 核心定位 | 零门槛公开八股遮罩自测 + 0→1 路线 + 深度工程专栏 | 锚定本人真实十万行代码的语音/文字费曼伴学与盲测模拟面 |
+| 运行架构 | 纯前端静态页面 + 浏览器 `localStorage` 自测记忆 | 2C2G 随身云（语音导演与记忆飞轮）+ 家里常驻台式机（免 Docker `22ms` 出站 WebSocket 源码取证） |
+| 源码隐私 | 不接触任何用户私有项目 | 十万行私有代码与本地 MCP 代码插件 0 字节上云，出站强制经本地凭据脱敏器清洗 |
 
-InterviewBuddy 中审核通过的**公开内容**（学习路线、指南、公开题）可以发布到本站；本站的内容也可以拉回 InterviewBuddy 作为学习资料——数据流单向受控，隐私红线（见下）永不越界。
+## 内容来源与隐私红线
 
-## 内容从哪来
-
-- **原创**：由 InterviewBuddy 维护者撰写，标注 `source_type: original`。
-- **社区贡献**：通过 GitHub Pull Request 提交，审核合入。
-- **InterviewBuddy 发布**：用户在本地工作台创作并主动发布的内容，发布前经过隐私扫描（绝不包含个人答卷、画像、私有记忆）。
-
-## 隐私红线
-
-无论何时，以下内容**永远不会**出现在本站：
-
-- 用户的私有面经、答卷、评分记录
-- 用户的能力画像、学习记录、记忆数据
-- 任何含个人信息的原始截图或文档
-
-## 联系与参与
-
-- 内容勘误或投稿：在 GitHub 仓库提交 Issue / Pull Request
-- 发现隐私泄露嫌疑：请立即通过 GitHub Issue 报告，我们会第一时间下线核查
+- **原创与实战提炼**：由 InterviewBuddy 工程团队围绕真实 AI Agent 架构演进（工具循环、Prefix KV Cache、混合检索、三层记忆、反“壳通脑假”评测）撰写。
+- **隐私硬红线**：用户的私有面经、口述录音、项目证据包、能力雷达与长期记忆**永远不会**出现在本站。
