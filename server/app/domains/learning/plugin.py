@@ -10,6 +10,12 @@ from app.ai.harness.contracts import (
     RuntimeCapabilities,
     SettingSpec,
 )
+from app.domains.learning.dream_report import (
+    get_dreaming_enabled,
+    get_dreaming_nightly_token_budget,
+    set_dreaming_enabled,
+    set_dreaming_nightly_token_budget,
+)
 from app.domains.learning.memory_export import (
     MemoryImportDiffArgs,
     import_diff_memory_op,
@@ -143,6 +149,28 @@ LEARNING_PLUGIN = CapabilityPlugin(
             setter=set_study_plan_cadence,
             ui_navigate="/competency",
             synonyms=("每日学习时长", "学习节奏", "study cadence", "daily minutes"),
+        ),
+        SettingSpec(
+            path="dreaming.enabled",
+            scope="workspace",
+            value_model=bool,
+            description="夜间记忆整理与双轨理解归纳开关（别名：夜间整理、Dreaming、Memory Dreaming）；仅云端 BYOK/本地部署生效，默认关闭。",
+            risk="T2",
+            getter=get_dreaming_enabled,
+            setter=set_dreaming_enabled,
+            ui_navigate="/library/memory",
+            synonyms=("夜间整理", "夜间反思", "Memory Dreaming", "dreaming"),
+        ),
+        SettingSpec(
+            path="dreaming.nightly_token_budget",
+            scope="workspace",
+            value_model=int,
+            description="夜间 Memory Dreaming 单次预算上限（别名：Dreaming预算、夜间token上限、dreaming token budget），整数默认 1,000,000。",
+            risk="T1",
+            getter=get_dreaming_nightly_token_budget,
+            setter=set_dreaming_nightly_token_budget,
+            ui_navigate="/library/memory",
+            synonyms=("Dreaming预算", "夜间token上限", "dreaming token budget"),
         ),
     ),
     resources=(

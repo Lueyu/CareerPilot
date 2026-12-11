@@ -644,9 +644,163 @@ async def test_voice_mock_api_router_and_demo_guard(db_session, test_workspace) 
         assert ext.status_code == 200 and ext.json()["duration_minutes"] == 25
 
         # Demo workspace MUST be blocked fail-closed with 403!
-        demo_ws = Workspace(slug="demo", name="Demo", is_demo=True, industry_key="ai_engineering", pack_id="ai-engineering")
-        db_session.add(demo_ws)
-        await db_session.flush()
+        demo_ws = await db_session.scalar(select(Workspace).where(Workspace.slug == "demo"))
+        if demo_ws is None:
+            demo_ws = Workspace(slug="demo", name="Demo", is_demo=True, industry_key="ai_engineering", pack_id="ai-engineering")
+            db_session.add(demo_ws)
+            await db_session.flush()
         app.dependency_overrides[get_workspace] = lambda: demo_ws
         blocked = await client.post("/api/v1/voice-mock/start", json={"fast_8q": True})
         assert blocked.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_voice_mock_owner_byok_frozen_snapshot_and_judge_error_422(db_session, monkeypatch) -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import select
+    from app.ai.eval.rubric_contract import AssessmentJudgeError
+    from app.api.deps import get_workspace
+    from app.api.v1.voice_mock import router as vm_router
+    from app.db import get_session
+    import copy
+    from app.domains.study import voice_mock_workflow as vmw
+    from app.models import AppSetting, AuthAccount, User
+    from app.platform.auth.secret_storage import KEY_ENV, seal_setting
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv(KEY_ENV, Fernet.generate_key().decode("ascii"))
+    orig_llm_row = await db_session.get(AppSetting, "llm")
+    orig_sharing_row = await db_session.get(AppSetting, "llm_sharing")
+    orig_llm_val = copy.deepcopy(orig_llm_row.value) if orig_llm_row is not None else None
+    orig_sharing_val = copy.deepcopy(orig_sharing_row.value) if orig_sharing_row is not None else None
+
+    owner_user = User(email="owner-vm@example.com", display_name="Owner VM User")
+    db_session.add(owner_user)
+    await db_session.flush()
+
+    owner_ws = Workspace(
+        slug="owner-vm-ws",
+        name="Owner VM",
+        industry_key="ai_engineering",
+        pack_id="ai-engineering",
+        is_demo=False,
+    )
+    db_session.add(owner_ws)
+    await db_session.flush()
+
+    owner_acct = AuthAccount(
+        username="owner_vm_acct",
+        display_name="Owner VM Account",
+        user_id=owner_user.id,
+        workspace_id=owner_ws.id,
+        is_owner=True,
+    )
+    db_session.add(owner_acct)
+    await db_session.flush()
+    owner_ws.owner_account_id = owner_acct.id
+    try:
+        await db_session.merge(
+            AppSetting(
+                key="llm",
+                value=seal_setting(
+                    "llm",
+                    {
+                        "provider": "openai",
+                        "model": "gpt-4o-mini",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": "sk-owner-byok-key-123456",
+                    },
+                ),
+            )
+        )
+        await db_session.merge(AppSetting(key="llm_sharing", value={"enabled": False, "per_workspace_daily_limit_cny": "10"}))
+        await db_session.flush()
+
+        # Non-null owner_account_id MUST still resolve is_owner=True even with sharing disabled!
+        cfg = await vmw._resolve_llm_cfg_for_ws(db_session, owner_ws.id)
+        assert cfg.get("source") != "denied"
+        assert cfg.get("api_key") == "sk-owner-byok-key-123456"
+
+        q = Question(
+            short_code="Q-VM-OWN1",
+            workspace_id=owner_ws.id,
+            title="Original Frozen Title",
+            qtype="open",
+            topic="agent",
+            difficulty=3,
+            rubric={"points": [{"title": "机制设计", "detail": "说明幂等与重试"}]},
+            answer_html="说明幂等键与退避策略。",
+        )
+        db_session.add(q)
+        await db_session.commit()
+
+        app = FastAPI()
+        app.include_router(vm_router, prefix="/api/v1")
+        app.dependency_overrides[get_workspace] = lambda: owner_ws
+        app.dependency_overrides[get_session] = lambda: db_session
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            st = await client.post(
+                "/api/v1/voice-mock/start",
+                json={"fast_8q": False, "calibration_question_count": 1, "duration_minutes": 30},
+            )
+            assert st.status_code == 200 and st.json()["ok"] is True
+            sid = st.json()["session_id"]
+            exam_id = st.json()["exam_id"]
+
+            eq = await db_session.scalar(select(ExamQuestion).where(ExamQuestion.exam_id == exam_id))
+            assert eq is not None
+            assert isinstance((eq.creation_snapshot or {}).get("rubric"), dict)
+            assert (eq.creation_snapshot or {}).get("question_version")
+            live_q = await db_session.get(Question, eq.question_id)
+            assert live_q is not None
+            orig_title = live_q.title
+            assert (eq.creation_snapshot or {}).get("title") == orig_title
+
+            # Mutate live Question row BEFORE grading: frozen creation_snapshot MUST govern!
+            live_q.title = "Mutated Live Title Should Not Leak"
+            live_q.rubric = {"review_required": True}
+            await db_session.commit()
+
+            async def _fake_judge(*args, **kwargs):
+                assert kwargs.get("title") == orig_title
+                return {
+                    "points": 4.0,
+                    "max_points": 5.0,
+                    "verdict": "CORRECT",
+                    "judge_version": "judge-v2",
+                    "validation_status": "VALID",
+                    "calibration_status": "CALIBRATED",
+                    "hit": ["机制设计"],
+                    "missing": [],
+                    "reasoning": "Frozen snapshot verified",
+                }
+
+            monkeypatch.setattr(vmw, "judge_frozen_answer", _fake_judge)
+            conf = await client.post(
+                f"/api/v1/voice-mock/{sid}/confirm-transcript",
+                json={"confirmations": [{"order_no": eq.order_no, "transcript": "使用幂等键防重放。"}]},
+            )
+            assert conf.status_code == 200
+            cal = conf.json()["battle_report"]["calibration_results"][0]
+            assert cal["title"] == orig_title
+
+            # AssessmentJudgeError MUST map to 422 rather than 404!
+            async def _err_judge(*args, **kwargs):
+                raise AssessmentJudgeError("RUBRIC_INVALID", "Rubric contract mismatch")
+
+            monkeypatch.setattr(vmw, "judge_frozen_answer", _err_judge)
+            bad = await client.post(
+                f"/api/v1/voice-mock/{sid}/confirm-transcript",
+                json={"confirmations": [{"order_no": eq.order_no, "transcript": "重评触发裁判异常。"}]},
+            )
+            assert bad.status_code == 422
+    finally:
+        for k, prev in (("llm", orig_llm_val), ("llm_sharing", orig_sharing_val)):
+            cur = await db_session.get(AppSetting, k)
+            if prev is None and cur is not None:
+                await db_session.delete(cur)
+            elif prev is not None:
+                await db_session.merge(AppSetting(key=k, value=prev))
+        await db_session.commit()

@@ -161,13 +161,13 @@ export function DebriefPanel({ sessionId, english = false, onCommitted }: Debrie
     if (!debriefId || !selectedIds.length) return;
     setBusy(true);
     try {
-      const proposal = (await api.post(`/debrief/${debriefId}/commit`, {
+      const res = (await api.post(`/debrief/${debriefId}/commit`, {
         selected_item_ids: selectedIds,
         company,
         role,
         round_label: roundLabel,
-      })) as ToolProposalBlock;
-      setCommitProposal(proposal);
+      })) as ToolProposalBlock & { tool_proposal?: ToolProposalBlock };
+      setCommitProposal(res.tool_proposal ?? res);
     } finally {
       setBusy(false);
     }

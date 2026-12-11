@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 import logging
-import os
 from typing import Any
 from uuid import uuid4
 
@@ -163,7 +162,7 @@ async def _run_llm_coach_loop(
                     if isinstance(obs, dict):
                         if obs.get("status") == "pending_approval":
                             tool_proposals.append(sanitize_mcp_payload(obs))
-                        vis = obs.get("block") or obs.get("_visual_block")
+                        vis = obs.get("block") or obs.get("_ui_visual_block") or obs.get("_visual_block")
                         if isinstance(vis, dict):
                             blocks.append(sanitize_mcp_payload(vis))
             import json
@@ -281,7 +280,7 @@ async def run_mcp_coach(
     tool_proposals: list[dict[str, Any]] = []
 
     cfg = await resolve_effective_llm_config(ws.id, is_owner=ctx.is_owner, session=session)
-    has_llm = bool((cfg or {}).get("api_key") or os.environ.get("LLM_API_KEY"))
+    has_llm = bool((cfg or {}).get("source") != "denied" and (cfg or {}).get("api_key"))
     if has_llm:
         system_parts = [
             f"You are InterviewBuddy Coach (channel=mcp, target_role={ws.target_role}, level={ws.target_level}, pack={ws.pack_id}).",

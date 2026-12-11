@@ -71,11 +71,15 @@ class VoiceMockConfirmBody(BaseModel):
 
 
 async def _dispatch_with_http_errors(action: str, session: AsyncSession, ws: Workspace, payload: dict[str, Any]) -> dict[str, Any]:
+    from app.ai.eval.rubric_contract import AssessmentJudgeError
+
     _guard_mutating(ws)
     try:
         res = await run_voice_mock_action(action, session, _build_ctx(ws), payload)
         await session.commit()
         return res
+    except AssessmentJudgeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

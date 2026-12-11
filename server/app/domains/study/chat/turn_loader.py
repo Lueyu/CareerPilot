@@ -316,7 +316,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             trace["hybrid_router"]["action"] = hybrid_decision.action
     from app.domains.study.coach_contract import load_twin_session_pins
 
-    twin_pins = await load_twin_session_pins(session, row, sess_ctx, pack_id=pack_id)
+    twin_pins = await load_twin_session_pins(session, row, sess_ctx, pack_id=pack_id, response_language=coach.get("response_language"), trace=trace, question=question)
     rt_settings = get_settings()
     web_search_enabled = bool(
         getattr(rt_settings, "tavily_api_key", "")
@@ -339,6 +339,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     settings_values = {
         "memory.edit_approval": str(mem_prefs.get("edit_approval") or "required").strip().lower(),
         "session.write_mode": session_write_mode,
+        "session.coach_feedback": str(twin_pins.get("coach_feedback") or "on"),
     }
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,

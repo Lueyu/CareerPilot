@@ -8,7 +8,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.harness.tools.hitl import serialize_invocation
 from app.ai.memory.long_term.dreaming import (
     DEFAULT_NIGHTLY_TOKEN_BUDGET,
     DREAM_REPORT_EVENT_KIND,
@@ -177,6 +176,7 @@ async def _domain_maintain_delivery_habits(
         elif status == "PinnedActive" and clean_streak >= 3:
             meta["status"] = "MasteredRetired"
             meta["greeting_retired_notice"] = True
+            meta["retired_pending_notice"] = True
             retired.append(habit_id)
             row.meta = meta
             row.updated_at = now
@@ -290,6 +290,8 @@ async def get_latest_dream_report(session: AsyncSession, workspace: Workspace) -
             select(ToolInvocation).where(ToolInvocation.id == tid, ToolInvocation.workspace_id == workspace.id)
         )
         if inv is not None:
+            from app.ai.harness.tools.hitl import serialize_invocation
+
             report["tool_proposal"] = serialize_invocation(inv)
 
     audit_id = report.get("agent_md_audit_id")

@@ -365,7 +365,7 @@ function AuthGateCore({
       canSignOut: requiresLocalLogin,
       signOut,
       account: acct,
-      isOwner: session ? Boolean(session.is_owner) : true,
+      isOwner: Boolean(session?.is_owner),
       accountTier,
       isDeveloper,
       authMethod: session?.auth_method ?? 'pat',

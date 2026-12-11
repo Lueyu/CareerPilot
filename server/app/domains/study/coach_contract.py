@@ -13,7 +13,7 @@ from app.ai.harness.context.auto_recall import build_turn_auto_recall
 from app.ai.harness.contracts.specs import SettingSpec, VisualKindSpec
 from app.ai.packs.loader import load_packs_from_dir, resolve_packs_root
 from app.domains.config_control.audit import record_config_audit
-from app.domains.learning.delivery_habits import pop_retired_habit_notices
+from app.domains.learning.delivery_habits import peek_retired_habit_notices
 from app.domains.learning.profile_card import build_profile_card
 from app.models import JdSource, MemoryItem, ProjectCard, Skill, SkillState, StudySession
 
@@ -28,6 +28,7 @@ DUAL_MODE_COACH_CONTRACT_ZH = """<digital_twin_coach_contract>
 2. 【Scenario B — 模拟作答 / 试讲演练】
    - 若用户在试答项目介绍、系统设计、算法或行为题，先执行防虚张声势核查：对照已知证据锚点核验量化数据与个人归因，禁止帮用户编造未实测的 QPS/延迟或团队功劳。
    - 当本轮需要给改口示范且会话允许教练反馈（未达每会话 3 张自动上限且 coach_feedback=on）时，才可输出 1 张 `coach_retake_card`：每次最多附带 1 条 `delivery_issue`（且 `user_quote` 必须与用户本轮原话一字不差），缺乏用户真实项目/事实锚点时禁止生成完整 `script_90s` 代答逐字稿，仅保留 `content_points` 骨架。
+   - 注意：若用户明确要求开启、暂停、继续或退出多阶段结构化模拟面试（mock / voice_mock）或 /grill 极限拷打，必须首先调用 `run_workflow` 工具更新工作流状态，严禁用纯文本 roleplay 替代状态机流转。
 </digital_twin_coach_contract>"""
 
 DUAL_MODE_COACH_CONTRACT_EN = """<digital_twin_coach_contract>
@@ -38,6 +39,7 @@ Follow strict dual-mode switching across Study Chat turns:
 2. [Scenario B - Answer Drill / Practice Delivery]
    - Run anti-bluff checks against verified evidence anchors without inventing metrics or ownership.
    - Emit at most one coach_retake_card only when coach_feedback is on and session auto-card count < 3 (unless user explicitly asks to retake). Include at most 1 delivery_issue with an exact verbatim user_quote from this turn; omit script_90s whenever evidence_anchors are empty.
+   - Important: Whenever the user explicitly asks to start, pause, resume, or exit a structured mock interview (`mock` / `voice_mock`) or `/grill`, ALWAYS invoke `run_workflow` first rather than roleplaying in plain text without transitioning state.
 </digital_twin_coach_contract>"""
 
 
@@ -148,6 +150,8 @@ def validate_coach_retake_card(
     coach_feedback: str = "on",
     auto_retake_count: int = 0,
     force_retake: bool = False,
+    enforce_user_quote: bool = True,
+    position: int = 0,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Validate & sanitize coach_retake_card payload against strict anti-hallucination rules."""
     is_forced = bool(force_retake or payload.get("force_retake"))
@@ -175,66 +179,77 @@ def validate_coach_retake_card(
         quote = str(raw_issue.get("user_quote") or "").strip()
         tip = str(raw_issue.get("coach_tip") or "").strip()
         valid_habits = _pack_habit_ids_map().get(pack_id) or _pack_habit_ids_map().get("ai-engineering") or set()
-        if hid and hid in valid_habits and quote and tip and user_answer and quote in user_answer:
+        quote_ok = (not enforce_user_quote) or bool(user_answer and quote in user_answer)
+        if hid and hid in valid_habits and quote and tip and quote_ok:
             clean_issue = {
-                "habit_id": hid,
-                "user_quote": quote[:240],
-                "coach_tip": tip[:320],
+                "habit_id": hid, "user_quote": quote[:240], "coach_tip": tip[:320],
                 "dismiss_action": str(raw_issue.get("dismiss_action") or "这条不准")[:40],
             }
 
+    title = str(payload.get("title") or "改口重练建议")[:120]
+    summary = str(payload.get("summary") or points[0])[:200]
     return {
-        "card_type": "coach_retake_card",
-        "title": str(payload.get("title") or "改口重练建议")[:120],
-        "content_points": points,
-        "script_90s": script_90s,
-        "evidence_anchors": anchors,
-        "delivery_issue": clean_issue,
-        "force_retake": is_forced,
+        "id": str(payload.get("id") or f"b{position + 1}"), "type": "coach_retake_card", "tool": "render_visual",
+        "layout": str(payload.get("layout") or "compact"), "title": title, "summary": summary,
+        "card_type": "coach_retake_card", "content_points": points, "script_90s": script_90s,
+        "evidence_anchors": anchors, "delivery_issue": clean_issue, "force_retake": is_forced,
         "covered_mode_available": bool(payload.get("covered_mode_available", True)),
     }, None
 
 
+def _wrap_twin_visual_validator(fn):
+    def _validator(
+        _kind: str, raw: dict[str, Any] | str, sources: list[dict[str, Any]] | None = None, position: int = 0,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        if isinstance(raw, str):
+            import json
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                return None, "visual args must be a JSON object"
+        return (fn(raw, sources, position=position) if isinstance(raw, dict) else (None, "visual args must be a mapping"))
+
+    return _validator
+
+
 def validate_coach_retake_visual_call(
-    args: CoachRetakeCardArgs | dict[str, Any],
-    sources: list[dict[str, Any]] | None = None,
+    args: CoachRetakeCardArgs | dict[str, Any], sources: list[dict[str, Any]] | None = None, position: int = 0,
 ) -> tuple[dict[str, Any] | None, str | None]:
     raw = args.model_dump() if isinstance(args, BaseModel) else dict(args)
-    ctx_src: dict[str, Any] = {}
-    for s in sources or ():
-        if isinstance(s, dict) and s.get("kind") in ("coach_context", "turn_context"):
-            ctx_src = s
-            break
-    cleaned, err = validate_coach_retake_card(
-        raw,
-        user_answer=str(ctx_src.get("user_answer") or ""),
-        pack_id=str(ctx_src.get("pack_id") or "ai-engineering"),
-        coach_feedback=str(ctx_src.get("coach_feedback") or "on"),
-        auto_retake_count=int(ctx_src.get("auto_retake_count") or 0),
-        force_retake=bool(ctx_src.get("force_retake") or raw.get("force_retake")),
+    ctx_src: dict[str, Any] = next(
+        (s for s in (sources or ()) if isinstance(s, dict) and s.get("kind") in ("coach_context", "turn_context")), {}
     )
-    if err:
-        return None, err
-    if cleaned is None:
-        return None, "suppressed"
-    return cleaned, None
+    cleaned, err = validate_coach_retake_card(
+        raw, user_answer=str(ctx_src.get("user_answer") or ""), pack_id=str(ctx_src.get("pack_id") or "ai-engineering"),
+        coach_feedback=str(ctx_src.get("coach_feedback") or "on"), auto_retake_count=int(ctx_src.get("auto_retake_count") or 0),
+        force_retake=bool(ctx_src.get("force_retake") or raw.get("force_retake")),
+        enforce_user_quote=bool(ctx_src), position=position,
+    )
+    return (None, err or "suppressed") if (err or cleaned is None) else (cleaned, None)
 
 
 def validate_jd_battleground_visual_call(
-    args: JdBattlegroundCardArgs | dict[str, Any],
-    sources: list[dict[str, Any]] | None = None,
+    args: JdBattlegroundCardArgs | dict[str, Any], sources: list[dict[str, Any]] | None = None, position: int = 0,
 ) -> tuple[dict[str, Any] | None, str | None]:
+    del sources
     raw = args.model_dump() if isinstance(args, BaseModel) else dict(args)
-    if not (raw.get("green_home") or raw.get("yellow_defense") or raw.get("red_danger")):
+    green, yellow, red = list(raw.get("green_home") or []), list(raw.get("yellow_defense") or []), list(raw.get("red_danger") or [])
+    if not (green or yellow or red):
         return None, "jd_battleground_card requires at least one zoned requirement"
-    return raw, None
+    jd_title, company = str(raw.get("jd_title") or "在投 JD 战况图")[:160], str(raw.get("company") or "")[:120]
+    title = str(raw.get("title") or (f"{company} · {jd_title}" if company else jd_title))[:160]
+    summary = str(raw.get("summary") or f"🟢 主场 {len(green)} 项 · 🟡 防守 {len(yellow)} 项 · 🔴 高危 {len(red)} 项")[:200]
+    return {
+        **raw, "id": str(raw.get("id") or f"b{position + 1}"), "type": "jd_battleground_card", "tool": "render_visual",
+        "layout": str(raw.get("layout") or "wide"), "title": title, "summary": summary, "card_type": "jd_battleground_card",
+    }, None
 
 
 COACH_RETAKE_VISUAL_SPEC = VisualKindSpec(
     kind="coach_retake_card",
     description="渲染模拟作答后的「改口重练建议」卡片（含要点骨架、证据锚点、90 秒参考逐字稿及单条真实原话习惯提醒）。",
     args_model=CoachRetakeCardArgs,
-    validator=validate_coach_retake_visual_call,
+    validator=_wrap_twin_visual_validator(validate_coach_retake_visual_call),
     aliases=("retake_card",),
 )
 
@@ -242,7 +257,7 @@ JD_BATTLEGROUND_VISUAL_SPEC = VisualKindSpec(
     kind="jd_battleground_card",
     description="渲染「在投 JD 战况图」卡片，将 JD 要求划分为 🟢 主场 / 🟡 防守 / 🔴 高危 并挂载 15/30/45 分钟模拟面入口。",
     args_model=JdBattlegroundCardArgs,
-    validator=validate_jd_battleground_visual_call,
+    validator=_wrap_twin_visual_validator(validate_jd_battleground_visual_call),
     aliases=("jd_battleground",),
 )
 
@@ -361,8 +376,14 @@ async def load_twin_session_pins(
     sess_ctx: dict[str, Any],
     *,
     pack_id: str,
+    response_language: str | None = None,
+    trace: dict[str, Any] | None = None,
+    question: str = "",
 ) -> dict[str, Any]:
     """Load or freeze session-1 authored_agent_md, pinned_profile_card, and coach flags."""
+    from app.platform.i18n.generation import saved_language
+
+    lang = saved_language(response_language)
     authored_agent_md = sess_ctx.get("authored_agent_md")
     authored_agent_md_to_pin: str | None = None
     if authored_agent_md is None:
@@ -375,21 +396,34 @@ async def load_twin_session_pins(
             authored_agent_md = ""
         authored_agent_md_to_pin = str(authored_agent_md)
 
-    pinned_card = sess_ctx.get("pinned_profile_card")
-    pinned_card_to_save: str | None = None
+    raw_pinned = sess_ctx.get("pinned_profile_card")
+    pinned_map = (
+        {str(k): str(v) for k, v in raw_pinned.items()}
+        if isinstance(raw_pinned, dict)
+        else ({"zh-CN": raw_pinned} if isinstance(raw_pinned, str) else {})
+    )
+    pinned_card = pinned_map.get(lang)
+    pinned_card_to_save: dict[str, str] | None = None
     if not isinstance(pinned_card, str):
-        card = await build_profile_card(session, row.workspace_id, pack_id=pack_id)
+        card = await build_profile_card(session, row.workspace_id, pack_id=pack_id, language=lang)
         pinned_card = card.to_prompt_text()
-        pinned_card_to_save = pinned_card
+        pinned_card_to_save = {**pinned_map, lang: pinned_card}
 
     coach_feedback = str(sess_ctx.get("coach_feedback") or "on").strip().lower()
+    norm_fb = "off" if coach_feedback == "off" else "on"
+    auto_cnt = int(sess_ctx.get("auto_retake_cards_count") or 0)
+    if isinstance(trace, dict):
+        trace["coach_context"] = {
+            "kind": "coach_context", "user_answer": question, "pack_id": pack_id,
+            "coach_feedback": norm_fb, "auto_retake_count": auto_cnt,
+        }
     return {
         "authored_agent_md": str(authored_agent_md or ""),
         "authored_agent_md_to_pin": authored_agent_md_to_pin,
         "pinned_profile_card": pinned_card,
         "pinned_profile_card_to_save": pinned_card_to_save,
-        "coach_feedback": "off" if coach_feedback == "off" else "on",
-        "auto_retake_cards_count": int(sess_ctx.get("auto_retake_cards_count") or 0),
+        "coach_feedback": norm_fb,
+        "auto_retake_cards_count": auto_cnt,
     }
 
 
@@ -399,6 +433,9 @@ async def load_twin_turn_tail_context(
     question: str,
 ) -> dict[str, Any]:
     """Fetch per-turn tail auto-recall and pending retired habit notices without touching prefix."""
+    from app.platform.i18n.core import request_language
+
+    lang = request_language()
     recall = await build_turn_auto_recall(
         session,
         row.workspace_id,
@@ -406,8 +443,9 @@ async def load_twin_turn_tail_context(
         session_created_at=row.created_at,
         limit_memories=5,
         max_tokens=550,
+        language=lang,
     )
-    retired = await pop_retired_habit_notices(session, row.workspace_id)
+    retired = await peek_retired_habit_notices(session, row.workspace_id)
     return {
         "auto_recall_text": recall.to_directive_text(),
         "auto_recall_updates": recall.mid_session_updates,
@@ -422,9 +460,12 @@ def append_twin_prefix_parts(
     language: str,
 ) -> None:
     """Append byte-constant Dual-Mode Coach contract and session-pinned ProfileCard to messages[0]."""
-    contract = DUAL_MODE_COACH_CONTRACT_EN if language == "en" else DUAL_MODE_COACH_CONTRACT_ZH
+    lang = "en" if language == "en" else "zh-CN"
+    contract = DUAL_MODE_COACH_CONTRACT_EN if lang == "en" else DUAL_MODE_COACH_CONTRACT_ZH
     prefix_parts.append(contract)
-    pinned_card = str(turn.get("pinned_profile_card") or context.get("pinned_profile_card") or "").strip()
+    raw_ctx = context.get("pinned_profile_card")
+    ctx_card = raw_ctx.get(lang, "") if isinstance(raw_ctx, dict) else (raw_ctx if lang == "zh-CN" else "")
+    pinned_card = str(turn.get("pinned_profile_card") or ctx_card or "").strip()
     if pinned_card:
         prefix_parts.append(pinned_card)
 
@@ -488,23 +529,11 @@ def apply_device_status_context(turn: dict[str, Any], request_data: dict[str, An
 
 
 __all__ = [
-    "COACH_RETAKE_VISUAL_SPEC",
-    "CoachRetakeCardArgs",
-    "DUAL_MODE_COACH_CONTRACT_EN",
-    "DUAL_MODE_COACH_CONTRACT_ZH",
-    "DeliveryIssuePayload",
-    "JD_BATTLEGROUND_VISUAL_SPEC",
-    "JdBattlegroundCardArgs",
-    "MAX_AUTO_RETAKE_CARDS_PER_SESSION",
-    "SESSION_COACH_FEEDBACK_SETTING",
-    "append_twin_prefix_and_directives",
-    "append_twin_prefix_parts",
-    "append_twin_turn_directives",
-    "apply_device_status_context",
-    "build_jd_battleground_card",
-    "load_twin_session_pins",
-    "load_twin_turn_tail_context",
-    "validate_coach_retake_card",
-    "validate_coach_retake_visual_call",
+    "COACH_RETAKE_VISUAL_SPEC", "CoachRetakeCardArgs", "DUAL_MODE_COACH_CONTRACT_EN",
+    "DUAL_MODE_COACH_CONTRACT_ZH", "DeliveryIssuePayload", "JD_BATTLEGROUND_VISUAL_SPEC",
+    "JdBattlegroundCardArgs", "MAX_AUTO_RETAKE_CARDS_PER_SESSION", "SESSION_COACH_FEEDBACK_SETTING",
+    "append_twin_prefix_and_directives", "append_twin_prefix_parts", "append_twin_turn_directives",
+    "apply_device_status_context", "build_jd_battleground_card", "load_twin_session_pins",
+    "load_twin_turn_tail_context", "validate_coach_retake_card", "validate_coach_retake_visual_call",
     "validate_jd_battleground_visual_call",
 ]

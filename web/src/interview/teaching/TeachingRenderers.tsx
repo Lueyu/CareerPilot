@@ -5,7 +5,7 @@ import { getWorkspace } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { parseBlankSegments } from "../exam/examState";
 import { CoachRetakeCard } from "../chat/CoachRetakeCard";
-import { JdBattlegroundCard } from "../chat/JdBattlegroundCard";
+import { JdBattlegroundCard, type JdBattlegroundCardData } from "../chat/JdBattlegroundCard";
 import { Icon } from "../kit/Icon";
 import { VernierSlider } from "../kit/PrecisionControls";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "../kit/TactileControls";
@@ -1501,10 +1501,14 @@ export function TeachingBlockBody({
   block,
   sources,
   onRetest,
+  sessionId,
+  onStartMock,
 }: {
   block: TeachingBlock;
   sources: TeachingEvidence[];
   onRetest?: (topic: string) => void;
+  sessionId?: number;
+  onStartMock?: (durationMinutes: 15 | 30 | 45, block: JdBattlegroundCardData) => void;
 }) {
   const locale = useLocale();
   const copy: CopyFn = (zh, en) => (locale === "en" ? en : zh);
@@ -1536,8 +1540,8 @@ export function TeachingBlockBody({
     case "mindmap":
       return <MindmapView key={resetKey} block={block} copy={copy} />;
     case "coach_retake_card":
-      return <CoachRetakeCard key={resetKey} block={block} />;
+      return <CoachRetakeCard key={resetKey} block={block} sessionId={sessionId} />;
     case "jd_battleground_card":
-      return <JdBattlegroundCard key={resetKey} block={block} />;
+      return <JdBattlegroundCard key={resetKey} block={block} onStartMock={onStartMock} />;
   }
 }

@@ -461,3 +461,115 @@ async def test_twin_api_endpoints_facts_retake_assisted_zero_skill_mutation_and_
         # 5. PUT /agent-md secret rejected
         r_sec = await client.put("/api/v1/twin/agent-md", json={"explain_items": ["sk-secret1234567890abcdef"]})
         assert r_sec.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_render_visual_twin_specs_and_coach_context_wiring(db_session, test_workspace) -> None:
+    from app.ai.harness.registry import ensure_plugins_bootstrapped
+    from app.ai.harness.tools.generic.visual_tool import validate_render_visual_call
+    from app.domains.learning.delivery_habits import (
+        STATUS_MASTERED_RETIRED,
+        ack_retired_habit_notices,
+        peek_retired_habit_notices,
+    )
+    from app.domains.study.chat.visual_dedup import assemble_study_blocks_and_prose
+    from app.domains.study.coach_contract import load_twin_session_pins, validate_coach_retake_visual_call
+
+    ensure_plugins_bootstrapped()
+
+    retake_blk, retake_err = validate_render_visual_call(
+        "coach_retake_card",
+        {
+            "title": "重构口径",
+            "content_points": ["先给 QPS 对比", "补充 OOM 降级"],
+            "script_90s": "峰值 QPS 3200...",
+            "evidence_anchors": ["ProjectCard:atlas"],
+            "delivery_issue": {"habit_id": "vague_quantification", "user_quote": "大概有三千吧", "coach_tip": "替换具体数值"},
+        },
+        sources=[],
+        position=0,
+    )
+    assert retake_err is None and retake_blk is not None
+    assert retake_blk["id"] == "b1"
+    assert retake_blk["type"] == "coach_retake_card"
+    assert retake_blk["tool"] == "render_visual"
+    assert retake_blk["title"] == "重构口径"
+    assert retake_blk["summary"]
+
+    jd_blk, jd_err = validate_render_visual_call(
+        "jd_battleground_card",
+        {
+            "jd_title": "Agent 工程师",
+            "company": "Acme",
+            "green_home": [{"requirement": "Multi-Agent", "evidence": "ProjectCard:atlas", "reason": "ok"}],
+        },
+        sources=[],
+        position=1,
+    )
+    assert jd_err is None and jd_blk is not None
+    assert jd_blk["id"] == "b2"
+    assert jd_blk["type"] == "jd_battleground_card"
+    assert jd_blk["tool"] == "render_visual"
+    assert jd_blk["summary"]
+
+    sess = StudySession(
+        workspace_id=test_workspace.id,
+        title="Coach Trace Session",
+        status="active",
+        active_mode="free",
+        context={"coach_feedback": "off", "auto_retake_cards_count": 0},
+    )
+    db_session.add(sess)
+    await db_session.flush()
+    trace: dict = {}
+    await load_twin_session_pins(
+        db_session,
+        sess,
+        sess.context,
+        pack_id="ai-engineering",
+        response_language="zh-CN",
+        trace=trace,
+        question="这里大概有三千并发吧",
+    )
+    assert trace["coach_context"]["coach_feedback"] == "off"
+    assert trace["coach_context"]["user_answer"] == "这里大概有三千并发吧"
+
+    # Muted session suppresses automatic coach_retake_card in both visual_dedup and visual validator
+    _, _, out_blks = assemble_study_blocks_and_prose(
+        raw_text="",
+        initial_dsml_stripped=False,
+        tool_blocks=[retake_blk],
+        proposal_blocks=[],
+        sources=[],
+        text_only_request=False,
+        max_blocks=4,
+        trace=trace,
+        strip_dsml_fn=lambda s: (s, False),
+        extract_blocks_fn=lambda s, _src: (s, []),
+    )
+    assert out_blks == []
+    assert trace.get("coach_retake_suppressed") is True
+
+    supp_blk, supp_err = validate_coach_retake_visual_call(retake_blk, [trace["coach_context"]])
+    assert supp_blk is None and supp_err == "suppressed"
+
+    # peek_retired_habit_notices must not mutate before explicit ack + commit
+    hab = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="Feedback",
+        tier="long_term",
+        content="habit",
+        slot_key="delivery_habit:vague_quantification",
+        status=MemoryItem.STATUS_ACTIVE,
+        meta={"habit_id": "vague_quantification", "label": "虚量化", "status": STATUS_MASTERED_RETIRED, "retired_pending_notice": True},
+    )
+    db_session.add(hab)
+    await db_session.commit()
+    peeked1 = await peek_retired_habit_notices(db_session, test_workspace.id)
+    assert len(peeked1) == 1
+    peeked2 = await peek_retired_habit_notices(db_session, test_workspace.id)
+    assert len(peeked2) == 1
+    acked = await ack_retired_habit_notices(db_session, test_workspace.id, [hab.id])
+    assert acked == 1
+    await db_session.commit()
+    assert await peek_retired_habit_notices(db_session, test_workspace.id) == []

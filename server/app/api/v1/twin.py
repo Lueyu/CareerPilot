@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.contracts.specs import PolicyPrincipal, RuntimeCapabilities
@@ -23,8 +23,10 @@ from app.domains.learning.delivery_habits import dismiss_habit_observation, list
 from app.domains.learning.plugin_helpers import invalidate_memory_dependents
 from app.domains.learning.profile_card import build_profile_card
 from app.domains.project.intake_workflow import IntakeAnswerItem, run_cold_start_flow
+from app.domains.project.narratives import generate_followup_bank_30, generate_project_narratives
 from app.domains.study.coach_contract import build_jd_battleground_card, validate_coach_retake_card
 from app.models import MemoryItem, StudyMessage, StudySession, Workspace
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.workspace.authored_store import (
     AuthoredSecretRejectedError,
     ensure_no_authored_secrets,
@@ -32,6 +34,21 @@ from app.platform.workspace.authored_store import (
 )
 
 router = APIRouter(prefix="/twin", tags=["twin"])
+
+
+def _to_policy_principal(ws: Workspace, auth: AuthenticatedPrincipal | None) -> PolicyPrincipal:
+    """Convert request `AuthenticatedPrincipal | None` + `Workspace` into `PolicyPrincipal`."""
+    raw_tier = str(getattr(auth, "account_tier", "standard") or "standard")
+    tier: Literal["standard", "developer"] = "developer" if raw_tier == "developer" else "standard"
+    return PolicyPrincipal(
+        is_owner=bool(getattr(auth, "is_owner", False)),
+        is_demo=bool(ws.is_demo or ws.slug == "demo"),
+        channel="web",
+        account_id=getattr(auth, "account_id", None),
+        workspace_id=ws.id,
+        auth_method=str(getattr(auth, "auth_method", "pat") or "pat"),
+        account_tier=tier,
+    )
 
 
 class CorrectFactBody(BaseModel):
@@ -86,7 +103,7 @@ async def get_twin_profile(
                 MemoryItem.workspace_id == ws.id,
                 MemoryItem.status == MemoryItem.STATUS_ACTIVE,
                 MemoryItem.slot_key.is_distinct_from("twin:friction_signals"),
-                ~MemoryItem.slot_key.like("delivery_habit:%"),
+                or_(MemoryItem.slot_key.is_(None), ~MemoryItem.slot_key.like("delivery_habit:%")),
             )
             .order_by(MemoryItem.updated_at.desc(), MemoryItem.id.desc())
             .limit(40)
@@ -123,13 +140,14 @@ async def correct_twin_fact(
     body: CorrectFactBody,
     session: AsyncSession = Depends(get_session),
     ws: Workspace = Depends(get_workspace),
-    principal: PolicyPrincipal = Depends(get_workspace_principal),
+    auth_principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ) -> dict[str, Any]:
     try:
         ensure_no_authored_secrets(body.corrected_content)
     except (AuthoredSecretRejectedError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    principal = _to_policy_principal(ws, auth_principal)
     decision = PolicyEngine().decide(
         principal,
         RuntimeCapabilities(),
@@ -137,7 +155,7 @@ async def correct_twin_fact(
         PolicyTarget(name="twin.facts.correct", risk="T1", undo_supported=True, target_kind="resource_op"),
     )
     if decision.kind != "allow":
-        raise HTTPException(status_code=403, detail=decision.reason)
+        raise HTTPException(status_code=403, detail=decision.message)
 
     old_mem = await session.scalar(
         select(MemoryItem).where(MemoryItem.id == body.memory_id, MemoryItem.workspace_id == ws.id)
@@ -198,14 +216,14 @@ async def dismiss_twin_habit(
     memory_id: int,
     session: AsyncSession = Depends(get_session),
     ws: Workspace = Depends(get_workspace),
-    principal: PolicyPrincipal = Depends(get_workspace_principal),
+    auth_principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ) -> dict[str, Any]:
     try:
         out = await dismiss_habit_observation(
             session,
             ws.id,
             memory_id,
-            principal=principal,
+            principal=_to_policy_principal(ws, auth_principal),
             runtime=RuntimeCapabilities(),
             pack_id=str(getattr(ws, "pack_id", "") or "ai-engineering"),
         )
@@ -222,7 +240,7 @@ async def put_twin_agent_md(
     body: UpdateAgentMdBody,
     session: AsyncSession = Depends(get_session),
     ws: Workspace = Depends(get_workspace),
-    principal: PolicyPrincipal = Depends(get_workspace_principal),
+    auth_principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ) -> dict[str, Any]:
     try:
         res = await update_agent_md_dual_track(
@@ -231,7 +249,7 @@ async def put_twin_agent_md(
             explain_items=body.explain_items,
             exam_items=body.exam_items,
             mode=body.mode,
-            principal=principal,
+            principal=_to_policy_principal(ws, auth_principal),
             runtime=RuntimeCapabilities(),
             summary=body.summary,
         )
@@ -377,6 +395,20 @@ async def post_coach_retake(
         "skill_state_mutated": False,
         "card": card,
     }
+
+
+@router.get("/projects/{project_id}/narratives")
+async def get_project_twin_narratives(
+    project_id: int,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    try:
+        narratives = await generate_project_narratives(session, ws.id, project_id)
+        bank = await generate_followup_bank_30(session, ws.id, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {**narratives, "followup_bank_30": bank}
 
 
 __all__ = ["router"]

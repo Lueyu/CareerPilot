@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
+import { DreamReportCard } from "../chat/DreamReportCard";
 import {
   ButtonLink,
   dateText,
@@ -313,6 +314,8 @@ export default function LongTermMemorySection() {
           {canInspectPrompt && <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>}
         </div>
       </div>
+
+      <DreamReportCard />
 
       {legacyNoiseItems.length > 0 && (
         <section className="cp-ltm-noise-banner" data-testid="ltm-noise-cleanup-banner" role="region" aria-label="历史低价值记忆清理">

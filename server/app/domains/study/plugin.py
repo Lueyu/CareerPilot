@@ -16,6 +16,12 @@ from app.ai.harness.contracts import (
 from app.models import Workspace
 from app.platform.runtime.profile import get_profile_defaults
 from app.domains.study.case_workflow import CASE_WORKFLOW_SPEC
+from app.domains.study.coach_contract import (
+    COACH_RETAKE_VISUAL_SPEC,
+    JD_BATTLEGROUND_VISUAL_SPEC,
+    SESSION_COACH_FEEDBACK_SETTING,
+)
+from app.domains.study.voice_mock_workflow import VOICE_MOCK_WORKFLOW_SPEC
 from app.domains.study.plugin_helpers import (
     EmptyWorkflowArgs,
     GrillStartArgs,
@@ -260,6 +266,7 @@ STUDY_PLUGIN = CapabilityPlugin(
             ui_navigate="/settings",
             synonyms=("每日语音模拟面上限", "语音模拟面配额", "daily mock limit", "voice quota", "BYOK", "self_hosted"),
         ),
+        SESSION_COACH_FEEDBACK_SETTING,
     ),
     resources=(
         ResourceKind(
@@ -352,9 +359,10 @@ STUDY_PLUGIN = CapabilityPlugin(
             },
         ),
         CASE_WORKFLOW_SPEC,
+        VOICE_MOCK_WORKFLOW_SPEC,
     ),
     skills_dir=Path(__file__).resolve().parent / "skill_directives",
-    visuals=_build_visual_specs(),
+    visuals=(*_build_visual_specs(), COACH_RETAKE_VISUAL_SPEC, JD_BATTLEGROUND_VISUAL_SPEC),
 )
 
 assert len(TOOL_NAME_BY_TYPE) == 11

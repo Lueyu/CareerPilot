@@ -124,11 +124,12 @@ def test_all_six_plugins_register_and_meet_description_and_route_contracts() -> 
     assert comp_res is not None and comp_res.readonly is True and len(comp_res.ops) == 0
     assert exam_res is not None and exam_res.readonly is True and len(exam_res.ops) == 0
 
-    # All 11 visuals & 11 skills
-    assert len(reg.visuals.all()) == 11
+    # All 11 teaching visuals + 2 Wave 5 Twin/Coach visuals (13 total)
+    assert len(reg.visuals.all()) >= 13
     for kind in (
         "analogy_card", "diagram", "table", "step_stepper", "interactive_lab",
         "code_block", "chart", "micro_check", "interview_playbook", "formula_breakdown", "mindmap",
+        "coach_retake_card", "jd_battleground_card",
     ):
         vis = reg.visuals.resolve(kind)
         assert vis is not None, f"Missing visual {kind}"

@@ -23,6 +23,7 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
         and turn.get("pinned_pack_id_to_save") is None
+        and turn.get("auto_retake_cards_count_next") is None
     ):
         return
     from sqlalchemy import text as sql_text
@@ -41,6 +42,8 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
         p_flags, p_fp = turn["toolset_pins_to_save"]
         pin_expr = func.jsonb_set(pin_expr, array(["toolset_pinned_flags"]), literal(p_flags, type_=JSONB), True)
         pin_expr = func.jsonb_set(pin_expr, array(["toolset_fingerprint"]), literal(p_fp, type_=JSONB), True)
+    if turn.get("auto_retake_cards_count_next") is not None:
+        pin_expr = func.jsonb_set(pin_expr, array(["auto_retake_cards_count"]), literal(int(turn["auto_retake_cards_count_next"]), type_=JSONB), True)
     await session.execute(update(StudySession).where(StudySession.id == turn["row"].id).values(context=pin_expr))
 
 
@@ -52,6 +55,7 @@ async def persist_session_prefix_pins(pkg: Any, turn: dict[str, Any]) -> None:
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
         and turn.get("pinned_pack_id_to_save") is None
+        and turn.get("auto_retake_cards_count_next") is None
     ):
         return
     try:
@@ -90,6 +94,7 @@ async def run_post_turn_memory_consolidation(
             or turn.get("toolset_pins_to_save") is not None
             or turn.get("pinned_prompt_action_to_save") is not None
             or turn.get("pinned_pack_id_to_save") is not None
+            or turn.get("auto_retake_cards_count_next") is not None
         )
         clean_text = (effective_user_text or "").strip()
         needs_memory_consolidation = (

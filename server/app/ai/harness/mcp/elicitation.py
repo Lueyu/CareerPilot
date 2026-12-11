@@ -3,15 +3,16 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import mcp.types as mcp_types
 from mcp.server.lowlevel import Server
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.harness.tools.hitl import reject_tool_invocation
-from app.ai.harness.tools.registry import AgentToolContext
 from app.ai.telemetry.diagnostics import redact_sensitive_payload
+
+if TYPE_CHECKING:
+    from app.ai.harness.tools.registry import AgentToolContext
 
 _log = logging.getLogger("interviewbuddy.mcp.elicitation")
 
@@ -182,6 +183,8 @@ async def maybe_present_mcp_elicitation(
 
     # User may reject/cancel a pending proposal via MCP, NEVER approve it.
     if action in ("decline", "cancel") and inv_id is not None:
+        from app.ai.harness.tools.hitl import reject_tool_invocation
+
         await reject_tool_invocation(
             session,
             ctx.workspace_id,

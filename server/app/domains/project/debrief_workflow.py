@@ -13,10 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.contracts import OpSpec, WorkflowSpec
 from app.ai.harness.policy import PolicyEngine, PolicyTarget
-from app.ai.harness.registry import get_harness_registry
-from app.ai.harness.tools.generic.errors import persist_policy_proposal
-from app.ai.harness.tools.hitl import register_hitl_committer
-from app.ai.harness.tools.registry import AgentToolContext
 from app.ai.packs import load_pack_dir, resolve_pack_id_for_workspace, resolve_packs_root
 from app.domains.bank.taxonomy import ensure_workspace_skills
 from app.models import (
@@ -61,6 +57,8 @@ def _ctx_ws_id(ctx: Any) -> int:
 
 def _load_pack_spec(pack_id: str):
     try:
+        from app.ai.harness.registry import get_harness_registry
+
         loaded = get_harness_registry().packs.get_loaded(pack_id)
         if loaded is not None:
             return loaded
@@ -317,11 +315,16 @@ async def _commit_debrief_batch(session: AsyncSession, invocation: Any, now: dat
     }
 
 
-register_hitl_committer("debrief_batch_commit", _commit_debrief_batch)
+def register_debrief_runtime_hooks() -> None:
+    """Register M3 debrief HITL committer outside plugin import cycles."""
+    from app.ai.harness.tools.hitl import register_hitl_committer
+
+    register_hitl_committer("debrief_batch_commit", _commit_debrief_batch)
 
 
 async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, params: Any = None) -> dict[str, Any]:
     """Dispatch M3 Post-Interview Debrief actions."""
+    register_debrief_runtime_hooks()
     args = params if isinstance(params, DebriefActionArgs) else DebriefActionArgs.model_validate(params or {})
     ws_id = _ctx_ws_id(ctx)
     ws = await session.get(Workspace, ws_id)
@@ -412,12 +415,17 @@ async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, param
         if not chosen:
             raise ValueError("Select at least one debrief item to commit")
         pack_id = resolve_pack_id_for_workspace(ws)
-        loaded = _load_pack_spec(pack_id)
+        from app.ai.harness.tools.generic.errors import build_policy_principal, build_runtime_capabilities, persist_policy_proposal, resolve_pack_contract
+        from app.ai.harness.tools.registry import AgentToolContext
+
         tool_ctx = AgentToolContext(
             workspace_id=ws_id, session_id=sess_row.id, is_owner=bool(getattr(ctx, "is_owner", False)),
             channel=getattr(ctx, "channel", "web") or "web", is_demo=bool(getattr(ctx, "is_demo", False)), pack_id=pack_id,
         )
-        decision = PolicyEngine().decide(tool_ctx, tool_ctx, loaded.manifest, PolicyTarget(name="debrief_batch_commit", risk="T2", undo_supported=False))
+        decision = PolicyEngine().decide(
+            build_policy_principal(tool_ctx), build_runtime_capabilities(tool_ctx), resolve_pack_contract(tool_ctx),
+            PolicyTarget(name="debrief_batch_commit", risk="T2", undo_supported=False),
+        )
         company = args.company.strip() or state.get("company") or "面经来源"
         role = args.role.strip() or state.get("role") or ""
         round_label = args.round_label.strip() or state.get("round_label") or "复盘真题"
@@ -429,8 +437,14 @@ async def run_debrief_action(action: str, session: AsyncSession, ctx: Any, param
             diff_fields=[{"label": "面经真题入库", "before": "0 条", "after": f"{len(chosen)} 题 + asked_in + RETEST"}],
         )
         block = dict(res.get("_ui_proposal_block") or {})
-        block.update({"ok": True, "status": "pending_approval", "invocation_id": res["invocation_id"]})
-        return block
+        inv_id = res["invocation_id"]
+        return {
+            **block,
+            "ok": True,
+            "status": "pending_approval",
+            "invocation_id": inv_id,
+            "tool_proposal": {**block, "invocation_id": inv_id},
+        }
 
     raise ValueError(f"Unsupported interview_debrief action: {action}")
 

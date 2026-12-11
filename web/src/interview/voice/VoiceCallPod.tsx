@@ -278,7 +278,7 @@ export function VoiceCallPod({
       void api.post(`/voice-mock/${activeSid}/pause`, { elapsed_seconds: elapsedRef.current }).catch(() => {});
     }
     setCallPhase("paused");
-  }, [checkpointKey, interviewerTurnId, packId, pressure, recorder, sessionId, tts]);
+  }, [activeSid, checkpointKey, interviewerTurnId, packId, pressure, recorder, sessionId, tts, voiceMockEnabled]);
 
   // Pause & persist checkpoint on visibilitychange hidden or offline
   useEffect(() => {
@@ -432,6 +432,8 @@ export function VoiceCallPod({
       if (res.battle_report) {
         setBattleReport(res.battle_report);
         onReportReady?.(res.battle_report);
+        setCallPhase("ready");
+        return;
       }
       onFinish?.();
     } finally {
@@ -468,6 +470,7 @@ export function VoiceCallPod({
       } finally {
         setManagedBusy(false);
       }
+      return;
     }
     onStuck?.();
   }

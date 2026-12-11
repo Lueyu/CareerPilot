@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { api } from "../../api/client";
 import { useLocale } from "../../i18n";
 
 export interface CoachDeliveryIssue {
@@ -85,12 +86,7 @@ export function CoachRetakeCard({
       if (onSubmitRetake) {
         await onSubmitRetake(payload);
       } else {
-        await fetch("/api/v1/twin/retake", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, evidence_anchors: anchors, content_points: points }),
-        });
+        await api.post("/twin/retake", { ...payload, evidence_anchors: anchors, content_points: points });
       }
       setSubmittedNotice(
         coveredMode
@@ -112,10 +108,7 @@ export function CoachRetakeCard({
     if (onDismissHabit) {
       await onDismissHabit(issue);
     } else if (issue.memory_id) {
-      await fetch(`/api/v1/twin/habits/${issue.memory_id}/dismiss`, {
-        method: "POST",
-        credentials: "include",
-      });
+      await api.post(`/twin/habits/${issue.memory_id}/dismiss`, {});
     }
     setHabitDismissed(true);
   }

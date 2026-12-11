@@ -65,11 +65,12 @@ class EditSession(Input):
     project_id: PositiveId | None = None
     mode: Mode | None = None
     active_mode: Literal["free", "interview", "mock", "project", "voice_mock"] | None = None
+    coach_feedback: Literal["on", "off"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     status: Literal["active", "ended"] | None = None
     active_exam_id: PositiveId | None = None
     active_question_order: PositiveId | None = None
-    voice_mock: dict[str, Any] | None = None
+    voice_mock_checkpoint: dict[str, Any] | None = None
 
 
 class InterviewQuestionRequest(Input):
@@ -518,8 +519,47 @@ async def edit(
         row.title = body.title
     if body.status is not None:
         row.status = body.status
-    if body.voice_mock is not None:
-        row.context = {**row.context, "voice_mock": body.voice_mock}
+    if body.voice_mock_checkpoint is not None:
+        row.context = {**row.context, "voice_mock_checkpoint": body.voice_mock_checkpoint}
+    if body.coach_feedback is not None:
+        from app.ai.harness.contracts.specs import PolicyPrincipal, RuntimeCapabilities
+        from app.ai.harness.policy import PolicyEngine, PolicyTarget
+        from app.domains.config_control.audit import record_config_audit
+
+        raw_tier = str(getattr(principal, "account_tier", "standard") or "standard")
+        pp = PolicyPrincipal(
+            is_owner=bool(getattr(principal, "is_owner", False)),
+            is_demo=bool(ws.is_demo or ws.slug == "demo"),
+            channel="web",
+            account_id=getattr(principal, "account_id", None),
+            workspace_id=ws.id,
+            auth_method=str(getattr(principal, "auth_method", "pat") or "pat"),
+            account_tier="developer" if raw_tier == "developer" else "standard",
+        )
+        decision = PolicyEngine().decide(
+            pp,
+            RuntimeCapabilities(),
+            None,
+            PolicyTarget(name="session.coach_feedback", risk="T1", undo_supported=True, target_kind="setting"),
+        )
+        if decision.kind != "allow":
+            raise HTTPException(status_code=403, detail=decision.message)
+        prev_fb = str((row.context or {}).get("coach_feedback") or "on")
+        row.context = {**row.context, "coach_feedback": body.coach_feedback}
+        await record_config_audit(
+            session,
+            workspace_id=ws.id,
+            session_id=row.id,
+            domain="study",
+            action="session.coach_feedback",
+            summary=f"切换会话实时教练点评开关 ({prev_fb} -> {body.coach_feedback})",
+            risk_tier="T1",
+            target_ref=f"study_session:{row.id}",
+            before={"coach_feedback": prev_fb},
+            after={"coach_feedback": body.coach_feedback},
+            undo_supported=True,
+            actor_account_id=getattr(principal, "account_id", None),
+        )
     row.updated_at = datetime.now(timezone.utc)
     await session.commit()
     return session_item(row, is_developer=_is_developer_principal(principal, ws))

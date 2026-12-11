@@ -503,3 +503,87 @@ async def test_mcp_http_tokens_crud_and_streamable_http_endpoint(db_session) -> 
             assert r_after.status_code == 401
     finally:
         await mcp_http.shutdown_mcp_http_managers()
+
+
+@pytest.mark.asyncio
+async def test_mcp_coach_extracts_ui_visual_block_and_respects_denied_llm(db_session, test_workspace, monkeypatch) -> None:
+    from app.ai.harness.tools.generic.errors import resolve_harness_registry
+    from app.ai.llm.adapter import LLMCallResult
+    from app.domains.study import mcp_coach
+    from app.api.v1 import mcp_http
+
+    resolve_harness_registry()
+
+    # Denied workspace config MUST NOT silently fall back to env LLM_API_KEY
+    monkeypatch.setenv("LLM_API_KEY", "sk-env-must-not-bypass-denied")
+
+    async def _denied_cfg(*_args, **_kwargs):
+        return {"source": "denied", "api_key": "", "provider": "openai", "model": "gpt-4o-mini"}
+
+    monkeypatch.setattr(mcp_coach, "resolve_effective_llm_config", _denied_cfg)
+
+    class _FailIfCalledAdapter:
+        async def complete(self, *_args, **_kwargs):
+            raise AssertionError("LLM must not be called when source=='denied'")
+
+    monkeypatch.setattr(mcp_coach, "AgentAdapter", lambda: _FailIfCalledAdapter())
+
+    ctx = AgentToolContext(
+        workspace_id=test_workspace.id,
+        is_owner=False,
+        auth_method="mcp_token",
+        channel="mcp",
+        pack_id="ai-engineering",
+        mcp_scopes=frozenset({"mcp:coach", "mcp:read"}),
+    )
+    res_denied = await mcp_coach.run_mcp_coach(db_session, ctx, message="讲讲 Tool Use 幂等性")
+    assert res_denied["ok"] is True
+
+    # _ui_visual_block emitted by render_visual MUST be extracted into coach blocks
+    class _ToolThenAnswerAdapter:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMCallResult(
+                    ok=True,
+                    content="",
+                    tool_calls=(
+                        {
+                            "id": "call_vis_1",
+                            "type": "function",
+                            "function": {
+                                "name": "render_visual",
+                                "arguments": json.dumps(
+                                    {
+                                        "kind": "analogy_card",
+                                        "spec": {
+                                            "title": "幂等类比",
+                                            "summary": "快递单号去重",
+                                            "core_intuition": "同一 request_id 只执行一次写入",
+                                            "analogy": "快递单号去重",
+                                            "takeaway": "重试不重复扣款",
+                                        },
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            },
+                        },
+                    ),
+                )
+            return LLMCallResult(ok=True, content="已生成幂等性类比卡片。")
+
+    monkeypatch.setattr(mcp_coach, "AgentAdapter", lambda: _ToolThenAnswerAdapter())
+    reply, blocks, _props = await mcp_coach._run_llm_coach_loop(
+        db_session,
+        ctx,
+        system_prompt="You are coach",
+        user_message="讲讲幂等性",
+        ws=test_workspace,
+        cfg={"source": "owner", "api_key": "sk-test", "provider": "openai", "model": "gpt-4o-mini"},
+    )
+    assert reply == "已生成幂等性类比卡片。"
+    assert len(blocks) == 1 and blocks[0]["type"] == "analogy_card"
+    assert mcp_http  # ensure module imported cleanly with fail-closed scope assignment

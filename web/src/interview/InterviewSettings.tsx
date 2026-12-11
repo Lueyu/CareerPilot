@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   api,
   ApiError,
@@ -651,6 +651,9 @@ export default function InterviewSettings() {
             "Configure your multi-model provider pool, appearance preferences, local account workspaces, and runtime diagnostics.",
           )}
         </p>
+        <Link to="/settings/twin" className="ia-secondary" data-testid="settings-twin-link">
+          {label("分身眼中的你 · 数字孪生档案 →", "Digital Twin Profile →")}
+        </Link>
       </header>
 
       <div className="ia-settings-layout" data-testid="settings-two-level-layout">

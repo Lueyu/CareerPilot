@@ -179,38 +179,52 @@ async def record_habit_turn_observation(
     return existing
 
 
-async def pop_retired_habit_notices(session: AsyncSession, workspace_id: int) -> list[dict[str, Any]]:
-    """Consume pending habit-retirement notifications so they appear once on next turn."""
+async def peek_retired_habit_notices(session: AsyncSession, workspace_id: int) -> list[dict[str, Any]]:
+    """Read pending habit-retirement notifications without mutating the session."""
     rows = (
         await session.scalars(
             select(MemoryItem).where(
-                MemoryItem.workspace_id == workspace_id,
-                MemoryItem.mtype == "Feedback",
-                MemoryItem.slot_key.like("delivery_habit:%"),
-                MemoryItem.status == MemoryItem.STATUS_ACTIVE,
+                MemoryItem.workspace_id == workspace_id, MemoryItem.mtype == "Feedback",
+                MemoryItem.slot_key.like("delivery_habit:%"), MemoryItem.status == MemoryItem.STATUS_ACTIVE,
             )
         )
     ).all()
     notices: list[dict[str, Any]] = []
-    now = datetime.now(timezone.utc)
     for row in rows:
         meta = dict(row.meta or {})
         if meta.get("status") == STATUS_MASTERED_RETIRED and meta.get("retired_pending_notice"):
             hid = str(meta.get("habit_id") or "")
             label = str(meta.get("label") or hid)
-            notices.append(
-                {
-                    "memory_id": row.id,
-                    "habit_id": hid,
-                    "label": label,
-                    "message": f"习惯已改进毕业[{label}]：连续 {meta.get('opportunity_streak_clean', 3)} 次真实作答保持清晰表达，后续不再反复提醒。",
-                }
-            )
+            notices.append({
+                "memory_id": row.id, "habit_id": hid, "label": label,
+                "message": f"习惯已改进毕业[{label}]：连续 {meta.get('opportunity_streak_clean', 3)} 次真实作答保持清晰表达，后续不再反复提醒。",
+            })
+    return notices
+
+
+async def ack_retired_habit_notices(session: AsyncSession, workspace_id: int, memory_ids: Sequence[int]) -> int:
+    """Clear `retired_pending_notice` flag for acknowledged delivery-habit memories."""
+    clean_ids = [int(mid) for mid in memory_ids if mid]
+    if not clean_ids:
+        return 0
+    rows = (await session.scalars(select(MemoryItem).where(MemoryItem.workspace_id == workspace_id, MemoryItem.id.in_(clean_ids)))).all()
+    now, acked = datetime.now(timezone.utc), 0
+    for row in rows:
+        meta = dict(row.meta or {})
+        if meta.get("retired_pending_notice"):
             meta["retired_pending_notice"] = False
-            row.meta = meta
-            row.updated_at = now
-    if notices:
+            row.meta, row.updated_at = meta, now
+            acked += 1
+    if acked:
         await session.flush()
+    return acked
+
+
+async def pop_retired_habit_notices(session: AsyncSession, workspace_id: int) -> list[dict[str, Any]]:
+    """Consume pending habit-retirement notifications so they appear once on next turn."""
+    notices = await peek_retired_habit_notices(session, workspace_id)
+    if notices:
+        await ack_retired_habit_notices(session, workspace_id, [int(n["memory_id"]) for n in notices if n.get("memory_id")])
     return notices
 
 
@@ -231,7 +245,7 @@ async def dismiss_habit_observation(
         PolicyTarget(name="twin.habit.dismiss", risk="T1", undo_supported=True, target_kind="resource_op"),
     )
     if decision.kind != "allow":
-        raise PermissionError(f"Policy denied dismissing habit observation: {decision.reason}")
+        raise PermissionError(f"Policy denied dismissing habit observation: {decision.message}")
 
     row = await session.scalar(
         select(MemoryItem).where(

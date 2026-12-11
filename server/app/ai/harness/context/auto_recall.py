@@ -72,29 +72,38 @@ class AutoRecallResult:
         return self.rendered_text
 
 
+_RECALL_COPY: dict[str, tuple[str, str, str, str]] = {
+    "zh-CN": ("[按题召回事实与决策]", "[1-hop 关联证据/题目]", "[本会话内最新纠偏与新增暴露点]", "新暴露独立失分"),
+    "en": ("[Turn-Matched Facts & Decisions]", "[1-Hop Linked Evidence / Questions]", "[In-Session Updates & Exposure]", "New independent miss"),
+}
+
+
 def _render_recall_directive(
     memories: list[dict[str, Any]],
     linked_items: list[dict[str, Any]],
     mid_session_updates: list[dict[str, Any]],
     *,
     max_tokens: int,
+    language: str = "zh-CN",
 ) -> tuple[str, int]:
+    hdr_m, hdr_l, hdr_d, _ = _RECALL_COPY["en" if language == "en" else "zh-CN"]
+
     def _build(mems: list[dict[str, Any]], links: list[dict[str, Any]], deltas: list[dict[str, Any]]) -> str:
         if not mems and not links and not deltas:
             return ""
         lines = ["<turn_auto_recall>"]
         if mems:
-            lines.append("[按题召回事实与决策]")
+            lines.append(hdr_m)
             for m in mems:
                 lines.append(f"- [{m['provenance']}] ({m['mtype']}) {m['content']}")
         if links:
-            lines.append("[1-hop 关联证据/题目]")
+            lines.append(hdr_l)
             for l in links:
                 lines.append(
                     f"- [{l['relation']} | {l['provenance']}] {l['entity_kind']}:{l['entity_id']} {l['summary']}"
                 )
         if deltas:
-            lines.append("[本会话内最新纠偏与新增暴露点]")
+            lines.append(hdr_d)
             for d in deltas:
                 lines.append(f"- [{d.get('provenance') or 'session_delta'}] {d['content']}")
         lines.append("</turn_auto_recall>")
@@ -258,6 +267,7 @@ async def build_turn_auto_recall(
     session_created_at: datetime | None = None,
     limit_memories: int = 5,
     max_tokens: int = 600,
+    language: str = "zh-CN",
 ) -> AutoRecallResult:
     """Retrieve 3-5 relevant memories, 1-hop KnowledgeLinks, and mid-session deltas for tail directives."""
     tokens = _query_tokens(query)
@@ -274,7 +284,7 @@ async def build_turn_auto_recall(
         )
     ).all()
 
-    scored: list[tuple[float, MemoryItem]] = []
+    scored: list[tuple[float, float, MemoryItem]] = []
     mid_session_updates: list[dict[str, Any]] = []
     for mem in active_mems:
         meta = mem.meta if isinstance(mem.meta, dict) else {}
@@ -292,11 +302,15 @@ async def build_turn_auto_recall(
         lex = _score_text(str(mem.content or ""), tokens)
         imp = float(mem.importance or 0.7)
         bonus = 0.15 if prov == "user_statement" else 0.0
-        scored.append((lex * 2.0 + imp * 0.4 + bonus, mem))
+        scored.append((lex, lex * 2.0 + imp * 0.4 + bonus, mem))
 
-    scored.sort(key=lambda pair: (pair[0], pair[1].id), reverse=True)
+    scored.sort(key=lambda pair: (pair[1], pair[2].id), reverse=True)
     top_n = max(1, min(int(limit_memories), 5))
-    selected_mems = [m for score, m in scored[:top_n] if (not tokens or score > 0.35 or m in [x for _, x in scored[:3]])][:top_n]
+    selected_mems = (
+        [m for lex, score, m in scored if (lex > 0.0 and score > 0.35)][:top_n]
+        if tokens
+        else [m for _, _, m in scored[: min(top_n, 3)]]
+    )
 
     memories_out = [
         {
@@ -328,6 +342,7 @@ async def build_turn_auto_recall(
                 .limit(3)
             )
         ).all()
+        miss_prefix = _RECALL_COPY["en" if language == "en" else "zh-CN"][3]
         for cfg, title, verdict in miss_rows:
             if isinstance(cfg, dict) and (cfg.get("assistance") == "ASSISTED" or cfg.get("assisted")):
                 continue
@@ -335,7 +350,7 @@ async def build_turn_auto_recall(
                 {
                     "kind": "exam_miss",
                     "provenance": "independent_exam",
-                    "content": f"新暴露独立失分({verdict})：{str(title or '')[:120]}",
+                    "content": f"{miss_prefix}({verdict})：{str(title or '')[:120]}" if language != "en" else f"{miss_prefix} ({verdict}): {str(title or '')[:120]}",
                 }
             )
 
@@ -344,6 +359,7 @@ async def build_turn_auto_recall(
         linked_items,
         mid_session_updates[:4],
         max_tokens=max_tokens,
+        language=language,
     )
     return AutoRecallResult(
         memories=memories_out,

@@ -189,7 +189,7 @@ async def _resolve_http_mcp_context(server: Server, session: AsyncSession) -> Ag
         device_capabilities=frozenset(caps),
         pack_id=pack_id,
         pack_contract=pack,
-        mcp_scopes=principal.scopes if principal.scopes else ALL_MCP_SCOPES,
+        mcp_scopes=principal.scopes if principal.scopes is not None else frozenset(),
     )
 
 

@@ -1718,6 +1718,7 @@ def create_test_harness_app():
     from contextlib import asynccontextmanager, suppress
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
+    from app.ai.harness.registry import ensure_plugins_bootstrapped
     from app.ai.rag.knowledge_indexer import shutdown_knowledge_tasks
     from app.ai.rsi.overrides import refresh_active_tier1_experiments
     from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
@@ -1737,7 +1738,9 @@ def create_test_harness_app():
         config_actions,
         curation,
         dashboard,
+        debrief,
         devices,
+        dreaming,
         evolution,
         exams,
         feedback,
@@ -1747,6 +1750,7 @@ def create_test_harness_app():
         learning_feedback,
         learning_memory,
         learning_projects,
+        mcp_http,
         memory,
         model_registry,
         observatory,
@@ -1774,6 +1778,8 @@ def create_test_harness_app():
         telemetry,
         tool_invocations,
         trajectories,
+        twin,
+        voice_mock,
     )
     from app.domains.devices.service import lookup_workspace_devices
     from app.platform.runtime.capabilities import set_device_lookup_hook
@@ -1821,12 +1827,14 @@ def create_test_harness_app():
         except RecoveryBlocked:
             pass
         try:
+            ensure_plugins_bootstrapped()
             yield
         finally:
             await asyncio.gather(
                 shutdown_live_exam_tasks(),
                 shutdown_active_generations(),
                 shutdown_knowledge_tasks(),
+                mcp_http.shutdown_mcp_http_managers(),
                 bank.shutdown_import_tasks(),
                 question_generation.shutdown_generation_tasks(),
                 return_exceptions=True,
@@ -1907,8 +1915,13 @@ def create_test_harness_app():
         devices.router,
         packs.router,
         captures.router,
+        twin.router,
+        dreaming.router,
+        voice_mock.router,
+        debrief.router,
     ):
         bench_app.include_router(r, prefix="/api/v1")
+    bench_app.include_router(mcp_http.router)
     bench_app.include_router(metrics_api.router)
     set_device_lookup_hook(lookup_workspace_devices)
 

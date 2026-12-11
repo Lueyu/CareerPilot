@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { api } from "../../api/client";
 import { useLocale } from "../../i18n";
 
 export interface TwinFactItem {
@@ -75,11 +76,12 @@ export function TwinProfile({ initialProfile, language, onColdStart }: TwinProfi
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   async function refresh() {
-    const res = await fetch("/api/v1/twin/profile", { credentials: "include" });
-    if (res.ok) {
-      const data: TwinProfileData = await res.json();
+    try {
+      const data = await api.get<TwinProfileData>("/twin/profile");
       setProfile(data);
       setExplainDraft((data.agent_md?.explain_style || []).join("\n"));
+    } catch {
+      setStatusMsg(isEn ? "Failed to load twin profile." : "加载数字分身档案失败。");
     }
   }
 
@@ -91,28 +93,27 @@ export function TwinProfile({ initialProfile, language, onColdStart }: TwinProfi
 
   async function handleSaveFact(memoryId: number) {
     if (!factDraft.trim()) return;
-    const res = await fetch("/api/v1/twin/facts/correct", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ memory_id: memoryId, corrected_content: factDraft.trim() }),
-    });
-    if (res.ok) {
+    try {
+      await api.post("/twin/facts/correct", {
+        memory_id: memoryId,
+        corrected_content: factDraft.trim(),
+      });
       setEditingFactId(null);
       setFactDraft("");
       setStatusMsg(isEn ? "Fact corrected (T1 audited)." : "已纠正并覆盖旧事实（已记 T1 审计）。");
       await refresh();
+    } catch {
+      setStatusMsg(isEn ? "Failed to correct fact." : "纠正事实失败或被策略拦截。");
     }
   }
 
   async function handleDismissHabit(memoryId: number) {
-    const res = await fetch(`/api/v1/twin/habits/${memoryId}/dismiss`, {
-      method: "POST",
-      credentials: "include",
-    });
-    if (res.ok) {
+    try {
+      await api.post(`/twin/habits/${memoryId}/dismiss`, {});
       setStatusMsg(isEn ? "Habit marked inaccurate." : "已标记该习惯观察不准。");
       await refresh();
+    } catch {
+      setStatusMsg(isEn ? "Failed to dismiss habit." : "标记习惯失败或被策略拦截。");
     }
   }
 
@@ -121,34 +122,28 @@ export function TwinProfile({ initialProfile, language, onColdStart }: TwinProfi
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
-    const res = await fetch("/api/v1/twin/agent-md", {
-      method: "PUT",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ explain_items: items, mode: "replace" }),
-    });
-    if (res.ok) {
-      const body = await res.json();
+    try {
+      const body = await api.put<{ audit_id?: number }>("/twin/agent-md", {
+        explain_items: items,
+        mode: "replace",
+      });
       setLastAuditId(body.audit_id || null);
       setStatusMsg(isEn ? "Updated agent.md explain style." : "已更新对内讲解风格（支持撤销）。");
       await refresh();
-    } else {
+    } catch {
       setStatusMsg(isEn ? "Rejected (secret or policy restriction)." : "拒绝写入（触发密钥或安全策略检查）。");
     }
   }
 
   async function handleUndoAgentMd() {
     if (!lastAuditId) return;
-    const res = await fetch("/api/v1/twin/agent-md/undo", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audit_id: lastAuditId }),
-    });
-    if (res.ok) {
+    try {
+      await api.post("/twin/agent-md/undo", { audit_id: lastAuditId });
       setLastAuditId(null);
       setStatusMsg(isEn ? "Reverted agent.md change." : "已撤销上一次修改。");
       await refresh();
+    } catch {
+      setStatusMsg(isEn ? "Failed to undo change." : "撤销上一次修改失败。");
     }
   }
 
@@ -157,14 +152,11 @@ export function TwinProfile({ initialProfile, language, onColdStart }: TwinProfi
       await onColdStart();
       return;
     }
-    const res = await fetch("/api/v1/twin/cold-start", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    if (res.ok) {
+    try {
+      await api.post("/twin/cold-start", {});
       await refresh();
+    } catch {
+      setStatusMsg(isEn ? "Failed to run cold start." : "冷启动建档失败。");
     }
   }
 

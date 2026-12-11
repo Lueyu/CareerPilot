@@ -6861,3 +6861,49 @@
     font-size: 16px;
   }
 }
+
+.cp-chat-head-actions,
+.cp-hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cp-manual-retake-wrap {
+  margin-top: 10px;
+  max-width: 100%;
+}
+
+.cp-debrief-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cp-debrief-modal-card {
+  width: min(760px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 14px;
+  background: var(--cp-surface, #ffffff);
+  color: var(--cp-text, #0f172a);
+  border: 1px solid var(--cp-border, rgba(148, 163, 184, 0.35));
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+.cp-debrief-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

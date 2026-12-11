@@ -193,7 +193,7 @@ async def update_agent_md_dual_track(
         PolicyTarget(name="twin.agent_md.update", risk="T1", undo_supported=True, target_kind="resource_op"),
     )
     if decision.kind != "allow":
-        raise PermissionError(f"Policy denied agent.md update: {decision.reason}")
+        raise PermissionError(f"Policy denied agent.md update: {decision.message}")
 
     store = get_authored_store(session)
     existing_doc = await store.get(workspace_id, "agent.md")

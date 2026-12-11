@@ -289,7 +289,7 @@ export type WorkflowOperation =
   | { operation: "pause" | "resume" | "skip" | "advance" | "converge" }
   | { operation: "change"; step?: number; label: string };
 
-export type SessionActiveMode = "free" | "interview" | "mock" | "project";
+export type SessionActiveMode = "free" | "interview" | "mock" | "project" | "voice_mock";
 
 export interface MockConditionalState {
   mode?: "mock_adaptive" | string;
@@ -795,6 +795,7 @@ export interface Session {
     active_model_id?: string | null;
     pinned_contexts?: ContextAttachment[];
     authorized_folder?: AuthorizedFolderMeta | null;
+    coach_feedback?: "on" | "off";
   };
   messages: Message[];
   exam_reports?: number[];
