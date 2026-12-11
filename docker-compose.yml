@@ -2,6 +2,8 @@ x-backend-build: &backend-build
   context: .
   dockerfile: server/Dockerfile
 x-backend-environment: &backend-environment
+  DEPLOYMENT_PROFILE: ${DEPLOYMENT_PROFILE:-self_hosted}
+  APP_SECURITY_PROFILE: ${APP_SECURITY_PROFILE:-oss_local}
   DATABASE_URL: postgresql+asyncpg://careerpilot:${POSTGRES_PASSWORD:?initialize a private environment file first}@postgres:5432/careerpilot
   API_TOKEN: ${API_TOKEN:?initialize a private environment file first}
   INTERVIEWBUDDY_SECRETS_KEY: ${INTERVIEWBUDDY_SECRETS_KEY:-}

@@ -12,15 +12,15 @@
 ```powershell
 $pr = [int](Read-Host '发布 PR 编号')
 $tested = Read-Host '负责人已测试通过的 dev 完整 SHA'
-./scripts/agent/record-release-acceptance.ps1 -PullRequest $pr -TestedSha $tested -WhatIf
+./scripts/agent/record-release-acceptance.ps1 -PullRequest $pr -TestedSha $tested -Repo Lueyu/InterviewBuddy -RequireCleanTree -WhatIf
 ```
 
-上一步只预演。负责人确认发布时，在同一个终端执行整个代码块。登记失败会终止本次合并。
+上一步只预演（脚本会自动解析规范仓库名，兼容 `Lueyu/InterviewBuddy` 与历史别名 `Lueyu/CareerPilot`；`-RequireCleanTree` 额外核验当前本地工作区干净且 `HEAD` 与 `$tested` 一致）。负责人确认发布时，在同一个终端执行整个代码块。登记失败会终止本次合并。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    ./scripts/agent/record-release-acceptance.ps1 -PullRequest $pr -TestedSha $tested
+    ./scripts/agent/record-release-acceptance.ps1 -PullRequest $pr -TestedSha $tested -Repo Lueyu/InterviewBuddy -RequireCleanTree
     gh pr merge $pr --repo Lueyu/InterviewBuddy --merge --match-head-commit $tested
     if ($LASTEXITCODE -ne 0) { throw 'GitHub 未完成合并，请检查发布 PR。' }
 }

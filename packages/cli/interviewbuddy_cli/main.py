@@ -23,7 +23,7 @@ from interviewbuddy_cli.grill import push_project_card, run_grill
 from interviewbuddy_cli.keychain import KeychainStore
 from interviewbuddy_cli.local_policy import evaluate_task_policy
 from interviewbuddy_cli.profile_sync import pull_profile, push_profile
-from interviewbuddy_cli.selfhost import run_selfhost_up
+from interviewbuddy_cli.selfhost import run_selfhost_down, run_selfhost_status, run_selfhost_up
 from interviewbuddy_cli.state_db import (
     DeviceStateDB,
     ensure_ib_layout,
@@ -253,11 +253,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_byok.add_argument("--model", default="")
     p_byok.add_argument("--enable", action="store_true")
 
-    p_sh = sub.add_parser("selfhost", help="Self-hosted T2 loopback helper")
-    p_sh.add_argument("selfhost_action", choices=["up"])
-    p_sh.add_argument("--url", default="http://127.0.0.1:8000")
-    p_sh.add_argument("--code", default=None)
-    p_sh.add_argument("--open-browser", action="store_true")
+    p_sh = sub.add_parser("selfhost", help="Self-hosted T2 loopback lifecycle (`up`, `down`, `status`)")
+    sh_sub = p_sh.add_subparsers(dest="selfhost_action", required=True)
+
+    p_sh_up = sh_sub.add_parser("up", help="Start self-hosted stack, pair host CLI agent, and open onboarding")
+    p_sh_up.add_argument("--url", default="http://127.0.0.1:8000")
+    p_sh_up.add_argument("--web-url", default=None)
+    p_sh_up.add_argument("--code", default=None)
+    p_sh_up.add_argument("--name", default=None)
+    p_sh_up.add_argument("--env-file", default=None)
+    p_sh_up.add_argument("--project-dir", default=None)
+    p_sh_up.add_argument("--hardened", action="store_true")
+    p_sh_up.add_argument("--no-agent", dest="start_agent", action="store_false", default=True)
+    p_sh_up.add_argument("--open-browser", dest="open_browser", action="store_true", default=True)
+    p_sh_up.add_argument("--no-browser", dest="open_browser", action="store_false")
+    p_sh_up.add_argument("--wait-seconds", type=float, default=60.0)
+
+    p_sh_down = sh_sub.add_parser("down", help="Stop self-hosted Docker Compose stack")
+    p_sh_down.add_argument("--env-file", default=None)
+    p_sh_down.add_argument("--project-dir", default=None)
+    p_sh_down.add_argument("--volumes", action="store_true")
+
+    p_sh_status = sh_sub.add_parser("status", help="Inspect self-hosted readiness and pairing status")
+    p_sh_status.add_argument("--url", default="http://127.0.0.1:8000")
+    p_sh_status.add_argument("--web-url", default=None)
+    p_sh_status.add_argument("--env-file", default=None)
+    p_sh_status.add_argument("--project-dir", default=None)
     return p
 
 
@@ -282,9 +303,50 @@ def main(argv: Sequence[str] | None = None) -> int:
     if cmd == "byok":
         return _cmd_byok(args, ib_home)
     if cmd == "selfhost":
-        res = run_selfhost_up(server_url=args.url, ib_home=ib_home, pairing_code=args.code, open_browser=args.open_browser)
-        console.print(res)
-        return 0
+        if args.selfhost_action == "up":
+            res = run_selfhost_up(
+                server_url=args.url,
+                web_url=args.web_url,
+                ib_home=ib_home,
+                env_file=args.env_file,
+                project_dir=args.project_dir,
+                pairing_code=args.code,
+                hardened=args.hardened,
+                start_agent=args.start_agent,
+                open_browser=args.open_browser,
+                device_name=args.name,
+                wait_seconds=args.wait_seconds,
+            )
+            console.print(
+                f"[green]Self-hosted InterviewBuddy ready[/green] "
+                f"API={res['server_url']} Web={res['onboarding_url']} "
+                f"Device=#{res['device']['device_id']} ({res['device']['name']}) "
+                f"AgentStarted={res['agent_started']}"
+            )
+            console.print(res["mcp_instructions"])
+            return 0
+        if args.selfhost_action == "down":
+            res = run_selfhost_down(
+                env_file=args.env_file,
+                ib_home=ib_home,
+                project_dir=args.project_dir,
+                remove_volumes=args.volumes,
+            )
+            console.print(f"[yellow]Stopped self-hosted services (env={res['env_file']})[/yellow]")
+            return 0
+        res = run_selfhost_status(
+            server_url=args.url,
+            web_url=args.web_url,
+            env_file=args.env_file,
+            ib_home=ib_home,
+            project_dir=args.project_dir,
+        )
+        console.print(
+            f"Ready={res['ready']} Paired={res['paired']} Device={res['device_id']} "
+            f"Profile={res['security_profile']} API={res['server_url']}"
+        )
+        console.print(res["mcp_instructions"])
+        return 0 if res["ready"] else 1
     return 1
 
 
