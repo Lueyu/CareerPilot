@@ -8,6 +8,8 @@ and Tier-C zero-cloud local plugin execution.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import inspect
 import json
 import os
 import random
@@ -55,20 +57,36 @@ def derive_ws_url(server_url: str) -> str:
     return urlunsplit((ws_scheme, parsed.netloc, ws_path, "", ""))
 
 
+def _is_loopback_ws_url(ws_url: str) -> bool:
+    host = (urlsplit(ws_url).hostname or "").strip().lower()
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _ws_connect_extra_kwargs(ws_url: str) -> dict[str, Any]:
+    params = inspect.signature(websockets.connect).parameters
+    if "proxy" in params and (_is_loopback_ws_url(ws_url) or os.environ.get("IB_WS_DIRECT") == "1"):
+        return {"proxy": None}
+    return {}
+
+
 def _is_pid_running(pid: int | None) -> bool:
     if not pid or pid <= 0:
         return False
     if sys.platform == "win32":
         try:
-            proc = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                capture_output=True,
-                text=True,
-                timeout=5.0,
-                shell=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return str(pid) in proc.stdout
+            kernel32 = ctypes.windll.kernel32
+            process_query_limited_information = 0x1000
+            still_active = 259
+            handle = kernel32.OpenProcess(process_query_limited_information, False, int(pid))
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) == still_active
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
         except Exception:
             return False
     try:
@@ -188,7 +206,12 @@ class EdgeDaemonWsClient:
     async def run_once(self) -> dict[str, Any]:
         """Connect, complete `hello` -> `hello_ack` + initial `ping`/`pong`, and disconnect cleanly."""
         headers = {"Authorization": f"Bearer {self.device_token}"}
-        async with websockets.connect(self.ws_url, additional_headers=headers, open_timeout=10.0) as ws:
+        async with websockets.connect(
+            self.ws_url,
+            additional_headers=headers,
+            open_timeout=10.0,
+            **_ws_connect_extra_kwargs(self.ws_url),
+        ) as ws:
             self._ws = ws
             self._connected_event.set()
             await self._send_json(self._build_hello_frame())
@@ -215,15 +238,17 @@ class EdgeDaemonWsClient:
     async def run_forever(self) -> None:
         """Maintain persistent outbound WebSocket tunnel with exponential backoff auto-reconnect."""
         attempt = 0
+        last_err_msg: str | None = None
         self._stop_event.clear()
         while not self._stop_event.is_set():
             try:
                 await self._connect_and_serve()
                 attempt = 0
+                last_err_msg = None
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                last_err_msg = f"{type(exc).__name__}: {str(exc)[:220]}"
             finally:
                 self._connected_event.clear()
                 self._hello_ack_event.clear()
@@ -246,6 +271,7 @@ class EdgeDaemonWsClient:
                     "transport": "offline",
                     "server_url": self.server_url,
                     "ws_url": self.ws_url,
+                    "last_error": last_err_msg,
                     "updated_at": _utc_iso(),
                 },
             )
@@ -272,6 +298,7 @@ class EdgeDaemonWsClient:
             open_timeout=10.0,
             ping_interval=20.0,
             ping_timeout=20.0,
+            **_ws_connect_extra_kwargs(self.ws_url),
         ) as ws:
             self._ws = ws
             self._connected_event.set()
