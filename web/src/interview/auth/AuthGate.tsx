@@ -245,6 +245,8 @@ function AuthGateCore({
         (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem?.('cp-login-token') || '' : '');
       if (existingPat) {
         beginLocalSession(slug, existingPat);
+      } else if (resp.authenticated === false) {
+        switchLocalWorkspace(slug);
       } else {
         beginCookieWorkspace(slug, resp.account?.id ?? null);
       }
@@ -408,7 +410,9 @@ function AuthGateCore({
     session?.workspace?.kind === 'demo' ||
     activeWorkspace === 'demo';
 
-  if (ready && !pendingRecovery) {
+  const isExplicitAuthRoute = nav.pathname === '/login' || nav.pathname === '/register';
+
+  if (ready && !pendingRecovery && !(isExplicitAuthRoute && session?.authenticated === false)) {
     return (
       <WorkspaceSessionContext.Provider value={contextValue}>
         {isDemoWorkspace && demoReadonly && !session?.authenticated && (

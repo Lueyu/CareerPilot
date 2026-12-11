@@ -121,6 +121,28 @@ async def require_auth(
             return principal
         raise HTTPException(status_code=401, detail="登录会话已失效，请重新登录。")
 
+    if (
+        isinstance(request, Request)
+        and request.method in {"GET", "HEAD", "OPTIONS"}
+        and (request.headers.get("x-workspace") or "").strip() == "demo"
+    ):
+        from app import db
+        from app.platform.runtime.profile import get_profile_defaults
+
+        if get_profile_defaults().demo_readonly:
+            async with db.SessionLocal() as session:
+                generation = await require_normal(session)
+                demo_ws = await session.scalar(
+                    select(Workspace).where(Workspace.slug == "demo", Workspace.is_demo.is_(True))
+                )
+                if demo_ws is not None:
+                    return AuthenticatedPrincipal(
+                        credential_id="anon-demo",
+                        generation=generation,
+                        kind="WORKSPACE",
+                        workspace_id=demo_ws.id,
+                    )
+
     return await authenticate(None)
 
 

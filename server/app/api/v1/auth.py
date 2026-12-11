@@ -337,7 +337,7 @@ async def get_me(
         raise HTTPException(status_code=404, detail="workspace not found")
     defaults = get_profile_defaults()
     return {
-        "authenticated": True,
+        "authenticated": principal.credential_id != "anon-demo",
         "auth_method": "pat",
         "is_owner": principal.is_owner,
         "require_account": defaults.require_account,
