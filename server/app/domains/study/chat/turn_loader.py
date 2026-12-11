@@ -430,12 +430,8 @@ async def _gather_sources(session, turn, timeout, save):
 
     async def _fetch_jd():
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
-            return await sub.scalar(
-                select(JdSource)
-                .where(JdSource.workspace_id == row.workspace_id)
-                .order_by(JdSource.created_at.desc(), JdSource.id.desc())
-                .limit(1)
-            )
+            stmt = select(JdSource).where(JdSource.workspace_id == row.workspace_id)
+            return await sub.scalar(stmt.order_by(JdSource.created_at.desc(), JdSource.id.desc()).limit(1))
 
     async def _fetch_exam():
         from app.domains.study.exam_context import load_exam_review_sources
@@ -449,6 +445,12 @@ async def _gather_sources(session, turn, timeout, save):
                 rubric_criterion=exam_review.get("rubric_criterion"),
             )
 
+    async def _fetch_twin_tail():
+        from app.domains.study.coach_contract import load_twin_turn_tail_context
+
+        async with _readonly_gather_session(session, force_independent=True) as sub:
+            return await load_twin_turn_tail_context(sub, row, question)
+
     branch_timings: dict[str, float] = {}
 
     async def _timed_branch(branch_key: str, coro):
@@ -458,11 +460,9 @@ async def _gather_sources(session, turn, timeout, save):
         finally:
             branch_timings[branch_key] = round((time.perf_counter() - t0) * 1000, 2)
 
-    from app.domains.study.coach_contract import load_twin_turn_tail_context
-
     tasks: dict[str, Any] = {
         "memory": _timed_branch("memory", _fetch_memory()),
-        "twin_tail": _timed_branch("twin_tail", load_twin_turn_tail_context(session, row, question)),
+        "twin_tail": _timed_branch("twin_tail", _fetch_twin_tail()),
     }
     if need_project_fetch:
         tasks["project"] = _timed_branch("project", _fetch_project())

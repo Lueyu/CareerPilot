@@ -238,19 +238,22 @@ async def _ensure_streamable_manager() -> StreamableHTTPSessionManager:
         mgr = StreamableHTTPSessionManager(
             mcp_server,
             stateless=True,
-            json_response=False,
+            json_response=True,
             security_settings=None,
         )
         ready = asyncio.Event()
         stop_event = asyncio.Event()
 
         async def _runner() -> None:
-            async with mgr.run():
+            try:
+                async with mgr.run():
+                    ready.set()
+                    try:
+                        await stop_event.wait()
+                    except asyncio.CancelledError:
+                        pass
+            finally:
                 ready.set()
-                try:
-                    await stop_event.wait()
-                except asyncio.CancelledError:
-                    pass
 
         task = loop.create_task(_runner(), name="interviewbuddy-mcp-streamable-http")
         await ready.wait()
@@ -319,5 +322,11 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
         )
 
     request.scope["mcp_principal"] = principal
+    if request.method == "GET":
+        return JSONResponse(
+            status_code=405,
+            content={"detail": {"code": "METHOD_NOT_ALLOWED", "message": "Stateless MCP endpoint does not open standalone GET SSE streams."}},
+            headers={"Allow": "POST, DELETE"},
+        )
     mgr = await _ensure_streamable_manager()
     return _StreamableAsgiResponse(mgr, request.scope, request.receive)

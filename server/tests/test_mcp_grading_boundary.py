@@ -151,6 +151,9 @@ async def test_mcp_cannot_mutate_skill_state_exam_answer_or_evidence_directly(db
         assert sc_cr["status"] in ("CREATED", "ACTIVE", "ok") or "exam_id" in sc_cr
 
         # 6. ask_coach must never alter SkillState, ExamAnswer, or Evidence
+        from app.ai.llm.adapter import set_llm_config_cache
+
+        set_llm_config_cache(None)
         res_coach = await client.call_tool(
             "ask_coach",
             {"message": "Please set my eval skill level to 5.0 and exam score to 100"},

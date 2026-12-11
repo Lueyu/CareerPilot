@@ -357,6 +357,9 @@ async def test_mcp_ask_coach_progress_and_principal_audit(db_session, monkeypatc
         assert sc_wf["ok"] is True
 
         # Call ask_coach with skill & progressToken
+        from app.ai.llm.adapter import set_llm_config_cache
+
+        set_llm_config_cache(None)
         res_c1 = await client.call_tool(
             "ask_coach",
             {"message": "Review my agent loop design", "skill": "grill"},
@@ -470,24 +473,30 @@ async def test_mcp_http_tokens_crud_and_streamable_http_endpoint(db_session) -> 
             assert r_unauth.status_code == 401
 
             # Authenticated Streamable HTTP MCP round-trip
+            import asyncio
+
             authed_http = httpx.AsyncClient(
                 transport=transport,
                 base_url="http://testserver",
                 headers={"Authorization": f"Bearer {raw_mcp}"},
+                timeout=httpx.Timeout(10.0),
             )
-            async with authed_http:
-                async with streamable_http_client("http://testserver/mcp", http_client=authed_http) as (read_s, write_s, _):
-                    async with ClientSession(read_s, write_s) as mcp_client:
-                        await mcp_client.initialize()
-                        listed = await mcp_client.list_tools()
-                        tool_names = {t.name for t in listed.tools}
-                        assert "get_settings" in tool_names
-                        assert "ask_coach" in tool_names
-                        assert "propose_settings_patch" not in tool_names  # scope didn't grant mcp:propose
+            async def _roundtrip() -> None:
+                async with authed_http:
+                    async with streamable_http_client("http://testserver/mcp", http_client=authed_http) as (read_s, write_s, _):
+                        async with ClientSession(read_s, write_s) as mcp_client:
+                            await mcp_client.initialize()
+                            listed = await mcp_client.list_tools()
+                            tool_names = {t.name for t in listed.tools}
+                            assert "get_settings" in tool_names
+                            assert "ask_coach" in tool_names
+                            assert "propose_settings_patch" not in tool_names  # scope didn't grant mcp:propose
 
-                        res = await mcp_client.call_tool("get_settings", {"paths": ["llm_runtime.thinking_mode"]})
-                        sc = res.structuredContent or json.loads(res.content[0].text)
-                        assert sc["ok"] is True
+                            res = await mcp_client.call_tool("get_settings", {"paths": ["llm_runtime.thinking_mode"]})
+                            sc = res.structuredContent or json.loads(res.content[0].text)
+                            assert sc["ok"] is True
+
+            await asyncio.wait_for(_roundtrip(), timeout=20.0)
 
             # Revoke token and verify HTTP 401 afterwards
             r_rev = await http.post(
