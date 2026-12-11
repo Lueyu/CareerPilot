@@ -255,7 +255,7 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
             "deepseek",
         )
 
-    monkeypatch.setattr("app.domains.project.autopilot.config.runtime_config", _fake_runtime)
+    monkeypatch.setattr("app.domains.project.runtime_cfg.runtime_config", _fake_runtime)
 
     judge_calls = 0
 
@@ -367,7 +367,7 @@ async def test_shadow_review_legacy_missing_frozen_and_non_official_source(
             "deepseek",
         )
 
-    monkeypatch.setattr("app.domains.project.autopilot.config.runtime_config", _fake_runtime)
+    monkeypatch.setattr("app.domains.project.runtime_cfg.runtime_config", _fake_runtime)
     install_model_transport(
         monkeypatch,
         httpx.MockTransport(

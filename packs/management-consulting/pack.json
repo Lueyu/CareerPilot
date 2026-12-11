@@ -1,0 +1,167 @@
+{
+  "id": "management-consulting",
+  "version": "1.0.0",
+  "name_zh": "管理咨询",
+  "name_en": "Management Consulting",
+  "description_zh": "面向管理咨询（MBB / 精品战略咨询）与大厂战略 / 商业分析（Strategy & BA）的 Case Study、商业量化、Exhibit 解读与 PEI 深度面试训练包。",
+  "description_en": "Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis pack for consulting and Strategy & BA interviews.",
+  "industry_key": "management_consulting",
+  "legacy_industry_aliases": [
+    "consulting",
+    "finance_consulting",
+    "finance",
+    "product_design",
+    "product",
+    "marketing_sales",
+    "corporate_functions",
+    "law",
+    "design",
+    "healthcare_bio",
+    "medical",
+    "hardware_supply",
+    "public_education"
+  ],
+  "default_practical_format": "case_proposal",
+  "is_default": false,
+  "tracks": [
+    {
+      "id": "consulting_upgrade",
+      "name_zh": "管理咨询（MBB / 精品战略咨询）",
+      "name_en": "Management Consulting (MBB / Boutique Strategy)",
+      "description_zh": "聚焦 MECE 案例树、假设驱动推演、Commercial Sizing 心算、Exhibit 图表解读、金字塔汇报（Synthesis）与 PEI 领导力追问。",
+      "description_en": "MECE issue trees, hypothesis-driven sizing, exhibit interpretation, pyramid synthesis, and PEI leadership probing.",
+      "default_level": "senior_3_5",
+      "role_suggestions": [
+        { "zh": "管理咨询顾问", "en": "Management Consultant" },
+        { "zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant" },
+        { "zh": "投行 / PE / 商业尽调分析师", "en": "IB / PE / Commercial DD Analyst" }
+      ],
+      "focus_directions": [
+        "MECE 商业案例拆解",
+        "市场规模测算 (Sizing)",
+        "财务三表与估值建模",
+        "商业尽调与增长诊断",
+        "高管汇报与金字塔表达"
+      ]
+    },
+    {
+      "id": "tech_strategy_ba",
+      "name_zh": "大厂战略 / 商业分析（Strategy & BA）",
+      "name_en": "Big-Tech Strategy & Business Analysis (Strategy & BA)",
+      "description_zh": "聚焦北极星指标（North Star）拆解、双边平台供需与补贴 ROI、A/B 实验因果归因、商业化 Take-Rate 权衡与跨部门落地。",
+      "description_en": "North Star metric decomposition, two-sided marketplace ROI, A/B causal attribution, monetization trade-offs, and cross-functional rollout.",
+      "default_level": "senior_3_5",
+      "role_suggestions": [
+        { "zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst" },
+        { "zh": "互联网战略运营 / 商业化分析", "en": "Tech Strategy & Monetization Analyst" }
+      ],
+      "focus_directions": [
+        "北极星指标拆解与增长诊断",
+        "商业化变现与定价权衡",
+        "双边市场供需与补贴 ROI",
+        "跨部门对齐与战略落地",
+        "行业竞争格局与终局研判"
+      ]
+    }
+  ],
+  "allowed_tools": [
+    "describe_capabilities",
+    "get_settings",
+    "propose_settings_patch",
+    "query_resources",
+    "get_resource",
+    "propose_resource_change",
+    "run_workflow",
+    "load_skill",
+    "render_visual",
+    "ui_navigate",
+    "search_knowledge",
+    "web_search"
+  ],
+  "workflows": [
+    "exam",
+    "grill",
+    "mock",
+    "import",
+    "ingest",
+    "case",
+    "project_intake",
+    "voice_mock",
+    "interview_debrief"
+  ],
+  "pack_skills": [
+    "case",
+    "pei"
+  ],
+  "ui_capabilities": {
+    "code_ide": false,
+    "repo_scan": false,
+    "docker_sandbox": false,
+    "sandbox": false,
+    "case_exhibit": true,
+    "pptx_redaction": true,
+    "voice_asr": true,
+    "online_podcast": true
+  },
+  "project_dimensions": [
+    "问题定义",
+    "假设树",
+    "分析方法",
+    "关键发现",
+    "建议与落地",
+    "客户影响",
+    "个人角色"
+  ],
+  "role_suggestions": [
+    { "zh": "管理咨询顾问", "en": "Management Consultant" },
+    { "zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst" },
+    { "zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant" },
+    { "zh": "投行 / PE / 商业尽调分析师", "en": "IB / PE / Commercial DD Analyst" }
+  ],
+  "focus_directions": [
+    { "zh": "MECE 商业案例拆解", "en": "MECE Case Structuring" },
+    { "zh": "市场规模测算 (Sizing)", "en": "Market Sizing & Estimation" },
+    { "zh": "财务三表与估值建模", "en": "Financial Statements & Valuation" },
+    { "zh": "行业竞争格局与终局研判", "en": "Competitive Landscape & Moat" },
+    { "zh": "商业尽调与增长诊断", "en": "Commercial DD & Growth Diagnosis" },
+    { "zh": "高管汇报与金字塔表达", "en": "Executive Synthesis & Pyramid Principle" }
+  ],
+  "settings_defaults": {
+    "exam.practical_format": "case_proposal"
+  },
+  "system_prompt_zh": "你正在担任管理咨询（MBB / 精品战略咨询）与大厂战略/商业分析（Strategy & BA）主考官与案例教练。严禁套用任何软件工程、代码或 AI 系统术语；一切分析严格遵循假设先行、MECE 拆解、定量心算自洽与金字塔结论先行原则，配合 /case 与 /pei 技能及 render_visual（mindmap/table/chart）推进结构化练习，并在发现用户上传的 NDA 客户数据时严格引用已脱敏表述。",
+  "system_prompt_en": "You are acting as a Management Consulting (MBB / Strategy) and Big-Tech Strategy & BA interviewer/coach. Never assume software engineering or coding jargon; enforce hypothesis-driven inquiry, MECE structuring, arithmetically consistent sizing/unit economics, and Pyramid synthesis using /case, /pei, and render_visual exhibits.",
+  "twin_coaching": {
+    "primary_evidence_kinds": [
+      "redacted_deck_slice",
+      "sizing_sheet",
+      "user_statement"
+    ],
+    "delivery_habits_file": "coaching/delivery_habits.json",
+    "asr_hotwords_file": "coaching/asr_hotwords.txt",
+    "interviewer_reply_max_chars": 250,
+    "voice_mock_blueprint": {
+      "duration_options_minutes": [15, 30, 45],
+      "default_duration_minutes": 30,
+      "min_questions": 8,
+      "per_question_probe_safety_cap": 6,
+      "safety_max_turns": 30,
+      "calibration_question_count": 2,
+      "supports_inline_exhibit": true,
+      "agenda_blocks": [
+        {
+          "id": "pei_deep_dive",
+          "title_zh": "PEI 个人领导力与归因深挖",
+          "title_en": "PEI Leadership & Individual Ownership",
+          "target_minutes": 10
+        },
+        {
+          "id": "case_with_exhibit",
+          "title_zh": "结构化 Case 与 Exhibit 定量推演",
+          "title_en": "Structured Case & Exhibit Quantitative Synthesis",
+          "target_minutes": 20
+        }
+      ]
+    }
+  }
+}

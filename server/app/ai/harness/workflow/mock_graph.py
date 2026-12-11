@@ -1,10 +1,14 @@
 """模拟面试语义信号驱动的确定性条件工作流状态图（B3/B9）。"""
 from __future__ import annotations
 
+import json
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai.harness.workflow.semantic_signals import (
     MockAnswerSemanticSignals,
@@ -17,6 +21,11 @@ from app.ai.harness.workflow.session_mode import (
     MockTransition,
     english_stage_name,
 )
+from app.ai.llm.adapter import AgentAdapter
+from app.ai.llm.billing import BillingScope
+from app.ai.llm.structured_output import run_structured_completion
+
+logger = logging.getLogger(__name__)
 
 _INTERNAL_COPY_SCRUB_RE = re.compile(
     r"\s*[\(（]\s*(?:条件分支|Branch|条件状态机就绪|Conditional Graph Active)[^\)）]*[\)）]"
@@ -124,37 +133,52 @@ def evaluate_mock_turn_signals(
     total_stages = 6
     stage_num = min(step_index + 1, total_stages)
 
-    # Branch 1: Clarifying constraint question (bounded <= MAX_STAGE_CLARIFICATIONS)
-    if is_clarifying and clarify_count < MAX_STAGE_CLARIFICATIONS:
-        next_clarify = clarify_count + 1
-        coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 题意澄清"
-        coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Scope Clarification"
-        coach_reason_zh = _clean_coach_text(
-            sem.coaching_note_zh,
-            "很好的边界确认！已先明确前提假设，本环节保持开放，你可以继续完整作答。",
-        )
-        coach_reason_en = _clean_coach_text(
-            sem.coaching_note_en,
-            "Great scoping question! Assumptions are clarified — this stage stays open for your full answer.",
-        )
+    def _mk_eval(
+        transition: MockTransition,
+        badge_code: str,
+        tz: str,
+        te: str,
+        rz: str,
+        re_txt: str,
+        *,
+        fu: int = followup_count,
+        hg: int = hints_given,
+        cc: int = clarify_count,
+        reanswer: bool = False,
+        directive: str = "",
+    ) -> MockConditionalEval:
         return MockConditionalEval(
-            transition="HOLD_FOR_CLARIFICATION",
-            badge_code="CLARIFY -> HOLD",
-            title_zh=coach_title_zh,
-            title_en=coach_title_en,
-            reason_zh=coach_reason_zh,
-            reason_en=coach_reason_en,
-            coach_title_zh=coach_title_zh,
-            coach_title_en=coach_title_en,
-            coach_reason_zh=coach_reason_zh,
-            coach_reason_en=coach_reason_en,
+            transition=transition,
+            badge_code=badge_code,
+            title_zh=tz,
+            title_en=te,
+            reason_zh=rz,
+            reason_en=re_txt,
+            coach_title_zh=tz,
+            coach_title_en=te,
+            coach_reason_zh=rz,
+            coach_reason_en=re_txt,
             signals=signals,
             signal_source=effective_source,
-            followup_count=followup_count,
-            hints_given=hints_given,
-            clarify_count=next_clarify,
-            allow_same_stage_reanswer=True,
-            prompt_directive=(
+            followup_count=fu,
+            hints_given=hg,
+            clarify_count=cc,
+            allow_same_stage_reanswer=reanswer,
+            prompt_directive=directive,
+        )
+
+    # Branch 1: Clarifying constraint question (bounded <= MAX_STAGE_CLARIFICATIONS)
+    if is_clarifying and clarify_count < MAX_STAGE_CLARIFICATIONS:
+        return _mk_eval(
+            "HOLD_FOR_CLARIFICATION",
+            "CLARIFY -> HOLD",
+            f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 题意澄清",
+            f"Stage {stage_num}/{total_stages} · {en_name} · Scope Clarification",
+            _clean_coach_text(sem.coaching_note_zh, "很好的边界确认！已先明确前提假设，本环节保持开放，你可以继续完整作答。"),
+            _clean_coach_text(sem.coaching_note_en, "Great scoping question! Assumptions are clarified — this stage stays open for your full answer."),
+            cc=clarify_count + 1,
+            reanswer=True,
+            directive=(
                 "[Conditional Workflow Decision: HOLD_FOR_CLARIFICATION]\n"
                 "The candidate asked a clarifying question about problem scope/constraints rather than submitting "
                 "a final answer. Answer their clarifying question concisely in 2-3 sentences with realistic "
@@ -165,35 +189,16 @@ def evaluate_mock_turn_signals(
 
     # Branch 2: Stuck or ultra-brief answer -> Degrade gracefully with 1 scaffold hint
     if is_stuck and hints_given < MAX_STAGE_HINTS:
-        next_hints = hints_given + 1
-        coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 思路引导"
-        coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Guided Hint"
-        coach_reason_zh = _clean_coach_text(
-            sem.coaching_note_zh,
-            "先不急着给标准答案，面试官提供了一步拆解提示，你可以顺着思路再试着答一次。",
-        )
-        coach_reason_en = _clean_coach_text(
-            sem.coaching_note_en,
-            "No pressure — your interviewer shared a structured hint so you can try answering this stage again.",
-        )
-        return MockConditionalEval(
-            transition="GIVE_SCAFFOLD_HINT",
-            badge_code="STUCK -> HINT",
-            title_zh=coach_title_zh,
-            title_en=coach_title_en,
-            reason_zh=coach_reason_zh,
-            reason_en=coach_reason_en,
-            coach_title_zh=coach_title_zh,
-            coach_title_en=coach_title_en,
-            coach_reason_zh=coach_reason_zh,
-            coach_reason_en=coach_reason_en,
-            signals=signals,
-            signal_source=effective_source,
-            followup_count=followup_count,
-            hints_given=next_hints,
-            clarify_count=clarify_count,
-            allow_same_stage_reanswer=True,
-            prompt_directive=(
+        return _mk_eval(
+            "GIVE_SCAFFOLD_HINT",
+            "STUCK -> HINT",
+            f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 思路引导",
+            f"Stage {stage_num}/{total_stages} · {en_name} · Guided Hint",
+            _clean_coach_text(sem.coaching_note_zh, "先不急着给标准答案，面试官提供了一步拆解提示，你可以顺着思路再试着答一次。"),
+            _clean_coach_text(sem.coaching_note_en, "No pressure — your interviewer shared a structured hint so you can try answering this stage again."),
+            hg=hints_given + 1,
+            reanswer=True,
+            directive=(
                 "[Conditional Workflow Decision: GIVE_SCAFFOLD_HINT]\n"
                 "The candidate is stuck or missing core substance. Provide ONE structured directional "
                 "hint tailored to the question's domain (breaking down core goals, key mechanisms, and "
@@ -211,81 +216,35 @@ def evaluate_mock_turn_signals(
     if (needs_depth or needs_star_depth) and followup_count < max_followups:
         next_fu = followup_count + 1
         hint_angle = (sem.missing_angle_hint or "").strip()
-        missing_desc_zh = (
-            hint_angle
-            if hint_angle
-            else ("核心方法与关键执行机制" if not depth_ok else "关键取舍、成本代价与边界风险")
-        )
-        missing_desc_en = (
-            hint_angle
-            if hint_angle
-            else ("concrete core mechanisms and execution steps" if not depth_ok else "key trade-offs, costs, and edge-case boundaries")
-        )
-        coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 深入追问 ({next_fu}/{max_followups})"
-        coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Follow-Up ({next_fu}/{max_followups})"
-        coach_reason_zh = _clean_coach_text(
-            sem.coaching_note_zh,
-            f"你的主干思路已收到，可以继续补充「{missing_desc_zh}」让回答更有说服力。",
-        )
-        coach_reason_en = _clean_coach_text(
-            sem.coaching_note_en,
-            f"Good start — deepen this answer by addressing {missing_desc_en}.",
-        )
-        return MockConditionalEval(
-            transition="PROBE_DEEP_FOLLOWUP",
-            badge_code="GAP -> PROBE",
-            title_zh=coach_title_zh,
-            title_en=coach_title_en,
-            reason_zh=coach_reason_zh,
-            reason_en=coach_reason_en,
-            coach_title_zh=coach_title_zh,
-            coach_title_en=coach_title_en,
-            coach_reason_zh=coach_reason_zh,
-            coach_reason_en=coach_reason_en,
-            signals=signals,
-            signal_source=effective_source,
-            followup_count=next_fu,
-            hints_given=hints_given,
-            clarify_count=clarify_count,
-            allow_same_stage_reanswer=True,
-            prompt_directive=(
+        missing_desc_zh = hint_angle or ("核心方法与关键执行机制" if not depth_ok else "关键取舍、成本代价与边界风险")
+        missing_desc_en = hint_angle or ("concrete core mechanisms and execution steps" if not depth_ok else "key trade-offs, costs, and edge-case boundaries")
+        return _mk_eval(
+            "PROBE_DEEP_FOLLOWUP",
+            "GAP -> PROBE",
+            f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 深入追问 ({next_fu}/{max_followups})",
+            f"Stage {stage_num}/{total_stages} · {en_name} · Follow-Up ({next_fu}/{max_followups})",
+            _clean_coach_text(sem.coaching_note_zh, f"你的主干思路已收到，可以继续补充「{missing_desc_zh}」让回答更有说服力。"),
+            _clean_coach_text(sem.coaching_note_en, f"Good start — deepen this answer by addressing {missing_desc_en}."),
+            fu=next_fu,
+            reanswer=True,
+            directive=(
                 f"[Conditional Workflow Decision: PROBE_DEEP_FOLLOWUP ({next_fu}/{max_followups})]\n"
                 f"Cite what the candidate answered well, point out the specific gap ({missing_desc_en}), "
-                f"and ask ONE focused follow-up probe within this current stage so they can deepen their answer "
-                f"(or advance to the next stage when ready)."
+                "and ask ONE focused follow-up probe within this current stage so they can deepen their answer "
+                "(or advance to the next stage when ready)."
             ),
         )
 
     # Branch 4 (Honest Cap): Follow-up / hint budget exhausted while gaps remain -> NEVER fabricate mastery!
     if has_unmet_gap:
-        coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 本环节小结"
-        coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Stage Wrap-Up"
-        coach_reason_zh = _clean_coach_text(
-            sem.coaching_note_zh,
-            "本环节的追问练习已告一段落，待补强的要点已如实记录，现在可以进入下一阶段。",
-        )
-        coach_reason_en = _clean_coach_text(
-            sem.coaching_note_en,
-            "We've wrapped up follow-ups for this stage and noted areas to strengthen — ready for the next stage.",
-        )
-        return MockConditionalEval(
-            transition="STAGE_CAP_REACHED",
-            badge_code="CAP -> ADVANCE",
-            title_zh=coach_title_zh,
-            title_en=coach_title_en,
-            reason_zh=coach_reason_zh,
-            reason_en=coach_reason_en,
-            coach_title_zh=coach_title_zh,
-            coach_title_en=coach_title_en,
-            coach_reason_zh=coach_reason_zh,
-            coach_reason_en=coach_reason_en,
-            signals=signals,
-            signal_source=effective_source,
-            followup_count=followup_count,
-            hints_given=hints_given,
-            clarify_count=clarify_count,
-            allow_same_stage_reanswer=False,
-            prompt_directive=(
+        return _mk_eval(
+            "STAGE_CAP_REACHED",
+            "CAP -> ADVANCE",
+            f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 本环节小结",
+            f"Stage {stage_num}/{total_stages} · {en_name} · Stage Wrap-Up",
+            _clean_coach_text(sem.coaching_note_zh, "本环节的追问练习已告一段落，待补强的要点已如实记录，现在可以进入下一阶段。"),
+            _clean_coach_text(sem.coaching_note_en, "We've wrapped up follow-ups for this stage and noted areas to strengthen — ready for the next stage."),
+            directive=(
                 "[Conditional Workflow Decision: STAGE_CAP_REACHED]\n"
                 "The follow-up budget for this stage is exhausted, and key mechanisms or trade-offs are still "
                 "incomplete. Give honest, constructive feedback summarizing what is still missing WITHOUT claiming "
@@ -300,34 +259,14 @@ def evaluate_mock_turn_signals(
         and depth_ok
         and (strong_tradeoff or (tradeoff_ok and sem.ready_for_early_advance))
     ):
-        coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 表现扎实"
-        coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Ready for Review"
-        coach_reason_zh = _clean_coach_text(
-            sem.coaching_note_zh,
-            "这几轮作答已清晰覆盖核心思路与关键权衡，你可以继续下一环节，也可以提前进入复盘报告。",
-        )
-        coach_reason_en = _clean_coach_text(
-            sem.coaching_note_en,
-            "Strong depth and trade-off analysis across stages — continue onward or jump straight to your review report.",
-        )
-        return MockConditionalEval(
-            transition="CONVERGE_TO_REPORT",
-            badge_code="STRONG -> REPORT",
-            title_zh=coach_title_zh,
-            title_en=coach_title_en,
-            reason_zh=coach_reason_zh,
-            reason_en=coach_reason_en,
-            coach_title_zh=coach_title_zh,
-            coach_title_en=coach_title_en,
-            coach_reason_zh=coach_reason_zh,
-            coach_reason_en=coach_reason_en,
-            signals=signals,
-            signal_source=effective_source,
-            followup_count=followup_count,
-            hints_given=hints_given,
-            clarify_count=clarify_count,
-            allow_same_stage_reanswer=False,
-            prompt_directive=(
+        return _mk_eval(
+            "CONVERGE_TO_REPORT",
+            "STRONG -> REPORT",
+            f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 表现扎实",
+            f"Stage {stage_num}/{total_stages} · {en_name} · Ready for Review",
+            _clean_coach_text(sem.coaching_note_zh, "这几轮作答已清晰覆盖核心思路与关键权衡，你可以继续下一环节，也可以提前进入复盘报告。"),
+            _clean_coach_text(sem.coaching_note_en, "Strong depth and trade-off analysis across stages — continue onward or jump straight to your review report."),
+            directive=(
                 "[Conditional Workflow Decision: CONVERGE_TO_REPORT]\n"
                 "The candidate demonstrated solid mechanism and trade-off depth across stages. Give concise "
                 "grounded feedback citing their words and let them know they can either continue to the next stage "
@@ -336,34 +275,14 @@ def evaluate_mock_turn_signals(
         )
 
     # Branch 6: Stage criteria genuinely satisfied -> Ready to advance
-    coach_title_zh = f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 表现完整"
-    coach_title_en = f"Stage {stage_num}/{total_stages} · {en_name} · Ready to Advance"
-    coach_reason_zh = _clean_coach_text(
-        sem.coaching_note_zh,
-        "本环节的核心思路与权衡分析已经比较完整，看完点评后即可进入下一阶段。",
-    )
-    coach_reason_en = _clean_coach_text(
-        sem.coaching_note_en,
-        "Your core approach and trade-off analysis are well-covered — review feedback and advance when ready.",
-    )
-    return MockConditionalEval(
-        transition="READY_NEXT_STAGE",
-        badge_code="PASS -> ADVANCE",
-        title_zh=coach_title_zh,
-        title_en=coach_title_en,
-        reason_zh=coach_reason_zh,
-        reason_en=coach_reason_en,
-        coach_title_zh=coach_title_zh,
-        coach_title_en=coach_title_en,
-        coach_reason_zh=coach_reason_zh,
-        coach_reason_en=coach_reason_en,
-        signals=signals,
-        signal_source=effective_source,
-        followup_count=followup_count,
-        hints_given=hints_given,
-        clarify_count=clarify_count,
-        allow_same_stage_reanswer=False,
-        prompt_directive=(
+    return _mk_eval(
+        "READY_NEXT_STAGE",
+        "PASS -> ADVANCE",
+        f"第 {stage_num}/{total_stages} 阶段 · {step_name} · 表现完整",
+        f"Stage {stage_num}/{total_stages} · {en_name} · Ready to Advance",
+        _clean_coach_text(sem.coaching_note_zh, "本环节的核心思路与权衡分析已经比较完整，看完点评后即可进入下一阶段。"),
+        _clean_coach_text(sem.coaching_note_en, "Your core approach and trade-off analysis are well-covered — review feedback and advance when ready."),
+        directive=(
             "[Conditional Workflow Decision: READY_NEXT_STAGE]\n"
             "The candidate covered concrete mechanisms and trade-offs. Give grounded feedback citing their words "
             "(strengths + one refinement) and tell them to click the next-stage button when ready."
@@ -472,3 +391,147 @@ def sanitize_conditional_state_for_audience(
         "signals": dev_out.get("signals") if isinstance(dev_out.get("signals"), Mapping) else {},
     }
     return dev_out
+
+
+class VoiceMockTurnSignal(BaseModel):
+    """Structured turn-level director signal for elastic 30-min voice mock."""
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["probe_deeper", "bottom_reached", "move_on"]
+    reason: str = ""
+    detected_habit_id: str | None = None
+    detected_habit_quote: str | None = None
+
+
+@dataclass(frozen=True)
+class VoiceMockDirectorResult:
+    """Deterministic Python transition output for Voice Mock."""
+    action: Literal["probe_deeper", "move_on", "finish"]
+    should_finish: bool
+    finish_reason: str | None
+    state: dict[str, Any]
+    tail_clock_directive: str
+
+
+def fallback_voice_mock_signal(user_text: str) -> VoiceMockTurnSignal:
+    """Deterministic fail-closed fallback when structured director LLM is unavailable."""
+    cleaned = str(user_text or "").strip()
+    if not cleaned or any(k in cleaned for k in ("下一题", "换一题", "下一个问题")):
+        return VoiceMockTurnSignal(decision="move_on", reason="候选人请求切换或跳过当前问题。")
+    if len(cleaned) < 40 or any(k in cleaned for k in ("大概", "记不清", "我觉得")):
+        return VoiceMockTurnSignal(decision="probe_deeper", reason="回答缺少关键数据、机制或权衡边界，需继续追问。")
+    return VoiceMockTurnSignal(decision="bottom_reached", reason="核心点已覆盖，可自然推进至下一议题。")
+
+
+async def extract_voice_mock_signal(
+    user_text: str, *, current_question: str, habits: Sequence[Mapping[str, Any]] | None = None,
+    adapter: AgentAdapter | None = None, llm_config: Mapping[str, Any] | None = None,
+    billing_scope: BillingScope | None = None,
+) -> tuple[VoiceMockTurnSignal, str]:
+    """Classify turn depth & verify verbatim delivery-habit quote fail-closed."""
+    if adapter is None or not isinstance(llm_config, Mapping) or not str(llm_config.get("api_key") or "").strip():
+        return fallback_voice_mock_signal(user_text), "deterministic"
+    habit_specs = [dict(h) for h in (habits or []) if isinstance(h, Mapping) and h.get("id")]
+    valid_ids = {str(h["id"]) for h in habit_specs}
+    catalog = "\n".join(f"- {h['id']}: {h.get('title_zh', '')} ({h.get('detect_rule_zh', '')})" for h in habit_specs) or "(none)"
+    messages = [
+        {"role": "system", "content": (
+            "你是资深面试场控判别器，只输出 JSON。decision 取 probe_deeper/bottom_reached/move_on；"
+            "若命中不良表达习惯，detected_habit_quote 必须是候选人原话的逐字连续子串，否则两字段必须为 null。"
+        )},
+        {"role": "user", "content": f"当前问题：{current_question}\n习惯目录：\n{catalog}\n候选人原话：\n{user_text}"},
+    ]
+    try:
+        res = await run_structured_completion(
+            adapter, messages, VoiceMockTurnSignal, cfg=dict(llm_config),
+            billing_scope=billing_scope, thinking="disabled", timeout=15.0,
+        )
+        if res.ok and res.parsed is not None:
+            sig = res.parsed
+            hid, quote = sig.detected_habit_id, (sig.detected_habit_quote or "").strip()
+            if not hid or hid not in valid_ids or not quote or quote not in user_text:
+                sig = sig.model_copy(update={"detected_habit_id": None, "detected_habit_quote": None})
+            return sig, "llm_structured"
+    except Exception as exc:
+        logger.debug("voice_mock signal extraction fallback: %s", exc)
+    return fallback_voice_mock_signal(user_text), "deterministic_fallback"
+
+
+def build_voice_mock_tail_directive(state: Mapping[str, Any], *, elapsed_seconds: float, blueprint: Mapping[str, Any]) -> str:
+    """Format tail clock directive strictly for turn_directives (never messages[0])."""
+    duration_min = int(state.get("duration_minutes") or blueprint.get("default_duration_minutes") or 30)
+    elapsed_min = max(0, int(round(float(elapsed_seconds) / 60.0)))
+    valid_qa = int(state.get("valid_qa_count") or 0)
+    min_q = int(blueprint.get("min_questions") or 8)
+    done_cal = int(state.get("completed_calibration_count") or 0)
+    total_cal = int(state.get("total_calibration_count") or blueprint.get("calibration_question_count") or 0)
+    done_ids = {str(x) for x in (state.get("completed_blocks") or [])}
+    blocks = [b for b in (blueprint.get("agenda_blocks") or []) if isinstance(b, Mapping)]
+    done_txt = "、".join(str(b.get("title_zh") or b.get("id")) for b in blocks if str(b.get("id")) in done_ids) or "无"
+    todo_txt = "、".join(str(b.get("title_zh") or b.get("id")) for b in blocks if str(b.get("id")) not in done_ids) or "自由追问/反问"
+    return (
+        f"[场控: 已用 {elapsed_min}/{duration_min} 分钟 | 有效问答 {valid_qa}（目标 ≥ {min_q}）"
+        f" | 已完成: {done_txt} | 标尺题 {done_cal}/{total_cal} | 待覆盖: {todo_txt}]"
+    )
+
+
+def advance_voice_mock_director(
+    state: Mapping[str, Any], signal: VoiceMockTurnSignal, *, elapsed_seconds: float,
+    blueprint: Mapping[str, Any], current_block_remaining_seconds: float,
+) -> VoiceMockDirectorResult:
+    """Deterministic Python clock & topic state machine for 30-min Voice Mock."""
+    nxt: dict[str, Any] = {k: v for k, v in state.items()}
+    turns, valid_qa = int(state.get("turns_count") or 0) + 1, int(state.get("valid_qa_count") or 0) + 1
+    cur_probe, cur_q_idx = int(state.get("current_question_probe_count") or 0), int(state.get("current_question_index") or 0)
+    agenda = [dict(it) for it in (state.get("agenda_items") or []) if isinstance(it, Mapping)]
+    completed_blocks = [str(b) for b in (state.get("completed_blocks") or [])]
+    completed_cal = int(state.get("completed_calibration_count") or 0)
+    total_cal = int(state.get("total_calibration_count") or blueprint.get("calibration_question_count") or 0)
+    probe_cap = int(blueprint.get("per_question_probe_safety_cap") or 6)
+    min_q = int(blueprint.get("min_questions") or 8)
+    max_turns = int(blueprint.get("safety_max_turns") or 30)
+    duration_min = int(state.get("duration_minutes") or blueprint.get("default_duration_minutes") or 30)
+    hard_cap_sec = float((duration_min + 10) * 60)
+
+    nxt["turns_count"], nxt["valid_qa_count"] = turns, valid_qa
+    if signal.detected_habit_id and signal.detected_habit_quote:
+        nxt["habit_hits"] = [*list(nxt.get("habit_hits") or []), {
+            "habit_id": signal.detected_habit_id, "quote": signal.detected_habit_quote, "turn": turns,
+        }]
+
+    action: Literal["probe_deeper", "move_on", "finish"]
+    should_finish, finish_reason = False, None
+    if turns >= max_turns or float(elapsed_seconds) >= hard_cap_sec:
+        action, should_finish = "finish", True
+        finish_reason = "safety_max_turns" if turns >= max_turns else "hard_time_cap"
+    elif signal.decision == "probe_deeper" and float(current_block_remaining_seconds) > 90.0 and cur_probe < probe_cap:
+        action, nxt["current_question_probe_count"] = "probe_deeper", cur_probe + 1
+    else:
+        nxt["current_question_probe_count"] = 0
+        nxt_q_idx = cur_q_idx + 1
+        if 0 <= cur_q_idx < len(agenda):
+            cur_item = agenda[cur_q_idx]
+            if cur_item.get("is_calibration") and not cur_item.get("calibration_counted"):
+                cur_item["calibration_counted"] = True
+                agenda[cur_q_idx] = cur_item
+                completed_cal += 1
+            cur_block = str(cur_item.get("block_id") or "")
+            nxt_block = str(agenda[nxt_q_idx].get("block_id") or "") if nxt_q_idx < len(agenda) else ""
+            if cur_block and cur_block != nxt_block and cur_block not in completed_blocks:
+                completed_blocks.append(cur_block)
+        topics_done = nxt_q_idx >= len(agenda) if agenda else False
+        time_reached = float(elapsed_seconds) >= float(duration_min * 60)
+        if valid_qa >= min_q and completed_cal >= total_cal and (topics_done or time_reached):
+            action, should_finish = "finish", True
+            finish_reason = "completed_agenda" if topics_done else "duration_reached"
+        else:
+            action, nxt["current_question_index"] = "move_on", nxt_q_idx
+            blocks = [b for b in (blueprint.get("agenda_blocks") or []) if isinstance(b, Mapping)]
+            if nxt_q_idx < len(agenda) and blocks:
+                bid = str(agenda[nxt_q_idx].get("block_id") or "")
+                nxt["current_block_index"] = next((i for i, b in enumerate(blocks) if str(b.get("id")) == bid), nxt.get("current_block_index", 0))
+
+    nxt.update({"agenda_items": agenda, "completed_blocks": completed_blocks, "completed_calibration_count": completed_cal})
+    if should_finish:
+        nxt["status"], nxt["finish_reason"] = "finishing", finish_reason
+    tail_dir = build_voice_mock_tail_directive(nxt, elapsed_seconds=elapsed_seconds, blueprint=blueprint)
+    return VoiceMockDirectorResult(action=action, should_finish=should_finish, finish_reason=finish_reason, state=nxt, tail_clock_directive=tail_dir)

@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.platform.i18n.core import message as localized_message
 from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
+from app.models.workspace import Workspace
 from app.ai.llm.billing import BillingScope
 from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history, teaching_action
 from app.domains.study.chat.grill_turn import apply_persisted_grill_skill, resolve_turn_grill_state
@@ -49,19 +50,27 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             trace[key] = previous_trace[key]
     coach["trace"] = trace
     row = await session.get(StudySession, reply.session_id)
+    ws_row = await session.get(Workspace, row.workspace_id)
+    sess_ctx = dict(row.context or {}) if isinstance(row.context, dict) else {}
+    from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
+    from app.ai.packs import resolve_pack_contract as _resolve_pack_contract, resolve_pack_id_for_workspace
+    from app.domains.authoring.plugin import _hydrate_workspace_overlays, resolve_workspace_authored_pack_contract
+
+    ensure_plugins_bootstrapped()
+    await _hydrate_workspace_overlays(session, ws_row.id)
+    pinned_pack = sess_ctx.get("pinned_pack_id")
+    pack_id = str(pinned_pack) if isinstance(pinned_pack, str) and pinned_pack else resolve_pack_id_for_workspace(ws_row)
+    pinned_pack_id_to_save = None if isinstance(pinned_pack, str) and pinned_pack else pack_id
+    pack_contract = (
+        get_harness_registry().packs.get_exact(pack_id)
+        or resolve_workspace_authored_pack_contract(int(ws_row.id), pack_id)
+        or _resolve_pack_contract(pack_id, industry_key=getattr(ws_row, "industry_key", None))
+    )
     history = await branch_history(session, reply)
     question = history[0].content
-    active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
-    existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
+    active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question, pack_id=pack_id)
+    existing_grill = sess_ctx.get("grill_state")
     active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
-    if not active_skill_ids and fast_skill_decision is None:
-        from app.domains.study.chat.nl_skill_turn import apply_nl_skill_trigger_for_turn
-
-        active_skill_ids, fast_skill_decision, explicit_grill_invoked = await apply_nl_skill_trigger_for_turn(
-            coach=coach, trace=trace, question=question, reply_action=reply.action,
-            active_skill_ids=active_skill_ids, fast_skill_decision=fast_skill_decision,
-            explicit_grill_invoked=explicit_grill_invoked, workspace_id=row.workspace_id, allow_live_llm=False,
-        )
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
         action = reply.action if reply.action != "explain" else fast_skill_decision.action
@@ -70,10 +79,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         from app.ai.harness.routing import align_decision_with_effective_turn, route_hybrid_intent
 
         hybrid_decision = await route_hybrid_intent(
-            question,
-            explicit_action=reply.action,
-            selected_role=coach.get("agent_role"),
-            workflow_active=bool(coach.get("workflow")),
+            question, explicit_action=reply.action, selected_role=coach.get("agent_role"), workflow_active=bool(coach.get("workflow")),
         )
         action = teaching_action(reply.action, question)
         if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
@@ -173,6 +179,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
 
     explicit_import_intent = bool(
         "profile" in active_skill_ids
+        or "repo" in active_skill_ids
         or re.search(
             r"(?:导入|添加|录入|同步|扫描).{0,10}(?:我的)?(?:新)?(?:项目|仓库|简历|经历)|"
             r"(?:项目|仓库|简历).{0,8}(?:导入|录入|入库)|\bimport[_\s]+project\b",
@@ -247,7 +254,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         has_bound_project
         or action in ("project", "improve")
         or getattr(row, "active_mode", None) == "project"
-        or any(s in ("grill", "project", "star", "sysdesign", "postmortem", "resume") for s in active_skill_ids)
+        or any(s in ("grill", "mianjing", "review", "repo", "sysdesign", "project", "star", "postmortem", "resume") for s in active_skill_ids)
         or (
             has_unarchived_projects
             and not nl_ambiguous_projects
@@ -292,7 +299,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     grill_state = await resolve_turn_grill_state(
         session, row=row, coach=coach, question=question, existing_grill=existing_grill,
         explicit_grill_invoked=explicit_grill_invoked, resolved_project_id=resolved_project_id,
-        nl_bound_project_name=nl_bound_project_name,
+        nl_bound_project_name=nl_bound_project_name, pack_id=pack_id,
     )
     if grill_state and grill_state.get("active"):
         from app.ai.harness.routing import align_decision_with_effective_turn
@@ -307,20 +314,47 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         if isinstance(trace.get("hybrid_router"), dict):
             trace["hybrid_router"]["role"] = hybrid_decision.role
             trace["hybrid_router"]["action"] = hybrid_decision.action
+    from app.domains.study.coach_contract import load_twin_session_pins
+
+    twin_pins = await load_twin_session_pins(session, row, sess_ctx, pack_id=pack_id, response_language=coach.get("response_language"), trace=trace, question=question)
+    rt_settings = get_settings()
+    web_search_enabled = bool(
+        getattr(rt_settings, "tavily_api_key", "")
+        or getattr(rt_settings, "bocha_api_key", "")
+        or getattr(rt_settings, "brave_search_api_key", "")
+        or getattr(rt_settings, "searxng_base_url", "")
+        or sess_ctx.get("web_search_enabled")
+    )
+    from app.domains.devices.service import load_turn_device_context
+
+    has_ephemeral_code_upload = bool(sess_ctx.get("ephemeral_code_upload") or sess_ctx.get("authorized_folder"))
+    session_write_mode = "readonly" if (sess_ctx.get("write_mode") == "readonly" or sess_ctx.get("session_write_mode") == "readonly") else "normal"
+    ws_prefs = ws_row.preferences if ws_row is not None and isinstance(ws_row.preferences, dict) else {}
+    mem_prefs = ws_prefs.get("memory") if isinstance(ws_prefs.get("memory"), dict) else {}
+    is_demo_ws = bool((ws_row.is_demo if ws_row is not None else False) or sess_ctx.get("is_demo", False))
+    principal_meta = coach.get("_principal") if isinstance(coach.get("_principal"), dict) else {}
+    dev_ctx = await load_turn_device_context(
+        session, workspace_id=row.workspace_id, account_id=principal_meta.get("account_id"), is_demo=is_demo_ws, sess_ctx=sess_ctx
+    )
+    settings_values = {
+        "memory.edit_approval": str(mem_prefs.get("edit_approval") or "required").strip().lower(),
+        "session.write_mode": session_write_mode,
+        "session.coach_feedback": str(twin_pins.get("coach_feedback") or "on"),
+    }
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
             "has_unarchived_projects": has_unarchived_projects, "project_relevant": project_relevant,
-            "is_project_import_turn": is_project_import_turn,
-            "inline_urls": inline_urls_found,
+            "is_project_import_turn": is_project_import_turn, "inline_urls": inline_urls_found,
             "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
-            "nl_ambiguous_projects": nl_ambiguous_projects,
-            "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
-            "grill_state": grill_state,
-            "exam_review": exam_review,
-            "sources": sources, "coach": coach,
-            "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
-            "effective_agent_role": effective_role}
+            "nl_ambiguous_projects": nl_ambiguous_projects, "skip_repo_urls": skip_repo_urls,
+            "active_skills": active_skill_ids, "grill_state": grill_state, "exam_review": exam_review,
+            "sources": sources, "coach": coach, "report_evidence": report_evidence,
+            "hybrid_decision": hybrid_decision, "effective_agent_role": effective_role,
+            "pack_id": pack_id, "pack_contract": pack_contract, "pinned_pack_id_to_save": pinned_pack_id_to_save,
+            **twin_pins,
+            "web_search_enabled": web_search_enabled, "has_ephemeral_code_upload": has_ephemeral_code_upload,
+            "session_write_mode": session_write_mode, "settings_values": settings_values, "is_demo": is_demo_ws, **dev_ctx}
 
 
 from app.domains.study.chat.turn_memory import (
@@ -353,7 +387,7 @@ async def _gather_sources(session, turn, timeout, save):
                 project_id
                 and (
                     action in ("mechanism", "diagram", "why", "interview")
-                    or any(s in ("grill", "project", "star", "sysdesign", "postmortem") for s in (turn.get("active_skills") or ()))
+                    or any(s in ("grill", "mianjing", "review", "repo", "sysdesign", "project", "star", "postmortem") for s in (turn.get("active_skills") or ()))
                     or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
                 )
             )
@@ -396,12 +430,8 @@ async def _gather_sources(session, turn, timeout, save):
 
     async def _fetch_jd():
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
-            return await sub.scalar(
-                select(JdSource)
-                .where(JdSource.workspace_id == row.workspace_id)
-                .order_by(JdSource.created_at.desc(), JdSource.id.desc())
-                .limit(1)
-            )
+            stmt = select(JdSource).where(JdSource.workspace_id == row.workspace_id)
+            return await sub.scalar(stmt.order_by(JdSource.created_at.desc(), JdSource.id.desc()).limit(1))
 
     async def _fetch_exam():
         from app.domains.study.exam_context import load_exam_review_sources
@@ -415,6 +445,12 @@ async def _gather_sources(session, turn, timeout, save):
                 rubric_criterion=exam_review.get("rubric_criterion"),
             )
 
+    async def _fetch_twin_tail():
+        from app.domains.study.coach_contract import load_twin_turn_tail_context
+
+        async with _readonly_gather_session(session, force_independent=True) as sub:
+            return await load_twin_turn_tail_context(sub, row, question)
+
     branch_timings: dict[str, float] = {}
 
     async def _timed_branch(branch_key: str, coro):
@@ -424,7 +460,10 @@ async def _gather_sources(session, turn, timeout, save):
         finally:
             branch_timings[branch_key] = round((time.perf_counter() - t0) * 1000, 2)
 
-    tasks: dict[str, Any] = {"memory": _timed_branch("memory", _fetch_memory())}
+    tasks: dict[str, Any] = {
+        "memory": _timed_branch("memory", _fetch_memory()),
+        "twin_tail": _timed_branch("twin_tail", _fetch_twin_tail()),
+    }
     if need_project_fetch:
         tasks["project"] = _timed_branch("project", _fetch_project())
     if need_dossier_fetch:
@@ -434,10 +473,7 @@ async def _gather_sources(session, turn, timeout, save):
     if need_exam_fetch:
         tasks["exam"] = _timed_branch("exam", _fetch_exam())
     if "http://" in question.lower() or "https://" in question.lower():
-        tasks["inline_urls"] = _timed_branch(
-            "inline_urls",
-            fetch_inline_url_sources(question, skip_repo_urls=turn.get("skip_repo_urls")),
-        )
+        tasks["inline_urls"] = _timed_branch("inline_urls", fetch_inline_url_sources(question, skip_repo_urls=turn.get("skip_repo_urls")))
 
     keys = list(tasks)
     if len(keys) == 1:
@@ -457,11 +493,8 @@ async def _gather_sources(session, turn, timeout, save):
 
         prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
         proj_eval, persisted_proj_state = evaluate_project_subagent_signals(
-            project_id=project_id,
-            sources=turn["sources"],
-            question=question,
-            action=action,
-            prior_revision=int(prior_proj_state.get("revision", 0)),
+            project_id=project_id, sources=turn["sources"], question=question,
+            action=action, prior_revision=int(prior_proj_state.get("revision", 0)),
         )
         turn["project_conditional_eval"] = proj_eval
         turn["project_conditional_state"] = persisted_proj_state
@@ -500,15 +533,15 @@ async def _gather_sources(session, turn, timeout, save):
         if exam_excerpts:
             sources.extend(exam_excerpts)
         trace_obj["exam_context"] = {
-            "exam_id": exam_review.get("exam_id"),
-            "order_no": exam_review.get("order_no"),
-            "review_mode": exam_review.get("review_mode", "direct"),
-            "injected_count": len(exam_excerpts),
+            "exam_id": exam_review.get("exam_id"), "order_no": exam_review.get("order_no"),
+            "review_mode": exam_review.get("review_mode", "direct"), "injected_count": len(exam_excerpts),
         }
     if "dossier" in results and results["dossier"]:
         turn["project_dossier_summary"] = results["dossier"]
     if "inline_urls" in results and results["inline_urls"]:
         sources.extend(results["inline_urls"])
+    if isinstance(results.get("twin_tail"), dict):
+        turn.update(results["twin_tail"])
     gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
     trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
     trace_obj["gather_mode"] = "parallel" if use_parallel else "single"

@@ -1,62 +1,13 @@
-"""Grill 2.0 orthogonal engine: persistent session state machine + pluggable Domain Rubric Packs.
-
-Layer 1 (Universal):
-- Persistent `StudySession.context["grill_state"]` across turns (target=project | interview_exp | design | answer)
-- Unified frontend/backend parameter aliases (`target`/`focus`, `intensity=deep|devil|standard|hardcore`)
-- Stall detection -> automatic visual/code breakdown (`render_diagram` / `render_code_block` / `read_file_lines`) -> fresh re-test loop
-- Strict safe tool whitelist (`GRILL_SAFE_TOOL_WHITELIST`) so Grill has read/visual/memory/import tools without bloating tokens
-
-Layer 2 (Pluggable Domain Rubric Packs):
-- `tech_ai_agent`: Activated ONLY when user role/industry/project indicates AI Agent / LLM / RAG / Copilot.
-  Follows the 3-step senior AI Agent methodology (Functional -> Design & Trade-offs -> Engineering -> STAR-R Debrief).
-- `tech_general`: General software/backend/infra/frontend/data engineering 4-stage decision tree.
-- `non_tech_general`: Non-technical industries (product, finance, consulting, healthcare, operations, legal, etc.).
-- `interview_exp`: Interview experience (`面经`) question-by-question Grill + concept diagrams + selective bank commit.
-"""
+"""Grill 2.0 orthogonal engine: persistent session state machine backed by declarative Pack grill_trees."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import re
 from typing import Any
 
-GRILL_SAFE_TOOL_WHITELIST: frozenset[str] = frozenset(
-    {
-        # Project & authorized folder read-only tools
-        "get_project_dossier",
-        "search_code",
-        "read_file_lines",
-        "deep_dive_project_source",
-        "list_authorized_folder",
-        "search_authorized_folder",
-        "read_authorized_folder_file",
-        # Visual & conceptual teaching tools
-        "render_diagram",
-        "render_code_block",
-        "render_table",
-        "render_analogy_card",
-        "render_step_stepper",
-        "render_micro_check",
-        "render_mindmap",
-        "render_interview_playbook",
-        # Capability & ownership memory tools
-        "get_user_memory",
-        "memory_save",
-        "memory_update",
-        # Interview experience checklist tools
-        "get_session_import_checklist",
-        "advance_import_question",
-        "search_bank",
-    }
-)
+from app.ai.harness.registry import get_harness_registry
+from app.ai.packs.schema import PackGrillTree
 
-_AI_AGENT_SIGNAL_RE = re.compile(
-    r"(?:ai\s*agent|agent\s*(?:开发|应用|架构|工程|系统)|llm|大模型|rag|langgraph|langchain|llamaindex|dify|mcp|function\s*call|copilot|prompt\s*eng|提示词|智能体|工作流编排)",
-    re.I,
-)
-_TECH_SIGNAL_RE = re.compile(
-    r"(?:后端|前端|全栈|架构师|开发工程师|算法|数据工程|测试开发|运维|sre|devops|ios|android|java|go|golang|python|rust|c\+\+|react|vue|kubernetes|k8s|分布式|数据库|系统设计|backend|frontend|fullstack|software\s*engineer|infra|ml\s*engineer)",
-    re.I,
-)
 _STALL_SIGNAL_RE = re.compile(
     r"(?:不知道|不太会|不会|卡住|卡壳|没想过|讲不清|说不清|不太熟|不熟|忘了|忘记|不懂|不太理解|帮我讲|教教我|怎么讲|怎么回答|给个思路|don't\s+know|not\s+sure|stuck|no\s+idea|explain\s+to\s+me)",
     re.I,
@@ -69,6 +20,14 @@ _EXIT_GRILL_RE = re.compile(
     r"(?:退出\s*grill|结束\s*grill|退出拷打|结束拷打|停止拷打|退出面试|回到自由对话|exit\s+grill|stop\s+grilling|quit\s+grill)",
     re.I,
 )
+_HINT_KEYWORD_EXPAND: dict[str, tuple[str, ...]] = {
+    "ai_agent": ("ai agent", "agent", "llm", "大模型", "rag", "langgraph", "langchain", "mcp", "智能体"),
+    "tech_ai_agent": ("ai agent", "agent", "llm", "大模型", "rag", "mcp", "智能体"),
+    "backend_distributed": ("后端", "分布式", "架构", "并发", "数据库", "go", "java", "backend", "distributed", "sre"),
+    "fullstack": ("全栈", "前端", "react", "vue", "typescript", "fullstack", "frontend"),
+    "consulting_upgrade": ("管理咨询", "咨询", "mbb", "case", "mece", "pei", "consulting"),
+    "tech_strategy_ba": ("战略", "商分", "商业分析", "strategy", "business analyst", "ba"),
+}
 
 
 @dataclass(frozen=True)
@@ -90,112 +49,94 @@ class GrillRubricPack:
     rubric_en: str
 
 
-AI_AGENT_RUBRIC_PACK = GrillRubricPack(
-    id="tech_ai_agent",
-    label_zh="AI Agent 社招 · 三层法",
-    label_en="AI Agent Experienced Hire · 3-Layer Method",
+_FALLBACK_PROJECT_PACK = GrillRubricPack(
+    id="generic_project",
+    label_zh="通用深度拷打树",
+    label_en="General Deep-Dive Tree",
     stages=(
-        GrillStageSpec("functional", "1. 功能层", "1. Functional", "业务痛点、为何用 Agent 与端到端链路", "Business pain, why Agent, end-to-end flow"),
-        GrillStageSpec("design", "2. 设计层", "2. Design", "任务拆解、LLM vs 规则边界、选型对比与代价", "Task decomposition, LLM vs rules, tech trade-offs"),
-        GrillStageSpec("engineering", "3. 工程层", "3. Engineering", "上下文管控、幻觉/重试/权限/成本/监控/评测", "Context budget, hallucination, retries, cost, eval"),
-        GrillStageSpec("debrief", "4. 复盘卡", "4. Debrief", "背景-动作-结果-反思（STAR-R）与能力盲区卡", "STAR-R synthesis & defense blindspot card"),
+        GrillStageSpec("context", "1. 边界与目标", "1. Context & Goal", "核心痛点、约束条件与个人主导范围", "Core problem, constraints & ownership"),
+        GrillStageSpec("decisions", "2. 方案与取舍", "2. Decisions & Trade-offs", "为何选择当前方案、放弃了哪些替代选项", "Alternatives rejected & trade-offs"),
+        GrillStageSpec("execution", "3. 落地与边界", "3. Execution & Edge", "关键风险、失败兜底与量化结果归因", "Failure modes, mitigations & attribution"),
+        GrillStageSpec("debrief", "4. 复盘卡", "4. Debrief", "总结稳固论据与防守盲区", "Summary of strengths & blindspots"),
     ),
-    rubric_zh=(
-        "【专属考纲：AI Agent 社招三层深挖法】\n"
-        "一、把讲述层级严格分开，逐层推进，严禁一层没挖透就跳层：\n"
-        "  - 1. 功能层：业务真实痛点是什么？为什么这个场景必须用 Agent 而不是普通问答机器人或写死工作流？你怎么定义 Agent 成功的标准？\n"
-        "  - 2. 设计层：任务怎么拆解？**哪些交给大模型自主判断，哪些必须写死规则**？工具怎么挑选、Prompt 怎么设计、记忆机制怎么选？检索召回准确率不够时怎么优化？\n"
-        "  - 3. 工程层：上下文窗口与 Token 预算管控、幻觉治理、工具报错与重试兜底、权限隔离与安全边界、成本控制、线上监控 Trace、效果评估体系（离线黄金集 + 线上 Badcase 闭环）。\n"
-        "二、反流水账结构校验：\n"
-        "  - 若候选人只报“我用 LangChain + 大模型 + RAG 做了多轮对话”，必须立刻指出“这等于没说决策过程”，要求围绕**一个真实核心场景挖深**，用「背景 → 动作 → 结果 → 反思」讲清你亲手拍板的判断。\n"
-        "三、强制技术对比与代价追问：\n"
-        "  - 选框架（LangChain / LlamaIndex / Dify / 自研 Harness）各自适配什么场景？\n"
-        "  - 工具调用（Function Calling / MCP / 插件）优劣在哪？\n"
-        "  - RAG（向量检索 / 混合检索 BM25+Vector / 重排序 Rerank）为何选当前方案？\n"
-        "  - 必须追问到底：**在当时项目约束下，为什么做这个选择？放弃了什么？付出了什么代价？**\n"
-        "四、收尾复盘卡：输出「已守住的硬核论据 / 暴露的盲区 / 缺失的量化证据 / 60秒高分讲法骨架」。"
-    ),
-    rubric_en=(
-        "[Domain Rubric Pack: Senior AI Agent 3-Layer Method]\n"
-        "1. Separate layers strictly: (1) Functional (real pain point, why Agent over simple QA/workflow, success criteria) -> "
-        "(2) Design (task decomposition, what goes to LLM vs deterministic rules, tool/prompt/memory choices, RAG recall optimization) -> "
-        "(3) Engineering (context budget, hallucination guardrails, retries/fallbacks, auth isolation, cost control, observability, offline+online eval).\n"
-        "2. Reject buzzword summaries ('I used LangChain + RAG + chat'); drill ONE real scenario deeply via Context -> Action -> Result -> Reflection.\n"
-        "3. Force concrete trade-off contrasts (LangChain vs LlamaIndex vs Dify vs custom Harness; Function Calling vs MCP vs plugins; vector vs hybrid vs rerank): "
-        "always probe WHY under project constraints, WHAT was sacrificed, and WHAT cost was paid.\n"
-        "4. End with a structured Defense & Blindspot Debrief Card."
-    ),
+    rubric_zh="沿着「边界与目标 → 方案取舍 → 落地与失效边界 → 防守盲区复盘」逐层追问，不放过空洞套话。",
+    rubric_en="Probe across Context -> Trade-offs -> Failure Modes & Evidence -> Defense Blindspot Debrief.",
 )
 
-TECH_GENERAL_RUBRIC_PACK = GrillRubricPack(
-    id="tech_general",
-    label_zh="工程架构 · 四维决策树",
-    label_en="Software Engineering · 4D Decision Tree",
-    stages=(
-        GrillStageSpec("context", "1. 业务与边界", "1. Context", "核心痛点、系统边界与个人主导范围", "Pain point, boundaries & personal ownership"),
-        GrillStageSpec("tradeoffs", "2. 选型权衡", "2. Trade-offs", "为何不是更简单方案、放弃了什么代价", "Alternatives rejected & costs paid"),
-        GrillStageSpec("reliability", "3. 规模与容灾", "3. Scale & Failover", "QPS/P99/数据一致性/故障注入与回滚", "Scale math, consistency, failure & rollback"),
-        GrillStageSpec("debrief", "4. 复盘卡", "4. Debrief", "背景-动作-结果-反思与盲区补强清单", "STAR-R debrief & remediation list"),
-    ),
-    rubric_zh=(
-        "【通用软件工程考纲：四维决策树】\n"
-        "依次沿「1. 业务痛点与个人职责边界 → 2. 技术选型对比与放弃代价 → 3. 量化规模（QPS/P99/存储）与故障降级回滚 → 4. STAR-R 复盘卡」逐层深挖。\n"
-        "绝不假设候选人做 AI Agent，完全基于其实际技术栈与业务约束追问个人真实判断。"
-    ),
-    rubric_en=(
-        "[Domain Rubric Pack: Software Engineering 4D Decision Tree]\n"
-        "Probe sequentially across: (1) Business problem & personal ownership -> (2) Technical trade-offs & simpler alternatives -> "
-        "(3) Scale metrics (QPS/P99/consistency) & failure/rollback handling -> (4) STAR-R Debrief Card."
-    ),
-)
-
-NON_TECH_GENERAL_RUBRIC_PACK = GrillRubricPack(
-    id="non_tech_general",
-    label_zh="通用岗位 · 业务决策深挖",
-    label_en="Cross-Industry · Decision Deep-Dive",
-    stages=(
-        GrillStageSpec("goal", "1. 目标与痛点", "1. Goal & Pain", "核心业务指标、约束条件与你的角色", "Core KPIs, constraints & ownership"),
-        GrillStageSpec("options", "2. 方案与取舍", "2. Options & Trade-offs", "备选方案对比、资源取舍与利益相关方对齐", "Alternatives, trade-offs & alignment"),
-        GrillStageSpec("execution", "3. 落地与风险", "3. Execution & Risk", "关键阻力、翻车兜底与量化复盘", "Friction, mitigation & measurable outcomes"),
-        GrillStageSpec("debrief", "4. 复盘卡", "4. Debrief", "背景-动作-结果-反思与表达精修", "STAR-R debrief & sharpening"),
-    ),
-    rubric_zh=(
-        "【跨行业通用考纲：业务决策深挖】\n"
-        "按「1. 业务痛点与成功指标 → 2. 方案拆解与取舍代价 → 3. 执行阻力、风险兜底与结果归因 → 4. 背景-动作-结果-反思复盘卡」逐层追问。\n"
-        "严禁套用任何软件/AI 行业术语，完全贴合用户所在行业的真实场景与指标。"
-    ),
-    rubric_en=(
-        "[Domain Rubric Pack: Cross-Industry Decision Deep-Dive]\n"
-        "Probe across: (1) Business pain & KPIs -> (2) Options considered & trade-offs -> "
-        "(3) Execution risks, stakeholder alignment & measurable impact -> (4) STAR-R Debrief Card. Never assume software/AI jargon."
-    ),
-)
-
-INTERVIEW_EXP_RUBRIC_PACK = GrillRubricPack(
+_FALLBACK_INTERVIEW_EXP_PACK = GrillRubricPack(
     id="interview_exp",
     label_zh="面经刷题 · 拷打教学闭环",
     label_en="Interview Exp · Grill & Mastery Loop",
     stages=(
-        GrillStageSpec("probe", "1. 当场作答", "1. Probe", "先独立作答当前面经题，暴露真实盲区", "Attempt current question first to reveal gaps"),
-        GrillStageSpec("teach", "2. 拆解图示", "2. Visual Teach", "讲透核心思想 + 关联概念图/对比表", "Explain core mental model + visual diagram"),
-        GrillStageSpec("retest", "3. 换角复测", "3. Retest", "换场景/追问角度验证真掌握再进下一题", "Re-angle follow-up to confirm mastery"),
-        GrillStageSpec("commit", "4. 选择入库", "4. Curate", "完成后自主勾选高价值题目入库", "Selectively commit worthy questions to bank"),
+        GrillStageSpec("probe", "1. 当场作答", "1. Probe", "先独立作答当前面经题，暴露真实盲区", "Attempt current question first"),
+        GrillStageSpec("teach", "2. 拆解图示", "2. Visual Teach", "讲透核心思想与对比边界", "Explain core mental model + visual"),
+        GrillStageSpec("retest", "3. 换角复测", "3. Retest", "换场景追问验证真掌握", "Fresh follow-up to confirm mastery"),
+        GrillStageSpec("commit", "4. 选择入库", "4. Curate", "完成后自主勾选高价值题目入库", "Selectively commit worthy questions"),
     ),
     rubric_zh=(
-        "【面经 Grill 闭环协议】\n"
-        "1. 每次严格聚焦**当前 1 道面经题**，绝不一次性把所有题答案全倾倒出来。\n"
-        "2. 结合面经原备注里的真实面试节奏（如快速追问/打断），先抛题让用户尝试回答并深挖 1-2 轮。\n"
-        "3. 当用户卡壳或要求讲解时，立即用「核心第一性原理 + 关联概念图（调用 `render_diagram` / `render_table` / `render_analogy_card`）+ 常见踩坑」把底层思想讲透，再换一个面试官追问角度当场复测。\n"
-        "4. 用户掌握当前题或要求换题时，必须先调用 `advance_import_question` 更新进度条；全部刷完或用户要求保存时，调用 `advance_import_question(open_commit_card=True)` 让用户自主勾选入库（绝不自动污染题库）。"
+        "每次聚焦当前 1 道面经题：先试答 → 卡壳时调 `render_visual` 讲透 → 换角复测 → "
+        "调 `run_workflow(workflow='import', action='advance', ...)` 推进并在收尾开启勾选入库。"
     ),
     rubric_en=(
-        "[Interview Experience Grill Loop]\n"
-        "1. Focus strictly on ONE question at a time; never dump answers for the entire list.\n"
-        "2. Ask the candidate to answer first and follow up 1-2 rounds.\n"
-        "3. When stalled or asked to explain, teach core intuition + invoke visual tools (`render_diagram`/`render_table`/`render_analogy_card`), then verify with a fresh scenario follow-up.\n"
-        "4. Call `advance_import_question` when moving on, and `advance_import_question(open_commit_card=True)` for selective bank commit."
+        "Focus on ONE question at a time: probe attempt -> teach with `render_visual` -> fresh retest -> "
+        "call `run_workflow(workflow='import', action='advance', ...)`."
     ),
 )
+
+
+def _tree_to_rubric_pack(tree: PackGrillTree) -> GrillRubricPack:
+    return GrillRubricPack(
+        id=tree.id,
+        label_zh=tree.label_zh,
+        label_en=tree.label_en,
+        stages=tuple(
+            GrillStageSpec(
+                id=st.id,
+                label_zh=st.label_zh,
+                label_en=st.label_en,
+                hint_zh=st.hint_zh,
+                hint_en=st.hint_en,
+            )
+            for st in tree.stages
+        ),
+        rubric_zh=tree.rubric_zh,
+        rubric_en=tree.rubric_en,
+    )
+
+
+def _ensure_pack_trees_loaded() -> Any:
+    reg = get_harness_registry()
+    if not reg.packs.all() and not getattr(reg.packs, "explicitly_cleared", False):
+        try:
+            reg.packs.load_default_packs()
+        except Exception:
+            pass
+    return reg.packs
+
+
+def _score_tree_match(
+    tree: PackGrillTree,
+    *,
+    target: str,
+    track_id: str,
+    combined_text: str,
+) -> int:
+    score = 0
+    if tree.target == target:
+        score += 50
+    elif target in ("project", "design", "answer") and tree.target in ("project", "general"):
+        score += 20
+    if track_id and track_id in tree.track_hints:
+        score += 100
+    low = combined_text.lower()
+    for hint in tree.track_hints:
+        h_low = hint.lower()
+        if h_low and h_low in low:
+            score += 30
+        for kw in _HINT_KEYWORD_EXPAND.get(h_low, ()):
+            if kw in low:
+                score += 15
+    return score
 
 
 def normalize_grill_params(params: dict[str, Any] | None) -> dict[str, str]:
@@ -214,6 +155,8 @@ def normalize_grill_params(params: dict[str, Any] | None) -> dict[str, str]:
         "architecture": "design",
         "sysdesign": "design",
         "answer": "answer",
+        "pei": "pei",
+        "case": "case",
     }
     target = target_map.get(raw_target, "project")
 
@@ -237,27 +180,62 @@ def select_grill_rubric_pack(
     industry: str = "",
     topic: str = "",
     project_stack: str = "",
+    pack_id: str | None = None,
+    track_id: str | None = None,
 ) -> GrillRubricPack:
+    packs_reg = _ensure_pack_trees_loaded()
+    loaded_pack = packs_reg.get_loaded(pack_id) if pack_id else None
+    if loaded_pack is None and industry:
+        loaded_pack = packs_reg.find_by_industry(industry)
+    if loaded_pack is None:
+        loaded_pack = packs_reg.get_default()
+
+    candidate_trees: list[PackGrillTree] = []
+    if loaded_pack is not None:
+        candidate_trees.extend(loaded_pack.grill_trees)
+    if not candidate_trees:
+        candidate_trees.extend(packs_reg.get_grill_trees())
+
+    combined = " ".join(p for p in (target_role, industry, topic, project_stack, track_id or "") if p).strip()
+    if candidate_trees:
+        if target == "interview_exp":
+            exp_trees = [t for t in candidate_trees if t.target == "interview_exp" or "interview_exp" in t.id]
+            if exp_trees:
+                return _tree_to_rubric_pack(exp_trees[0])
+            all_exp = [t for t in packs_reg.get_grill_trees() if t.target == "interview_exp" or "interview_exp" in t.id]
+            if all_exp:
+                return _tree_to_rubric_pack(all_exp[0])
+        else:
+            non_exp = [t for t in candidate_trees if t.target != "interview_exp"]
+            pool = non_exp or candidate_trees
+            best = max(
+                pool,
+                key=lambda tr: _score_tree_match(
+                    tr,
+                    target=target,
+                    track_id=(track_id or "").strip().lower(),
+                    combined_text=combined,
+                ),
+            )
+            return _tree_to_rubric_pack(best)
+
     if target == "interview_exp":
-        return INTERVIEW_EXP_RUBRIC_PACK
-    combined = " ".join(part for part in (target_role, industry, topic, project_stack) if part).strip()
-    if _AI_AGENT_SIGNAL_RE.search(combined):
-        return AI_AGENT_RUBRIC_PACK
-    if _TECH_SIGNAL_RE.search(combined):
-        return TECH_GENERAL_RUBRIC_PACK
-    return NON_TECH_GENERAL_RUBRIC_PACK
+        return _FALLBACK_INTERVIEW_EXP_PACK
+    return _FALLBACK_PROJECT_PACK
 
 
-def filter_tools_for_grill(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    if not tools:
-        return []
-    out: list[dict[str, Any]] = []
-    for tool in tools:
-        fn = tool.get("function") if isinstance(tool, dict) else None
-        name = str(fn.get("name") or "") if isinstance(fn, dict) else ""
-        if name in GRILL_SAFE_TOOL_WHITELIST:
-            out.append(tool)
-    return out
+def _find_rubric_pack_by_id(rubric_pack_id: str, *, pack_id: str | None = None) -> GrillRubricPack:
+    packs_reg = _ensure_pack_trees_loaded()
+    trees: list[PackGrillTree] = []
+    if pack_id:
+        trees.extend(packs_reg.get_grill_trees(pack_id))
+    trees.extend(packs_reg.get_grill_trees())
+    for tree in trees:
+        if tree.id == rubric_pack_id:
+            return _tree_to_rubric_pack(tree)
+    if rubric_pack_id == _FALLBACK_INTERVIEW_EXP_PACK.id:
+        return _FALLBACK_INTERVIEW_EXP_PACK
+    return _FALLBACK_PROJECT_PACK
 
 
 def is_grill_exit_request(text: str) -> bool:
@@ -280,6 +258,8 @@ def advance_grill_session_state(
     project_stack: str = "",
     target_role: str = "",
     industry: str = "",
+    pack_id: str | None = None,
+    track_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Compute the persisted Grill 2.0 session state for the current turn."""
     ctx = session_context if isinstance(session_context, dict) else {}
@@ -310,12 +290,15 @@ def advance_grill_session_state(
     topic = str(ctx.get("topic") or "")
     role_str = target_role or str(ctx.get("target_role") or "")
     ind_str = industry or str(ctx.get("industry") or "")
+    effective_pack_id = pack_id or (str(prev.get("pack_id")) if prev and prev.get("pack_id") else None) or ctx.get("pinned_pack_id")
     pack = select_grill_rubric_pack(
         target=target,
         target_role=role_str,
         industry=ind_str,
         topic=topic,
         project_stack=project_stack,
+        pack_id=str(effective_pack_id) if effective_pack_id else None,
+        track_id=track_id,
     )
 
     is_fresh = explicit_grill_invoked or not prev or not prev.get("active") or prev.get("target") != target
@@ -358,6 +341,7 @@ def advance_grill_session_state(
         "active": True,
         "target": target,
         "intensity": intensity,
+        "pack_id": effective_pack_id,
         "rubric_pack_id": pack.id,
         "rubric_pack_label_zh": pack.label_zh,
         "rubric_pack_label_en": pack.label_en,
@@ -387,18 +371,15 @@ def build_grill_turn_directive(
     grill_state: dict[str, Any],
     *,
     has_project_evidence: bool = False,
+    allow_code_tools: bool = True,
     import_staging: dict[str, Any] | None = None,
     language: str = "zh-CN",
 ) -> str:
     """Build the dynamic, stage-aware Grill 2.0 directive for the current turn."""
     is_en = str(language or "zh-CN").lower().startswith("en")
-    pack_id = str(grill_state.get("rubric_pack_id") or "tech_general")
-    pack = {
-        "tech_ai_agent": AI_AGENT_RUBRIC_PACK,
-        "tech_general": TECH_GENERAL_RUBRIC_PACK,
-        "non_tech_general": NON_TECH_GENERAL_RUBRIC_PACK,
-        "interview_exp": INTERVIEW_EXP_RUBRIC_PACK,
-    }.get(pack_id, TECH_GENERAL_RUBRIC_PACK)
+    rubric_pack_id = str(grill_state.get("rubric_pack_id") or "generic_project")
+    pack_id = str(grill_state.get("pack_id") or "") or None
+    pack = _find_rubric_pack_by_id(rubric_pack_id, pack_id=pack_id)
 
     idx = max(0, min(len(pack.stages) - 1, int(grill_state.get("current_stage_index") or 0)))
     cur_stage = pack.stages[idx]
@@ -418,21 +399,31 @@ def build_grill_turn_directive(
             "Ask 1-2 sharp, concrete questions at a time. Never accept vague claims without mechanisms, trade-offs, or ownership."
         )
         if stalled:
+            code_hint = (
+                "(1) If a project is bound, read actual code via `code_search_text`/`code_read_slices`/`query_resources(kind='project')` "
+                "and show a real snippet via `render_visual(kind='code_block', ...)`; "
+                if allow_code_tools
+                else "(1) Check `query_resources(kind='project')` for verified project facts; "
+            )
             parts.append(
                 "[STALL DETECTED -> VISUAL TEACH & RETEST LOOP]: The candidate is stuck or explicitly asked for help. "
-                "Do NOT just lecture in plain text: (1) If a project is bound, read actual code via `search_code`/`read_file_lines`/`get_project_dossier` "
-                "and show a real snippet via `render_code_block`; (2) Call `render_diagram` or `render_table` to clarify the architecture/trade-off visually; "
+                f"{code_hint}(2) Call `render_visual(kind='diagram'|'table', ...)` to clarify the structure/trade-off visually; "
                 "(3) Immediately end with ONE concrete 60-second re-test question from a fresh angle to verify real mastery."
             )
         elif has_project_evidence:
+            evidence_tools = (
+                "`query_resources(kind='project')`, `code_search_text`, `code_read_slices`"
+                if allow_code_tools
+                else "`query_resources(kind='project')`"
+            )
             parts.append(
-                "A real project is bound: ground your follow-ups in actual modules/files using `get_project_dossier`, `search_code`, `read_file_lines`, "
-                "and invoke `render_diagram` / `render_code_block` whenever visual anchoring sharpens understanding."
+                f"A real project is bound: ground your follow-ups in actual modules/facts using {evidence_tools}, "
+                "and invoke `render_visual` whenever visual anchoring sharpens understanding."
             )
         parts.append(
-            "[CAPABILITY MEMORY PROTOCOL]: Whenever the candidate either (a) exposes a concrete technical/conceptual blindspot, "
+            "[CAPABILITY MEMORY PROTOCOL]: Whenever the candidate either (a) exposes a concrete blindspot, "
             "(b) demonstrates clear mastery on a re-test, or (c) clarifies a real project trade-off/ownership decision, "
-            "proactively call `memory_save` with high-signal concise facts (`KnowledgeGapSignal` / `ProjectDecision` / `Feedback`). "
+            "proactively call `propose_resource_change(kind='memory', op='create', ...)` with high-signal concise facts (`KnowledgeGapSignal` / `ProjectDecision` / `Feedback`). "
             "Never save generic logs or vague praise."
         )
     else:
@@ -446,23 +437,32 @@ def build_grill_turn_directive(
             "每轮严格聚焦 1–2 个尖锐追问，先引用用户原话点出薄弱/漏答点再追问，不放过空洞套话。"
         )
         if stalled:
+            code_hint = (
+                "若已绑定项目代码，先用 `code_search_text` / `code_read_slices` / `query_resources(kind='project')` 定位真实源码并用 `render_visual(kind='code_block', ...)` 亮出代码证据；"
+                if allow_code_tools
+                else "若已绑定项目档案，先用 `query_resources(kind='project')` 核对真实事实；"
+            )
             parts.append(
                 "【检测到用户卡壳/求助 → 触发「可视化拆解 + 当场复测」闭环】：\n"
                 "1. 先精准点出卡壳的本质缺口；\n"
-                "2. **必须辅以视觉工具帮助理解**：优先调用 `render_diagram`（画架构/决策边界/概念关联图）或 `render_table`（做技术选型对比矩阵）；"
-                "若已绑定项目代码，先用 `search_code` / `read_file_lines` / `get_project_dossier` 定位真实源码并用 `render_code_block` 亮出代码证据；\n"
+                f"2. **必须辅以视觉工具帮助理解**：优先调用 `render_visual`（画 `diagram` 架构/决策边界图或 `table` 对比矩阵）；{code_hint}\n"
                 "3. 讲透后**立刻换一个角度或要求 60 秒压缩复述**，当场检验用户是否真正消化，而非停留在“看懂了”。"
             )
         elif has_project_evidence:
+            evidence_tools = (
+                "`query_resources(kind='project')` / `code_search_text` / `code_read_slices`"
+                if allow_code_tools
+                else "`query_resources(kind='project')`"
+            )
             parts.append(
-                "【已绑定真实项目】：追问前可调用 `get_project_dossier` / `search_code` / `read_file_lines` 核对真实代码链路，"
-                "必要时用 `render_diagram` / `render_code_block` 辅助用户理清自己项目的架构与取舍。"
+                f"【已绑定真实项目】：追问前可调用 {evidence_tools} 核对真实项目事实，"
+                "必要时用 `render_visual` 辅助用户理清架构与取舍。"
             )
         parts.append(
-            "【实时能力记忆沉淀规则】：当本轮对话出现以下高价值信号之一时，主动调用 `memory_save` 记录：\n"
+            "【实时能力记忆沉淀规则】：当本轮对话出现以下高价值信号之一时，主动调用 `propose_resource_change(kind='memory', op='create', ...)` 记录：\n"
             "- 暴露明确的能力盲区/薄弱点 → `mtype='KnowledgeGapSignal'`（写明具体卡点与场景）\n"
             "- 通过复测证明某项能力已掌握/进步 → `mtype='Feedback'`（使用同一 `slot_key` 覆盖旧短板，形成能力演进）\n"
-            "- 明确个人项目归属或核心技术权衡/代价 → `mtype='ProjectDecision'`\n"
+            "- 明确个人项目归属或核心决策权衡/代价 → `mtype='ProjectDecision'`\n"
             "严禁记录“完成了某次练习”之类的流水账或空洞夸奖。"
         )
 

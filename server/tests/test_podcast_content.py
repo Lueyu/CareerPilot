@@ -1,23 +1,17 @@
 import asyncio
-import io
 import json
-import math
-import os
-import struct
-import sys
-import wave
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
-import pytest_asyncio
 
 from app.config import Settings
 from app.domains.podcast import content as podcast_content
 from app.domains.podcast import voice as podcast_voice
 from app.ai.llm.adapter import LLMCallResult
 from app.domains.podcast.content import PodcastAudioError, PodcastScriptError, make_scripts, synthesize_mp3
+from app.platform import tts as platform_tts
 
 _SOURCE_URL = "https://docs.stripe.com/api/idempotent_requests"
 _QUESTION = {
@@ -273,39 +267,47 @@ async def test_hides_non_answer_markup_before_contacting_the_model(configured):
     adapter.assert_not_awaited()
 
 
-def test_espeak_uses_explicit_mandarin_and_stdin_and_returns_mp3(monkeypatch):
-    monkeypatch.setattr(podcast_voice, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(podcast_voice.shutil, "which", lambda name: f"/usr/bin/{name}")
+def _fake_mp3_bytes(payload_size: int = 16_000) -> bytes:
+    return b"\xff\xfb\x90\x00" + b"\x44" * max(256, payload_size - 4)
+
+
+@pytest.mark.asyncio
+async def test_remote_tts_uses_siliconflow_default_and_returns_mp3(monkeypatch):
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-content-test")
+    monkeypatch.delenv("TTS_BASE_URL", raising=False)
+    monkeypatch.delenv("TTS_MODEL", raising=False)
     spoken = "请先查补偿单，然后决定要不要重试。"
-    pcm_wav = io.BytesIO()
-    with wave.open(pcm_wav, "wb") as wav:
-        wav.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
-        wav.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i / 10))) for i in range(22050)))
+    captured: list[dict] = []
 
-    class SpeechInput(io.BytesIO):
-        def close(self):
-            if not self.closed:
-                assert self.getvalue() == spoken.encode("utf-8")
-            super().close()
+    async def _allow_url(url: str):
+        return None
 
-    def start(args, **kwargs):
-        assert args == ["/usr/bin/espeak-ng", "--stdout", "-v", "cmn", "-b", "1", "--stdin"]
-        assert kwargs["stdin"] == podcast_voice.subprocess.PIPE
-        assert not kwargs.get("shell")
-        return nullcontext(SimpleNamespace(stdin=SpeechInput(), stdout=pcm_wav, wait=lambda: 0))
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append({"url": str(request.url), "body": json.loads(request.content.decode("utf-8"))})
+        return httpx.Response(200, content=_fake_mp3_bytes(16_000))
 
-    pcm_wav.seek(0)
-    monkeypatch.setattr(podcast_voice.subprocess, "Popen", start)
-    audio, seconds = podcast_voice.render_mp3(spoken)
-    assert audio[:2] == b"\xff\xf3" and len(audio) > 8000
-    assert 1 < seconds < 1.15
+    monkeypatch.setattr(platform_tts, "validate_model_url", _allow_url)
+    monkeypatch.setattr(
+        platform_tts,
+        "model_client",
+        lambda url, **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    audio, seconds = await podcast_voice.render_mp3_in_worker(spoken)
+    assert len(captured) == 1
+    assert captured[0]["url"] == "https://api.siliconflow.cn/v1/audio/speech"
+    assert captured[0]["body"]["input"] == spoken
+    assert captured[0]["body"]["response_format"] == "mp3"
+    assert audio[:2] == b"\xff\xfb" and len(audio) == 16_000
+    assert 0.95 <= seconds <= 1.05
 
 
-def test_unavailable_engine_fails_explicitly(monkeypatch):
-    monkeypatch.setattr(podcast_voice, "sys", SimpleNamespace(platform="linux"))
-    monkeypatch.setattr(podcast_voice.shutil, "which", lambda _name: None)
-    with pytest.raises(PodcastAudioError, match="eSpeak NG"):
-        podcast_voice.render_mp3("测试离线普通话语音。")
+@pytest.mark.asyncio
+async def test_unconfigured_remote_tts_fails_explicitly(monkeypatch):
+    monkeypatch.delenv("TTS_API_KEY", raising=False)
+    monkeypatch.delenv("SILICONFLOW_API_KEY", raising=False)
+    with pytest.raises(PodcastAudioError, match="API Key"):
+        await podcast_voice.render_mp3_in_worker("测试在线普通话语音。")
 
 
 @pytest.mark.asyncio
@@ -324,101 +326,30 @@ async def test_synthesis_sends_only_spoken_text_to_worker(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(sys.platform != "win32" or os.getenv("CAREERPILOT_TEST_PODCAST_SAPI") != "1",
-                    reason="requires an installed Mandarin SAPI voice")
-async def test_installed_mandarin_sapi_voice_produces_playable_mp3():
-    audio, seconds = await synthesize_mp3("先别急着点第二次。先查补偿单的结果，再用同一个单号决定是否重试。")
-    assert audio[:2] == b"\xff\xf3" and len(audio) > 10000
-    assert seconds > 2
+async def test_synthesis_deadline_cancels_slow_remote_tts(monkeypatch):
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-timeout-test")
+    monkeypatch.setattr(podcast_voice, "_SYNTHESIS_TIMEOUT", 0.05)
 
+    async def slow_tts(*_args, **_kwargs):
+        await asyncio.sleep(5)
+        return _fake_mp3_bytes()
 
-@pytest.mark.skipif(sys.platform != "win32", reason="exercises the Windows SAPI voice boundary")
-def test_windows_never_falls_back_to_the_english_voice(monkeypatch):
-    from win32com.client import dynamic
-
-    english_voice = SimpleNamespace(GetAttribute=lambda _: "409")
-    cantonese_voice = SimpleNamespace(GetAttribute=lambda _: "0C04")
-    fake_sapi = SimpleNamespace(GetVoices=lambda: [english_voice, cantonese_voice])
-    monkeypatch.setattr(dynamic, "Dispatch", lambda _: fake_sapi)
-    with pytest.raises(PodcastAudioError, match="没有可用的普通话"):
-        podcast_voice.render_mp3("测试离线普通话语音。")
-
-@pytest_asyncio.fixture
-async def voice_worker(monkeypatch, request):
-    loop = asyncio.get_running_loop()
-    started = loop.create_future()
-    allow_start = asyncio.Event()
-    create_subprocess = asyncio.create_subprocess_exec
-
-    async def start(*args, **kwargs):
-        assert "测试离线普通话语音" not in " ".join(args)
-        assert kwargs["stderr"] == asyncio.subprocess.DEVNULL
-        if sys.platform == "win32":
-            assert kwargs["creationflags"] & podcast_voice.subprocess.CREATE_NO_WINDOW
-        else:
-            assert kwargs["start_new_session"]
-        worker_code = getattr(request, "param", "import time; time.sleep(60)")
-        process = await create_subprocess(
-            sys.executable, "-c", worker_code, **kwargs,
-        )
-        started.set_result(process)
-        await allow_start.wait()
-        return process
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
-    yield started, allow_start
-    if started.done():
-        process = started.result()
-        if process.returncode is None:
-            process.kill()
-        await process.wait()
-
-
-@pytest.mark.asyncio
-async def test_synthesis_cancellation_joins_worker_even_during_startup(voice_worker):
-    started, allow_start = voice_worker
-    synthesis = asyncio.create_task(synthesize_mp3("测试离线普通话语音。"))
-    try:
-        process = await asyncio.wait_for(asyncio.shield(started), 3)
-        synthesis.cancel()
-        await asyncio.sleep(0)
-        synthesis.cancel()
-        await asyncio.sleep(0)
-        assert not synthesis.done()
-        allow_start.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(synthesis, 3)
-        assert process.returncode is not None
-    finally:
-        allow_start.set()
-        if not synthesis.done():
-            synthesis.cancel()
-        await asyncio.gather(synthesis, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_synthesis_deadline_kills_and_joins_hung_worker(monkeypatch, voice_worker):
-    started, allow_start = voice_worker
-    allow_start.set()
-    monkeypatch.setattr(podcast_voice, "_SYNTHESIS_TIMEOUT", 0.2)
+    monkeypatch.setattr(podcast_voice, "synthesize_speech", slow_tts)
     with pytest.raises(PodcastAudioError, match="超时"):
-        await asyncio.wait_for(synthesize_mp3("测试离线普通话语音。"), 3)
-    assert started.result().returncode is not None
+        await synthesize_mp3("测试在线普通话语音超时。")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "voice_worker",
-    ["import sys, time; sys.stdout.buffer.write(bytes(262144)); sys.stdout.buffer.flush(); time.sleep(60)"],
-    indirect=True,
-)
-async def test_synthesis_joins_worker_that_exceeds_output_limit(monkeypatch, voice_worker):
-    started, allow_start = voice_worker
-    allow_start.set()
+async def test_synthesis_rejects_remote_audio_exceeding_output_limit(monkeypatch):
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-limit-test")
     monkeypatch.setattr(podcast_voice, "_MAX_MP3_BYTES", 1024)
+
+    async def big_tts(*_args, **_kwargs):
+        return _fake_mp3_bytes(4096)
+
+    monkeypatch.setattr(podcast_voice, "synthesize_speech", big_tts)
     with pytest.raises(PodcastAudioError, match="超过大小限制"):
-        await asyncio.wait_for(synthesize_mp3("测试离线普通话语音。"), 3)
-    assert started.result().returncode is not None
+        await synthesize_mp3("测试在线普通话语音大小限制。")
 
 
 @pytest.mark.asyncio

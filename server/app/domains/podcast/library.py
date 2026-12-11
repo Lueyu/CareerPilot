@@ -1,5 +1,7 @@
 """Podcast catalog visibility and short transactions for library structure."""
 
+from contextlib import suppress
+from datetime import datetime, timezone
 import hashlib
 import json
 from html import escape
@@ -22,6 +24,7 @@ from app.domains.study.answer_guides import current_reference
 from app.domains.bank.practice import bank_list_question_clause, is_shared_public_bank_allowed
 from app.domains.bank.experienced_pack import list_installed_pack
 from app.domains.learning.exposure import EVENT_KIND
+from app.platform.storage import get_object_store
 
 
 async def source_filters(session, workspace_id):
@@ -182,6 +185,20 @@ async def import_sources(session, workspace_id, question_ids, series, playlist_i
     }
 
 
+def is_episode_audio_expired(episode: PodcastEpisode, *, now: datetime | None = None) -> bool:
+    if episode.status != EpisodeStatus.READY:
+        return False
+    if not episode.audio_object_key:
+        return True
+    if episode.audio_expires_at is None:
+        return False
+    ref = now or datetime.now(timezone.utc)
+    exp = episode.audio_expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return exp <= ref
+
+
 def episode_payload(episode, question_id, question_code, topic, title, language):
     return {
         "id": episode.id,
@@ -197,6 +214,14 @@ def episode_payload(episode, question_id, question_code, topic, title, language)
         "position_seconds": episode.position_seconds,
         "familiarity": episode.familiarity,
         "error": episode.error,
+        "audio_expired": is_episode_audio_expired(episode),
+        "audio_expires_at": episode.audio_expires_at.isoformat() if episode.audio_expires_at else None,
+        "tts_model": episode.tts_model,
+        "tts_voice": episode.tts_voice,
+        "tts_speed": episode.tts_speed,
+        "tts_params_json": episode.tts_params_json,
+        "cost_cny": episode.cost_cny,
+        "generated_at": episode.generated_at.isoformat() if episode.generated_at else None,
     }
 
 
@@ -318,16 +343,19 @@ async def extend_series_playlists(session, workspace_id, first_id, following_ids
 
 async def delete_episode(session, workspace_id, episode_id):
     await lock_workspace(session, workspace_id)
-    source_id = await session.scalar(
-        delete(PodcastEpisode)
-        .where(
-            PodcastEpisode.id == episode_id,
-            PodcastEpisode.workspace_id == workspace_id,
+    row = (
+        await session.execute(
+            delete(PodcastEpisode)
+            .where(
+                PodcastEpisode.id == episode_id,
+                PodcastEpisode.workspace_id == workspace_id,
+            )
+            .returning(PodcastEpisode.source_id, PodcastEpisode.audio_object_key)
         )
-        .returning(PodcastEpisode.source_id)
-    )
-    if source_id is None:
+    ).one_or_none()
+    if row is None:
         raise HTTPException(404, "Episode not found")
+    source_id, audio_key = row
     await session.execute(
         delete(PodcastSource).where(
             PodcastSource.id == source_id,
@@ -341,3 +369,6 @@ async def delete_episode(session, workspace_id, episode_id):
         )
     )
     await session.commit()
+    if audio_key:
+        with suppress(Exception):
+            await get_object_store().delete(audio_key)

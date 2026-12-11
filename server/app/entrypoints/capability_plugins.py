@@ -1,0 +1,74 @@
+"""Explicit Tier-A CapabilityPlugin assembly entrypoint (9 first-party domain plugins)."""
+from __future__ import annotations
+
+from app.ai.harness.contracts import CapabilityPlugin
+from app.ai.harness.registry import HarnessRegistry, get_harness_registry
+
+TIER_A_PLUGIN_IDS: tuple[str, ...] = (
+    "study",
+    "learning",
+    "bank",
+    "assessment",
+    "project",
+    "config_control",
+    "devices",
+    "ingest",
+    "authoring",
+)
+
+
+def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
+    """Lazily import all 9 ordered Tier-A plugins to avoid import-order circularities."""
+    from app.domains.assessment.plugin import ASSESSMENT_PLUGIN
+    from app.domains.authoring.plugin import AUTHORING_PLUGIN, register_authoring_runtime_hooks
+    from app.domains.bank.plugin import BANK_PLUGIN
+    from app.domains.config_control.plugin import CONFIG_CONTROL_PLUGIN
+    from app.domains.devices.plugin import DEVICES_PLUGIN
+    from app.domains.ingest.plugin import INGEST_PLUGIN
+    from app.domains.learning.plugin import LEARNING_PLUGIN
+    from app.domains.project.plugin import PROJECT_PLUGIN
+    from app.domains.study.plugin import STUDY_PLUGIN
+
+    register_authoring_runtime_hooks()
+    return (
+        STUDY_PLUGIN,
+        LEARNING_PLUGIN,
+        BANK_PLUGIN,
+        ASSESSMENT_PLUGIN,
+        PROJECT_PLUGIN,
+        CONFIG_CONTROL_PLUGIN,
+        DEVICES_PLUGIN,
+        INGEST_PLUGIN,
+        AUTHORING_PLUGIN,
+    )
+
+
+def __getattr__(name: str) -> object:
+    if name == "TIER_A_PLUGINS":
+        return get_tier_a_plugins()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def bootstrap_all_plugins(
+    reset: bool = False,
+    *,
+    registry: HarnessRegistry | None = None,
+) -> HarnessRegistry:
+    """Register all configured Tier-A capability plugins into the target HarnessRegistry."""
+    reg = registry if registry is not None else get_harness_registry()
+    if reset:
+        reg.clear()
+        from app.domains.authoring.plugin import clear_authoring_overlays
+
+        clear_authoring_overlays()
+    for plugin in get_tier_a_plugins():
+        if not reg.has_plugin(plugin.id):
+            reg.register_plugin(plugin)
+    from app.ai.memory.long_term import ensure_dreaming_hitl_committer
+    from app.domains.project.debrief_workflow import register_debrief_runtime_hooks
+    from app.domains.study.voice_mock_workflow import register_voice_mock_runtime_hooks
+
+    ensure_dreaming_hitl_committer()
+    register_debrief_runtime_hooks()
+    register_voice_mock_runtime_hooks()
+    return reg

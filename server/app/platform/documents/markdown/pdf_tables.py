@@ -1,7 +1,7 @@
 """Permissive-license multi-format structured Markdown parser for InterviewBuddy Knowledge Base.
 
 All third-party dependencies used here are MIT / Apache-2.0 / BSD licensed:
-- PDF: pdfplumber (MIT) + pypdfium2 (Apache-2.0 / BSD-3-Clause) + RapidOCR (Apache-2.0)
+- PDF: pdfplumber (MIT) for selectable text PDFs (scanned/image PDFs route via Vision LLM API)
 - Office / HTML / EPUB / IPYNB / XLSX: MarkItDown (MIT), python-docx (MIT), python-pptx (MIT)
 - Source code: Python stdlib `ast` + regex symbol boundaries
 """
@@ -58,19 +58,6 @@ _CODE_SYMBOL_RE = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)",
     re.IGNORECASE,
 )
-
-_OCR_ENGINE: Any = None
-
-
-def _get_ocr_engine() -> Any:
-    global _OCR_ENGINE
-    if _OCR_ENGINE is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except ImportError as exc:
-            raise ParseRejected(ErrorKind.OCR, "服务端未安装图片 OCR 依赖。") from exc
-        _OCR_ENGINE = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
-    return _OCR_ENGINE
 
 
 def _clean_markdown(text: str) -> str:
@@ -240,167 +227,146 @@ def _parse_pdf(raw: bytes, policy: ParserPolicy) -> tuple[str, dict[str, Any]]:
         raise ParseRejected(ErrorKind.PAGES, f"PDF 超过 {policy.pdf_pages} 页，请拆分后再上传。")
 
     out_blocks: list[str] = []
-    ocr_pages = 0
+    scanned_pages = 0
     table_count = 0
-    pdfium_doc = None
 
-    try:
-        with pdfplumber.open(io.BytesIO(raw)) as pdf:
-            size_counter: Counter[float] = Counter()
-            for sample_page in pdf.pages[: min(len(pdf.pages), 25)]:
-                for ch in sample_page.chars:
-                    txt = str(ch.get("text") or "").strip()
-                    sz = round(float(ch.get("size") or 0.0), 1)
-                    if txt and sz > 1.0:
-                        size_counter[sz] += len(txt)
-            body_size = size_counter.most_common(1)[0][0] if size_counter else 10.5
+    with pdfplumber.open(io.BytesIO(raw)) as pdf:
+        size_counter: Counter[float] = Counter()
+        for sample_page in pdf.pages[: min(len(pdf.pages), 25)]:
+            for ch in sample_page.chars:
+                txt = str(ch.get("text") or "").strip()
+                sz = round(float(ch.get("size") or 0.0), 1)
+                if txt and sz > 1.0:
+                    size_counter[sz] += len(txt)
+        body_size = size_counter.most_common(1)[0][0] if size_counter else 10.5
 
-            for idx, page in enumerate(pdf.pages, start=1):
-                page_blocks: list[tuple[float, str]] = []
-                bboxes: list[tuple[float, float, float, float]] = []
+        for idx, page in enumerate(pdf.pages, start=1):
+            page_blocks: list[tuple[float, str]] = []
+            bboxes: list[tuple[float, float, float, float]] = []
+            try:
+                found_tables = page.find_tables() or []
+            except Exception:
+                found_tables = []
+
+            for tbl in found_tables:
                 try:
-                    found_tables = page.find_tables() or []
+                    extracted = tbl.extract() or []
                 except Exception:
-                    found_tables = []
+                    extracted = []
+                non_empty_rows = [r for r in extracted if r and any(str(c or "").strip() for c in r)]
+                if len(non_empty_rows) >= 2 and max((len(r) for r in non_empty_rows), default=0) >= 2:
+                    md_tbl = _rows_to_gfm_table(non_empty_rows)
+                    if md_tbl:
+                        bbox = tuple(float(v) for v in tbl.bbox)
+                        bboxes.append(bbox)  # type: ignore[arg-type]
+                        page_blocks.append((bbox[1], md_tbl))
+                        table_count += 1
 
-                for tbl in found_tables:
-                    try:
-                        extracted = tbl.extract() or []
-                    except Exception:
-                        extracted = []
-                    non_empty_rows = [r for r in extracted if r and any(str(c or "").strip() for c in r)]
-                    if len(non_empty_rows) >= 2 and max((len(r) for r in non_empty_rows), default=0) >= 2:
-                        md_tbl = _rows_to_gfm_table(non_empty_rows)
-                        if md_tbl:
-                            bbox = tuple(float(v) for v in tbl.bbox)
-                            bboxes.append(bbox)  # type: ignore[arg-type]
-                            page_blocks.append((bbox[1], md_tbl))
-                            table_count += 1
+            filtered_chars = [ch for ch in page.chars if not _char_in_any_bbox(ch, bboxes)]
+            raw_lines = _group_pdf_chars_into_lines(filtered_chars)
+            ordered_lines = _order_two_column_lines(raw_lines, float(page.width or 595.0))
 
-                filtered_chars = [ch for ch in page.chars if not _char_in_any_bbox(ch, bboxes)]
-                raw_lines = _group_pdf_chars_into_lines(filtered_chars)
-                ordered_lines = _order_two_column_lines(raw_lines, float(page.width or 595.0))
+            # Convert lines into headings, fenced code blocks, and merged prose paragraphs
+            prose_items: list[tuple[float, str]] = []
+            code_buf: list[str] = []
+            code_top = 0.0
+            para_buf = ""
+            para_top = 0.0
+            prev_top = 0.0
 
-                # Convert lines into headings, fenced code blocks, and merged prose paragraphs
-                prose_items: list[tuple[float, str]] = []
-                code_buf: list[str] = []
-                code_top = 0.0
+            def _flush_para() -> None:
+                nonlocal para_buf
+                if para_buf.strip():
+                    prose_items.append((para_top, para_buf.strip()))
                 para_buf = ""
-                para_top = 0.0
-                prev_top = 0.0
 
-                def _flush_para() -> None:
-                    nonlocal para_buf
-                    if para_buf.strip():
-                        prose_items.append((para_top, para_buf.strip()))
-                    para_buf = ""
+            def _flush_code() -> None:
+                nonlocal code_buf
+                if code_buf:
+                    prose_items.append((code_top, "```\n" + "\n".join(code_buf) + "\n```"))
+                code_buf = []
 
-                def _flush_code() -> None:
-                    nonlocal code_buf
-                    if code_buf:
-                        prose_items.append((code_top, "```\n" + "\n".join(code_buf) + "\n```"))
-                    code_buf = []
-
-                for ln in ordered_lines:
-                    txt = ln["text"]
-                    if _PAGE_NUMBER_ONLY_RE.match(txt) and len(ordered_lines) > 2:
-                        continue
-                    ratio = ln["size"] / max(body_size, 1.0)
-                    is_heading = len(txt) <= 140 and ratio >= 1.11 and not txt.endswith(("。", ".", ";", "；", ","))
-                    if ln["is_mono"] and not is_heading:
-                        _flush_para()
-                        if not code_buf:
-                            code_top = ln["top"]
-                        code_buf.append(txt)
-                        prev_top = ln["top"]
-                        continue
-
-                    _flush_code()
-                    if is_heading:
-                        _flush_para()
-                        if ratio >= 1.65:
-                            prefix = "#"
-                        elif ratio >= 1.25:
-                            prefix = "##"
-                        else:
-                            prefix = "###"
-                        clean_heading = re.sub(r"^#+\s*", "", txt).strip()
-                        prose_items.append((ln["top"], f"{prefix} {clean_heading}"))
-                        prev_top = ln["top"]
-                        continue
-
-                    # Bullet or numbered list item starts a new line
-                    if re.match(r"^(?:[-*•▪◦]|\d+[.)、])\s+", txt):
-                        _flush_para()
-                        para_top = ln["top"]
-                        para_buf = re.sub(r"^[•▪◦]\s+", "- ", txt)
-                        _flush_para()
-                        prev_top = ln["top"]
-                        continue
-
-                    if not para_buf:
-                        para_top = ln["top"]
-                        para_buf = txt
-                    else:
-                        vgap = abs(ln["top"] - prev_top)
-                        if vgap > max(body_size * 1.75, 18.0):
-                            _flush_para()
-                            para_top = ln["top"]
-                            para_buf = txt
-                        elif para_buf.endswith("-") and para_buf[-2:-1].isalpha() and txt[:1].islower():
-                            para_buf = para_buf[:-1] + txt
-                        elif re.search(r"[\u4e00-\u9fff]$", para_buf) and re.match(r"^[\u4e00-\u9fff]", txt):
-                            para_buf += txt
-                        else:
-                            para_buf += " " + txt
+            for ln in ordered_lines:
+                txt = ln["text"]
+                if _PAGE_NUMBER_ONLY_RE.match(txt) and len(ordered_lines) > 2:
+                    continue
+                ratio = ln["size"] / max(body_size, 1.0)
+                is_heading = len(txt) <= 140 and ratio >= 1.11 and not txt.endswith(("。", ".", ";", "；", ","))
+                if ln["is_mono"] and not is_heading:
+                    _flush_para()
+                    if not code_buf:
+                        code_top = ln["top"]
+                    code_buf.append(txt)
                     prev_top = ln["top"]
+                    continue
 
                 _flush_code()
-                _flush_para()
+                if is_heading:
+                    _flush_para()
+                    if ratio >= 1.65:
+                        prefix = "#"
+                    elif ratio >= 1.25:
+                        prefix = "##"
+                    else:
+                        prefix = "###"
+                    clean_heading = re.sub(r"^#+\s*", "", txt).strip()
+                    prose_items.append((ln["top"], f"{prefix} {clean_heading}"))
+                    prev_top = ln["top"]
+                    continue
 
-                merged_page = [text_part for _, text_part in sorted(page_blocks + prose_items, key=lambda x: x[0])]
-                page_text = "\n\n".join(merged_page).strip()
-                non_ws_chars = len(re.sub(r"\s+", "", page_text))
+                # Bullet or numbered list item starts a new line
+                if re.match(r"^(?:[-*•▪◦]|\d+[.)、])\s+", txt):
+                    _flush_para()
+                    para_top = ln["top"]
+                    para_buf = re.sub(r"^[•▪◦]\s+", "- ", txt)
+                    _flush_para()
+                    prev_top = ln["top"]
+                    continue
 
-                # Scanned / image-only page fallback via pypdfium2 (150 DPI) + RapidOCR
-                if non_ws_chars < 30:
-                    try:
-                        import numpy as np
-                        import pypdfium2 as pdfium
+                if not para_buf:
+                    para_top = ln["top"]
+                    para_buf = txt
+                else:
+                    vgap = abs(ln["top"] - prev_top)
+                    if vgap > max(body_size * 1.75, 18.0):
+                        _flush_para()
+                        para_top = ln["top"]
+                        para_buf = txt
+                    elif para_buf.endswith("-") and para_buf[-2:-1].isalpha() and txt[:1].islower():
+                        para_buf = para_buf[:-1] + txt
+                    elif re.search(r"[\u4e00-\u9fff]$", para_buf) and re.match(r"^[\u4e00-\u9fff]", txt):
+                        para_buf += txt
+                    else:
+                        para_buf += " " + txt
+                prev_top = ln["top"]
 
-                        if pdfium_doc is None:
-                            pdfium_doc = pdfium.PdfDocument(raw)
-                        pil_img = pdfium_doc[idx - 1].render(scale=150.0 / 72.0).to_pil()
-                        ocr = _get_ocr_engine()
-                        ocr_res, _ = ocr(np.array(pil_img.convert("RGB")))
-                        if ocr_res:
-                            ocr_lines = [str(item[1]).strip() for item in ocr_res if len(item) > 1 and str(item[1]).strip()]
-                            if ocr_lines:
-                                ocr_text = "\n".join(ocr_lines)
-                                page_text = (page_text + "\n\n" + ocr_text).strip() if page_text else ocr_text
-                                ocr_pages += 1
-                    except ParseRejected:
-                        if not page_text and total_pages == 1:
-                            raise
-                    except Exception:
-                        pass
+            _flush_code()
+            _flush_para()
 
-                if page_text:
-                    out_blocks.append(f"<!-- cp:loc=第 {idx} 页 -->\n{page_text}")
-    finally:
-        if pdfium_doc is not None:
-            try:
-                pdfium_doc.close()
-            except Exception:
-                pass
+            merged_page = [text_part for _, text_part in sorted(page_blocks + prose_items, key=lambda x: x[0])]
+            page_text = "\n\n".join(merged_page).strip()
+            non_ws_chars = len(re.sub(r"\s+", "", page_text))
+
+            # Scanned / image-only pages require Vision LLM API instead of local ONNX OCR
+            if non_ws_chars < 30:
+                scanned_pages += 1
+
+            if page_text:
+                out_blocks.append(f"<!-- cp:loc=第 {idx} 页 -->\n{page_text}")
 
     final_md = _clean_markdown("\n\n".join(out_blocks))
     if not final_md:
-        raise ParseRejected(ErrorKind.EMPTY, "未能从 PDF 提取有效文字或扫描 OCR 内容。")
+        if scanned_pages > 0:
+            raise ParseRejected(
+                ErrorKind.OCR,
+                "检测到扫描版或纯图片 PDF，请使用支持视觉理解的 Vision LLM 模型解析，或上传可选中文字的 PDF。",
+            )
+        raise ParseRejected(ErrorKind.EMPTY, "未能从 PDF 提取有效文字内容。")
     return final_md, {
-        "parser": "pdfplumber+pypdfium2+rapidocr",
+        "parser": "pdfplumber",
         "page_count": total_pages,
-        "ocr_pages": ocr_pages,
+        "ocr_pages": 0,
+        "scanned_pages": scanned_pages,
         "table_count": table_count,
         "body_font_pt": body_size,
     }

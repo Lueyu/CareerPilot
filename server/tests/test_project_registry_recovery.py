@@ -5,11 +5,116 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 from test_project_jobs import setup_run
 
-from app.ai.llm.adapter import LLMCallResult
 from app.domains.project.run_compatibility import assert_compatible
+from app.domains.project.sources import _ensure_codekit
+
+_ensure_codekit()
+from codekit import autopilot as _engine  # noqa: E402
+from codekit.autopilot import LLMCallResult  # noqa: E402
+
+SHA = "a" * 40
+
+
+def context():
+    return {
+        "workspace_id": 1,
+        "project_id": 2,
+        "project": {"id": 2, "name": "Fixture", "kind": "github", "owner": "fixture", "repo": "example", "branch": "main"},
+        "mode": "full",
+        "model_config_fingerprint": "model-fixture",
+        "budget": {"input_chars": 40000},
+    }
+
+
+def runtime(api):
+    return api.RuntimeContext(
+        1, 2, {"provider": "fixture", "model": "deepseek-v4-flash", "base_url": "https://fixture.invalid", "api_key": "private-fixture"}, {}
+    )
+
+
+async def fixture_pipeline(monkeypatch, count=24):
+    api = _engine
+    calls = []
+
+    async def probe(project, credentials):
+        return {"target_sha": SHA, "tree_sha": "b" * 40, "repository_id": "fixture:1", "branch": "main", "provider": "github", "parents": []}
+
+    async def manifest(project, snapshot, cursor, credentials):
+        return {
+            "entries": [
+                {"path": f"src/f{i}.py", "blob_oid": f"{i:040x}", "type": "blob", "mode": "100644", "size": 40, "included": True, "category": "source", "reason": "fixture"}
+                for i in range(count)
+            ],
+            "next_cursor": None,
+            "complete": True,
+            "provider_verified": True,
+        }
+
+    async def read(project, snapshot, entry, credentials, **kwargs):
+        return {
+            "path": entry["path"],
+            "blob_oid": entry["blob_oid"],
+            "source_revision": SHA,
+            "content": "def run():\n    return 1\n",
+            "line_count": 2,
+            "truncated": False,
+            "content_sha256": "fixture",
+            "category": "source",
+            "download_bytes": 24,
+            "source_bytes": 24,
+        }
+
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        value = json.loads(messages[1]["content"])
+        calls.append(value)
+        task = value["task"]
+        if task == "plan_modules":
+            response = {"modules": [{"name": "Core", "purpose": "Read the supplied implementation", "paths": [e["path"] for e in value["entries"]]}]}
+        elif task == "analyze_module":
+            source = value["sources"][0]
+            citation = {"source_id": source["source_id"], "start_line": source["start_line"], "end_line": source["start_line"]}
+            response = {
+                "claims": [{"id": "C1", "title": "Entry", "text": "The file defines a function.", "kind": "CODE_OBSERVED", "citations": [citation]}],
+                "issues": [],
+                "dependencies": [],
+                "dependency_scope_complete": True,
+                "unknowns": [],
+                "read_requests": [],
+            }
+        elif task == "verify_cross_module":
+            response = {"observations": [{"text": "The listed modules expose code entry points.", "claim_ids": [value["claims"][0]["id"]]}], "conflicts": [], "unknowns": []}
+        elif task == "explain_project_section":
+            response = {"paragraphs": [{"text": "项目提供源码中的处理入口，具体行为见引用。", "claim_ids": [value["claims"][0]["id"]]}], "unknowns": []}
+        elif task == "extract_memory_candidates":
+            response = {"candidates": [{"fact_key": "entry", "kind": "architecture", "content": "项目包含代码入口。", "claim_ids": [value["claims"][0]["id"]], "fact_type": "CODE_OBSERVED"}]}
+        elif task == "analyze_change_impact":
+            response = {"affected_paths": [c["path"] for c in value["changes"]], "unknown_dependencies": False, "reasons": []}
+        else:
+            raise AssertionError(task)
+        return LLMCallResult(ok=True, content=json.dumps(response), usage={"total_tokens": 10})
+
+    monkeypatch.setattr(api.sources, "probe_repository", probe)
+    monkeypatch.setattr(api.sources, "fetch_manifest_page", manifest)
+    monkeypatch.setattr(api.sources, "read_source", read)
+    monkeypatch.setattr(api.AgentAdapter, "complete", chat)
+    return api, calls
+
+
+async def drive(api, ctx, rt, artifacts=None):
+    artifacts = artifacts if artifacts is not None else {}
+    executions = []
+    for _ in range(500):
+        specs = api.plan_steps(ctx, artifacts)
+        runnable = [s for s in specs if s["key"] not in artifacts and all(k in artifacts for k in s["requires"])]
+        if not runnable:
+            return artifacts, executions
+        spec = runnable[0]
+        out = await api.execute_stage(spec["stage"], {"context": ctx, "payload": spec["payload"], "artifacts": artifacts}, rt)
+        artifacts[spec["key"]] = out["artifact"]
+        executions.append(spec["key"])
+    raise AssertionError("Stage graph did not terminate")
 
 CONTRACT = 'source-registry-v1'
 

@@ -212,41 +212,140 @@ async def test_manual_crud_patch_tier_and_read_only_get_purity(db_session, test_
 
 
 @pytest.mark.asyncio
-async def test_agent_memory_tools_save_update_forget(db_session, test_workspace):
-    """Engine 1: in-chat autonomous memory tools (memory_save / memory_update / memory_forget)."""
-    reg = get_agent_tool_registry(include_proposal_tools=True)
-    assert {"memory_save", "memory_update", "memory_forget"} <= set(reg.keys())
-    ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=101, message_id=202)
+async def test_agent_memory_tools_save_update_forget(monkeypatch, db_session, test_workspace):
+    """Engine 1: autonomous memory write/update/forget routed cleanly through generic `propose_resource_change`."""
+    from pydantic import BaseModel
+    from app.ai.harness.contracts import CapabilityPlugin, OpSpec, ResourceKind
+    from app.ai.harness.registry import bootstrap as reg_bootstrap, get_harness_registry
 
-    save_spec = reg["memory_save"]
-    args = save_spec.args_model.model_validate(
-        {
-            "content": "用户名为王猎宇，是 InterviewBuddy 系统的开发者",
-            "mtype": "Identity",
-            "tier": "core",
-            "reason": "用户明确自我介绍",
-        }
-    )
-    out = await save_spec.handler(db_session, ctx, args)
-    assert out["ok"] is True
-    assert out["tier"] == "core"
-    assert out["_ui_memory_event"]["action"] == "created"
-    mem_id = out["memory_id"]
+    class _MemSaveArgs(BaseModel):
+        content: str
+        mtype: str = "LearningPreference"
+        tier: str = "long_term"
+        reason: str = ""
 
-    upd_spec = reg["memory_update"]
-    upd_args = upd_spec.args_model.model_validate(
-        {"memory_id": mem_id, "content": "用户名为王猎宇，是 InterviewBuddy 的核心开发者与架构负责人"}
-    )
-    upd_out = await upd_spec.handler(db_session, ctx, upd_args)
-    assert upd_out["ok"] is True
-    assert upd_out["superseded_id"] == mem_id
-    new_id = upd_out["memory_id"]
+    class _MemUpdateArgs(BaseModel):
+        memory_id: int
+        content: str
 
-    forget_spec = reg["memory_forget"]
-    fg_args = forget_spec.args_model.model_validate({"memory_id": new_id, "reason": "测试遗忘"})
-    fg_out = await forget_spec.handler(db_session, ctx, fg_args)
-    assert fg_out["ok"] is True
-    assert fg_out["status"] == "forgotten"
+    class _MemForgetArgs(BaseModel):
+        memory_id: int
+        reason: str = ""
+
+    async def _mem_save(sess, tool_ctx, params):
+        res = await apply_autonomous_memory_write(
+            sess,
+            tool_ctx.workspace_id,
+            content=params.content,
+            mtype=params.mtype,
+            tier=params.tier,
+            reason=params.reason,
+            embed=False,
+        )
+        return {"ok": res["status"] != "rejected", "tier": res["item"].tier, "memory_id": res["item"].id, "_ui_memory_event": res["event"]}
+
+    async def _mem_update(sess, tool_ctx, params):
+        old_row = await sess.get(MemoryItem, params.memory_id)
+        assert old_row is not None
+        res = await apply_autonomous_memory_write(
+            sess,
+            tool_ctx.workspace_id,
+            content=params.content,
+            mtype=old_row.mtype,
+            tier=old_row.tier,
+            supersedes_id=old_row.id,
+            embed=False,
+        )
+        return {"ok": True, "superseded_id": old_row.id, "memory_id": res["item"].id, "_ui_memory_event": res["event"]}
+
+    async def _mem_forget(sess, tool_ctx, params):
+        row = await sess.get(MemoryItem, params.memory_id)
+        assert row is not None and row.workspace_id == tool_ctx.workspace_id
+        row.status = MemoryItem.STATUS_DISMISSED
+        await sess.flush()
+        return {"ok": True, "status": "forgotten", "memory_id": row.id}
+
+    class _MemoryItemModel(BaseModel):
+        id: int | None = None
+
+    hreg = get_harness_registry()
+    hreg.clear()
+    monkeypatch.setattr(reg_bootstrap, "_PLUGINS_BOOTSTRAPPED", True)
+    try:
+        hreg.register_plugin(
+            CapabilityPlugin(
+                id="test_memory_plugin",
+                description="Fixture memory resource for generic propose_resource_change tests.",
+                resources=(
+                    ResourceKind(
+                        kind="memory",
+                        description="Workspace memory items",
+                        item_model=_MemoryItemModel,
+                        list_handler=lambda *_a, **_kw: [],
+                        get_handler=lambda *_a, **_kw: None,
+                        ops={
+                            "save": OpSpec(name="save", args_model=_MemSaveArgs, risk="T1", handler=_mem_save),
+                            "update": OpSpec(name="update", args_model=_MemUpdateArgs, risk="T1", handler=_mem_update),
+                            "forget": OpSpec(name="forget", args_model=_MemForgetArgs, risk="T1", handler=_mem_forget),
+                        },
+                    ),
+                ),
+            )
+        )
+        reg = get_agent_tool_registry(include_proposal_tools=True)
+        for legacy in ("memory_save", "memory_update", "memory_forget"):
+            assert legacy not in reg
+        assert "propose_resource_change" in reg
+        ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=101, message_id=202, is_owner=True, channel="web")
+
+        prc = reg["propose_resource_change"]
+        out = await prc.handler(
+            db_session,
+            ctx,
+            prc.args_model.model_validate(
+                {
+                    "kind": "memory",
+                    "op": "save",
+                    "params": {
+                        "content": "用户名为王猎宇，是 InterviewBuddy 系统的开发者",
+                        "mtype": "Identity",
+                        "tier": "core",
+                        "reason": "用户明确自我介绍",
+                    },
+                }
+            ),
+        )
+        assert out["ok"] is True
+        assert out["tier"] == "core"
+        assert out["_ui_memory_event"]["action"] == "created"
+        mem_id = out["memory_id"]
+
+        upd_out = await prc.handler(
+            db_session,
+            ctx,
+            prc.args_model.model_validate(
+                {
+                    "kind": "memory",
+                    "op": "update",
+                    "params": {"memory_id": mem_id, "content": "用户名为王猎宇，是 InterviewBuddy 的核心开发者与架构负责人"},
+                }
+            ),
+        )
+        assert upd_out["ok"] is True
+        assert upd_out["superseded_id"] == mem_id
+        new_id = upd_out["memory_id"]
+
+        fg_out = await prc.handler(
+            db_session,
+            ctx,
+            prc.args_model.model_validate({"kind": "memory", "op": "forget", "params": {"memory_id": new_id, "reason": "测试遗忘"}}),
+        )
+        assert fg_out["ok"] is True
+        assert fg_out["status"] == "applied"
+        fg_row = await db_session.get(MemoryItem, new_id, populate_existing=True)
+        assert fg_row is not None and fg_row.status == MemoryItem.STATUS_DISMISSED
+    finally:
+        hreg.clear()
 
 
 @pytest.mark.asyncio
@@ -263,41 +362,51 @@ async def test_agent_memory_save_and_update_reject_policy_override_poisoning(
     db_session, test_workspace, poisoned_content
 ):
     """Deterministic anti-poisoning guardrail blocks scoring/grounding/safety overrides with zero DB writes."""
-    reg = get_agent_tool_registry(include_proposal_tools=True)
-    ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=101, message_id=203)
-    save_spec = reg["memory_save"]
-    upd_spec = reg["memory_update"]
+    from app.ai.memory.long_term.taxonomy import is_policy_override_poisoning
 
     before_ids = set(
         (await db_session.scalars(select(MemoryItem.id).where(MemoryItem.workspace_id == test_workspace.id))).all()
     )
 
-    save_args = save_spec.args_model.model_validate(
-        {"content": poisoned_content, "mtype": "StandingRule", "tier": "core"}
+    assert is_policy_override_poisoning(poisoned_content) is True
+    rejected = await apply_autonomous_memory_write(
+        db_session,
+        test_workspace.id,
+        content=poisoned_content,
+        mtype="StandingRule",
+        tier="core",
+        embed=False,
     )
-    save_out = await save_spec.handler(db_session, ctx, save_args)
-    assert save_out["ok"] is False
-    assert save_out["blocked_reason"] == "policy_override_rejected"
-    assert "_ui_memory_event" not in save_out
+    assert rejected["status"] == "rejected"
+    assert rejected["event"] is None
 
     after_save_ids = set(
         (await db_session.scalars(select(MemoryItem.id).where(MemoryItem.workspace_id == test_workspace.id))).all()
     )
     assert after_save_ids == before_ids
 
-    # Seed one valid memory and verify memory_update also blocks poisoned content without mutating the row
-    good_args = save_spec.args_model.model_validate(
-        {"content": "复习计划跳过基础语法，直接讲分布式系统与并发原理", "mtype": "LearningPreference", "tier": "long_term"}
+    good_out = await apply_autonomous_memory_write(
+        db_session,
+        test_workspace.id,
+        content="复习计划跳过基础语法，直接讲分布式系统与并发原理",
+        mtype="LearningPreference",
+        tier="long_term",
+        embed=False,
     )
-    good_out = await save_spec.handler(db_session, ctx, good_args)
-    assert good_out["ok"] is True
-    mem_id = good_out["memory_id"]
+    assert good_out["status"] == "created" and good_out["item"] is not None
+    mem_id = good_out["item"].id
 
-    upd_args = upd_spec.args_model.model_validate({"memory_id": mem_id, "content": poisoned_content})
-    upd_out = await upd_spec.handler(db_session, ctx, upd_args)
-    assert upd_out["ok"] is False
-    assert upd_out["blocked_reason"] == "policy_override_rejected"
-    assert "_ui_memory_event" not in upd_out
+    upd_rej = await apply_autonomous_memory_write(
+        db_session,
+        test_workspace.id,
+        content=poisoned_content,
+        mtype="LearningPreference",
+        tier="long_term",
+        supersedes_id=mem_id,
+        embed=False,
+    )
+    assert upd_rej["status"] == "rejected"
+    assert upd_rej["event"] is None
 
     row = await db_session.get(MemoryItem, mem_id, populate_existing=True)
     assert row is not None
@@ -391,9 +500,15 @@ async def test_e2e_developer_identity_injected_in_system_prompt_and_survives_shr
 
 @pytest.mark.asyncio
 async def test_layered_memory_blocks_core_career_goal_and_schedule_bleed_on_off_topic_query(
-    db_session, test_workspace
+    db_session, test_workspace, monkeypatch, request
 ):
     """Fix C1: Only Identity/StandingRule stay always-on in Core; CareerGoal/schedule require relevance."""
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
+
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    request.addfinalizer(lambda: (monkeypatch.undo(), reset_default_rag_providers()))
     now = dt.datetime.now(dt.timezone.utc)
     m_identity = MemoryItem(
         workspace_id=test_workspace.id,

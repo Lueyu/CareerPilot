@@ -10,17 +10,31 @@ from acceptance.skill_eval.compare import compare_reports, render_compare_markdo
 from acceptance.skill_eval.grader import render_review_sheet_markdown
 from acceptance.skill_eval.schema import VALID_SPLITS, grade_case_response, load_eval_cases
 from acceptance.skill_eval.sut import build_skill_turn_prompt
-from app.domains.study.skill_trigger_spec import ALLOWED_SKILL_IDS, SKILL_VECTOR_PROTOTYPES
+from app.domains.study.builtin_skills import SKILL_SPECS_BY_ID, resolve_skill_alias
+
+HISTORICAL_DATASET_SKILL_IDS = (
+    "mock",
+    "grill",
+    "exam",
+    "sysdesign",
+    "star",
+    "feynman",
+    "postmortem",
+    "drill",
+    "plan",
+    "profile",
+    "jd",
+)
+ALLOWED_SKILL_IDS = HISTORICAL_DATASET_SKILL_IDS
 
 SKILL_EVAL_ROOT = Path(__file__).resolve().parents[1] / "acceptance" / "skill_eval"
 
 
-def test_nl_trigger_330_dataset_integrity_and_zero_prototype_leakage():
+def test_nl_trigger_330_dataset_integrity():
     cases_path = SKILL_EVAL_ROOT / "nl_trigger" / "eval_cases.json"
     cases = load_eval_cases(cases_path)
     assert len(cases) == 330
 
-    proto_texts = {p.strip().lower() for _sid, phrases in SKILL_VECTOR_PROTOTYPES for p in phrases}
     seen_ids: set[str] = set()
     seen_inputs: set[str] = set()
     per_skill_pos: dict[str, int] = {s: 0 for s in ALLOWED_SKILL_IDS}
@@ -32,7 +46,6 @@ def test_nl_trigger_330_dataset_integrity_and_zero_prototype_leakage():
         seen_ids.add(c["id"])
         norm = c["input"].strip().lower()
         assert norm not in seen_inputs
-        assert norm not in proto_texts, f"Prototype leakage on {c['id']}"
         seen_inputs.add(norm)
         assert c["split"] in VALID_SPLITS
         split_counts[c["split"]] = split_counts.get(c["split"], 0) + 1
@@ -66,6 +79,9 @@ def test_pilot_skill_50_datasets_and_prompt_builder(skill: str):
     for c in cases:
         assert c.get("checks"), f"Missing checks on {c['id']}"
         assert any(ch.get("type") == "llm_rubric" for ch in c["checks"]), f"Missing llm_rubric on {c['id']}"
+
+    assert set(SKILL_SPECS_BY_ID.keys()) == {"exam", "grill", "mianjing", "review", "plan"}
+    assert resolve_skill_alias(skill)[0] is not None
 
     # Verify real production prompt assembly + --skill-file override injection hook
     sample = cases[0]
@@ -238,22 +254,7 @@ def test_general_guardrail_evaluators_and_gates():
     assert not gates_bad["lmb_acc_vs_v1"]["passed"]
 
 
-def test_capacity_exposes_gap_and_memory_tools_for_drill_and_postmortem():
-    from types import SimpleNamespace
-    from app.domains.study.chat.capacity import select_turn_tool_flags
-
-    drill_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["drill"]}}, "带我练一下")
-    assert drill_flags["include_plan_gap_tools"] is True
-
-    pm_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["postmortem"]}}, "复盘今天的面试")
-    assert pm_flags["include_memory_tools"] is True
-
-    profile_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["profile"]}}, "导入我的项目")
-    assert profile_flags["include_project_import_tools"] is True
-
-
-def test_mock_tool_gating_and_safe_whitelist():
-    from app.domains.study.builtin_skills import MOCK_SAFE_TOOL_NAMES, filter_tools_for_mock
+def test_mock_tool_gating_keeps_constant_toolset():
     from app.domains.study.chat.prompt_composer import resolve_turn_tool_gating
 
     clarification_active, is_grill_active, allow_native_tools = resolve_turn_tool_gating(
@@ -263,17 +264,5 @@ def test_mock_tool_gating_and_safe_whitelist():
     assert clarification_active is False
     assert is_grill_active is False
     assert allow_native_tools is True
-
-    sample_tools = [
-        {"type": "function", "function": {"name": "adjust_interviewer_pressure"}},
-        {"type": "function", "function": {"name": "get_project_dossier"}},
-        {"type": "function", "function": {"name": "render_diagram"}},
-        {"type": "function", "function": {"name": "render_interview_playbook"}},
-    ]
-    filtered = filter_tools_for_mock(sample_tools)
-    assert filtered is not None
-    kept_names = {t["function"]["name"] for t in filtered}
-    assert kept_names == {"adjust_interviewer_pressure", "get_project_dossier"}
-    assert kept_names.issubset(MOCK_SAFE_TOOL_NAMES)
 
 

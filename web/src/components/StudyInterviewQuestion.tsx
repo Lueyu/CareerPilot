@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { messageOf } from '../lib/questionWorkshop';
-import { sanitizeReviewAnswer } from '../pages/BankReviewQueue';
+import { sanitizeReviewAnswer } from '../lib/sanitizeReviewAnswer';
 import { draftKey, remember, stored } from './StudyShell';
 
 function readQuestion(value: unknown) {

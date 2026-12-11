@@ -1,0 +1,24 @@
+# InterviewBuddy Cloud / Default Lightweight Baseline
+# Excludes heavy local ONNX / offline TTS extras (see requirements-local-extras.txt).
+fastapi>=0.115
+opentelemetry-api>=1.44.0,<1.46.0
+uvicorn[standard]>=0.32
+sqlalchemy[asyncio]>=2.0.36
+asyncpg>=0.30
+pydantic>=2.9
+pydantic-settings>=2.6
+structlog>=24.4
+prometheus-client>=0.20,<1
+tiktoken>=0.7.0,<1.0.0
+jieba>=0.42.1,<0.43
+python-multipart>=0.0.17
+httpx>=0.28.1,<0.29
+httpcore>=1.0.9,<1.1
+cryptography>=46.0.7,<47
+pypdf>=4.0
+pdfplumber>=0.11,<1
+python-docx>=1.1
+markitdown[pptx,docx,xlsx]>=0.1.0,<1
+Pillow>=10.0
+mcp>=1.20.0,<2
+pywin32>=306; sys_platform == "win32"

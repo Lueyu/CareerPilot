@@ -1,8 +1,8 @@
 # ADR 0007: 代码题不执行用户代码，保持静态评审（D7）
 
-- 状态: `ACCEPTED`（明确接受取舍，含已知代价）
-- 日期: 2026-11-27
-- 关联: [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) D7；代码 [project_practice.py](../../server/app/services/project_practice.py)（limits 与虚假声明拦截）
+- 状态: `SUPERSEDED`（服务端不执行用户代码边界由本文件保留并强化，局部容器沙箱已迁至已配对设备端——见 [ADR 0013](0013-two-topologies-codekit-and-device-tasks.md)）
+- 日期: 2026-11-27（2026-12-10 Wave 3 修订）
+- 关联: [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) D7；代码 `server/app/api/v1/sandbox.py`、[ADR 0013](0013-two-topologies-codekit-and-device-tasks.md)
 - 决策者: Lueyu
 
 ## 背景
@@ -47,3 +47,5 @@ CI 通过了」类虚假声明；回答还必须引用本次快照源码的直�
 
 具备隔离执行环境（一次性容器、网络禁用、CPU/内存/时限、只读挂载、输出限额）
 并把执行结果接入同一 rubric 链路后，新建 ADR 取代本文并更新 `KNOWN_ISSUES.md` D7 的状态。
+
+> **2026-12-10 Wave 3 修订注**：服务端继续严格**不执行任何用户代码且不探测本地 Docker**（`/api/v1/sandbox/status` 固定返回 `server_exec=false, device_required=true`，未配对设备执行请求返回 `403 DEVICE_REQUIRED`）。受控 Docker 只读沙箱统一迁移到用户已配对设备本地（`packages/codekit` 经设备任务邮箱执行），参见 [ADR 0013](0013-two-topologies-codekit-and-device-tasks.md)。

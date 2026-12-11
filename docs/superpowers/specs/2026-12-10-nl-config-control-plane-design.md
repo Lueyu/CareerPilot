@@ -1,5 +1,10 @@
 # InterviewBuddy Natural-Language Configuration Control Plane Design
 
+> [!WARNING]
+> **Partially superseded (2026-12-10)** by [Generic Harness × Two-Tier Plugins design](2026-12-10-generic-harness-and-plugin-packs-design.md):
+> Layer 3 (7 cue-gated config tools) and `_CONFIG_CONTROL_CUE_RE` gating are replaced by the Settings/Resource registries + constant generic tools + `PolicyEngine`.
+> Still valid and reused: T0–T3 risk tiers, HITL diff/confirm-phrase approval, `ConfigAuditLog` + undo, chat secret scrubbing + masked secret form, principal RBAC, `client_effects`.
+
 **Date**: 2026-12-10
 **Branch**: `feat/nl-config-control-plane` (from `origin/dev` `e9f9eaa`)
 **Scope**: Full natural-language configuration inside InterviewBuddy Chat (`/chat/:sessionId?`) covering all 5 core user-requested domains + workspace/client preferences, with unified security, HITL diff approval, audit/undo, GitHub OAuth+PAT repo connect, and real-time frontend state sync.

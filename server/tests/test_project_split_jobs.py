@@ -35,7 +35,8 @@ async def test_control_does_not_reactivate_or_rewrite_superseded_parent(db_sessi
 
 
 async def split_fixture(session, workspace):
-    from app.domains.project import autopilot as engine
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit import autopilot as engine
     sha = 'a' * 40
     _, project, run = await setup_run(session, workspace,
         pipeline_version=engine.PIPELINE_VERSION, prompt_bundle_version=engine.PROMPT_BUNDLE_VERSION,

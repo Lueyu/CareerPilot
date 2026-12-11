@@ -12,7 +12,9 @@ from pathlib import Path
 import time
 from typing import Any
 
+from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.ai.harness.tools import agent_tools_prompt, get_study_chat_native_tools
+from app.ai.packs import resolve_pack_contract
 from app.ai.llm.adapter.transport import build_transport_hooks, execute_transport_call
 from app.ai.llm.adapter.types import LLMCallResult, normalize_messages
 from app.ai.llm.dialect import resolve_dialect
@@ -20,18 +22,15 @@ from app.ai.llm.structured_output import run_structured_completion
 from app.domains.study.blocks import block_prompt
 from app.domains.study.builtin_skills import (
     build_multi_skill_directive,
-    filter_tools_for_mock,
     get_skill_spec,
+    resolve_skill_alias,
     resolve_skills_primary_route,
 )
-from app.domains.study.chat.capacity import select_turn_tool_flags
 from app.domains.study.grill_engine import (
     advance_grill_session_state,
     build_grill_turn_directive,
-    filter_tools_for_grill,
 )
 from app.domains.study.interview_workflow import ROLE_INSTRUCTIONS
-from app.domains.study.skill_trigger import resolve_nl_skill_trigger
 from app.domains.study.teaching_strategy import teaching_prompt
 from app.platform.i18n.generation import generation_message
 from acceptance.skill_eval.schema import estimate_call_cost_cny
@@ -348,20 +347,28 @@ def build_skill_turn_prompt(
     skill_override_text: str | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]] | None]:
     """Assemble production-faithful `(system_prompt, messages, openai_tools)` for a Skill case."""
+    ensure_plugins_bootstrapped()
     lang_raw = str(case.get("language") or "zh-CN")
     language = "en" if lang_raw.lower().startswith("en") else "zh-CN"
-    spec = get_skill_spec(skill_id)
-    role, action, panel_intent = resolve_skills_primary_route([skill_id])
+    fixture = case.get("fixture") if isinstance(case.get("fixture"), Mapping) else {}
+    pack_id = str(case.get("pack_id") or fixture.get("pack_id") or "ai-engineering")
+    pack_contract = resolve_pack_contract(pack_id, industry_key=str(fixture.get("industry") or "") or None)
+    pack_allows_code = True if pack_contract is None else bool((pack_contract.ui_capabilities or {}).get("repo_scan", True))
+
+    canonical_id, alias_params = resolve_skill_alias(skill_id, pack_id=pack_id)
+    effective_skill_id = canonical_id or skill_id
+    spec = get_skill_spec(effective_skill_id, pack_id=pack_id)
+    role, action, panel_intent = resolve_skills_primary_route([effective_skill_id], pack_id=pack_id)
     role = role or "coach"
     action = action or "explain"
 
     question = str(case.get("input") or "")
-    fixture = case.get("fixture") if isinstance(case.get("fixture"), Mapping) else {}
     has_bound_project = bool(fixture.get("project_dossier") or fixture.get("code_files"))
-    skill_params = case.get("skill_params") if isinstance(case.get("skill_params"), Mapping) else None
+    raw_params = case.get("skill_params") if isinstance(case.get("skill_params"), Mapping) else {}
+    skill_params: dict[str, Any] | None = {**alias_params, **{str(k): v for k, v in raw_params.items()}} or None
 
     grill_state: dict[str, Any] | None = None
-    if skill_id == "grill":
+    if effective_skill_id == "grill":
         existing_grill = fixture.get("grill_state") if isinstance(fixture.get("grill_state"), Mapping) else None
         grill_state = advance_grill_session_state(
             dict(existing_grill) if existing_grill else None,
@@ -374,21 +381,28 @@ def build_skill_turn_prompt(
             project_stack=" ".join(str(x) for x in ((fixture.get("project_dossier") or {}).get("stack") or [])),
             target_role=str(fixture.get("target_role") or "AI Agent / 后端工程师"),
             industry=str(fixture.get("industry") or ""),
+            pack_id=pack_id,
+            track_id=str(fixture.get("track_id") or "") or None,
         )
 
     turn_stub: dict[str, Any] = {
         "action": action,
         "question": question,
-        "coach": {"active_skills": [skill_id], "active_skill": skill_id},
-        "active_skills": [skill_id],
+        "pack_id": pack_id,
+        "coach": {"active_skills": [effective_skill_id], "active_skill": effective_skill_id},
+        "active_skills": [effective_skill_id],
         "grill_state": grill_state,
         "project_id": 1 if has_bound_project else None,
         "has_bound_project": has_bound_project,
         "has_unarchived_projects": has_bound_project or bool(fixture.get("existing_projects")),
-        "project_relevant": has_bound_project or (skill_id == "profile"),
+        "project_relevant": has_bound_project or (effective_skill_id in ("repo", "review")),
         "context": {},
     }
-    tool_flags = select_turn_tool_flags(turn_stub, question)
+    tool_flags = {
+        "include_project_tools": has_bound_project and pack_allows_code,
+        "include_visual_tools": True,
+        "include_web_search_tools": bool(fixture.get("web_search_enabled")),
+    }
     # Match production `prompt_composer.py` system assembly
     use_visual_tools = bool(tool_flags["include_visual_tools"])
     raw_block_prompt = block_prompt(
@@ -409,30 +423,27 @@ def build_skill_turn_prompt(
 
     if skill_override_text is not None:
         skill_directive = skill_override_text.strip()
-    elif skill_id == "grill" and grill_state:
+    elif effective_skill_id == "grill" and grill_state:
         skill_directive = build_grill_turn_directive(
             grill_state,
             has_project_evidence=has_bound_project,
             import_staging=fixture.get("import_staging") if isinstance(fixture.get("import_staging"), dict) else None,
             language=language,
+            allow_code_tools=pack_allows_code,
         )
     else:
-        skill_directive = build_multi_skill_directive([skill_id], {skill_id: skill_params} if skill_params else None, None, language)
+        skill_directive = build_multi_skill_directive(
+            [effective_skill_id],
+            {effective_skill_id: skill_params} if skill_params else None,
+            None,
+            language,
+            pack_id=pack_id,
+        )
 
     # Production tools prompt alignment
     tools_guidance = agent_tools_prompt(
         language,
         include_project_tools=tool_flags["include_project_tools"],
-        include_project_discovery=tool_flags["include_project_discovery"],
-        include_exam_tools=tool_flags["include_exam_tools"],
-        include_proposal_tools=tool_flags["include_proposal_tools"],
-        include_import_tools=tool_flags["include_import_tools"],
-        include_folder_tools=tool_flags["include_folder_tools"],
-        include_v5_action_tools=tool_flags["include_v5_action_tools"],
-        include_memory_tools=tool_flags["include_memory_tools"],
-        include_plan_gap_tools=tool_flags["include_plan_gap_tools"],
-        include_niche_visual_tools=tool_flags["include_niche_visual_tools"],
-        include_project_import_tools=tool_flags["include_project_import_tools"],
         include_web_search_tools=tool_flags["include_web_search_tools"],
     )
 
@@ -468,29 +479,15 @@ def build_skill_turn_prompt(
             messages.append({"role": str(h["role"]), "content": str(h.get("content") or "")})
     messages.append({"role": "user", "content": question})
 
-    # Real OpenAI tool schemas matching production `select_turn_tool_flags`
-    allow_tools = (action not in ("interview", "interview_question", "notes")) or (skill_id in ("grill", "mock"))
+    # Constant generic tool schemas pinned per session
+    allow_tools = (action not in ("interview", "interview_question", "notes")) or (effective_skill_id == "grill")
     openai_tools: list[dict[str, Any]] | None = None
     if allow_tools:
         openai_tools = get_study_chat_native_tools(
             include_project_tools=tool_flags["include_project_tools"],
-            include_project_discovery=tool_flags["include_project_discovery"],
-            include_visual_tools=use_visual_tools,
-            include_import_tools=tool_flags["include_import_tools"],
-            include_folder_tools=tool_flags["include_folder_tools"],
-            include_exam_tools=tool_flags["include_exam_tools"],
-            include_proposal_tools=tool_flags["include_proposal_tools"],
-            include_v5_action_tools=tool_flags["include_v5_action_tools"],
-            include_memory_tools=tool_flags["include_memory_tools"],
-            include_plan_gap_tools=tool_flags["include_plan_gap_tools"],
-            include_niche_visual_tools=tool_flags["include_niche_visual_tools"],
-            include_project_import_tools=tool_flags["include_project_import_tools"],
             include_web_search_tools=tool_flags["include_web_search_tools"],
+            pack=pack_contract,
         )
-        if skill_id == "grill":
-            openai_tools = filter_tools_for_grill(openai_tools)
-        elif skill_id == "mock":
-            openai_tools = filter_tools_for_mock(openai_tools)
         if not openai_tools:
             openai_tools = None
 
@@ -626,36 +623,31 @@ async def run_nl_trigger_sut(
     case: Mapping[str, Any],
     flash_cfg: dict[str, Any],
 ) -> dict[str, Any]:
-    """Execute one NL trigger case against the real 3-tier Regex + Vector + Flash LLM engine."""
-    adapter = DirectEvalLLMAdapter()
-    decision = await resolve_nl_skill_trigger(
-        str(case.get("input") or ""),
-        flash_llm_config=flash_cfg,
-        enable_vector_tier=True,
-        use_cache=False,
-        adapter_factory=lambda: adapter,
-    )
-    cost_cny = estimate_call_cost_cny(
-        decision.usage or adapter.total_usage,
-        provider=str(flash_cfg.get("provider") or ""),
-        base_url=str(flash_cfg.get("base_url") or ""),
-        model=str(flash_cfg.get("model") or ""),
-    )
+    """Legacy NL trigger shim returning slash-command match only (NL cue trigger removed in W2-B)."""
+    del flash_cfg
+    text = str(case.get("input") or "").strip()
+    pred = None
+    if text.startswith("/"):
+        ensure_plugins_bootstrapped()
+        cmd = text[1:].split()[0].lower()
+        canonical, _ = resolve_skill_alias(cmd)
+        if canonical is not None:
+            pred = canonical
     return {
-        "predicted_skill": decision.skill_id,
-        "triggered": decision.skill_id is not None,
-        "tier_used": decision.tier_used,
-        "confidence": decision.confidence,
-        "matched_rule_id": decision.matched_rule_id,
-        "rationale": decision.rationale,
-        "top_vector_skill": decision.top_vector_skill,
-        "top_vector_score": decision.top_vector_score,
-        "second_vector_score": decision.second_vector_score,
-        "latency_ms": round(decision.elapsed_ms, 2),
-        "usage": dict(adapter.total_usage),
-        "total_tokens": int(adapter.total_usage.get("total_tokens") or 0),
-        "llm_calls": adapter.call_count,
-        "cost_cny": cost_cny,
+        "predicted_skill": pred,
+        "triggered": pred is not None,
+        "tier_used": "slash_only",
+        "confidence": 1.0 if pred else 0.0,
+        "matched_rule_id": f"slash:{pred}" if pred else None,
+        "rationale": "Explicit /command skill activation only.",
+        "top_vector_skill": None,
+        "top_vector_score": 0.0,
+        "second_vector_score": 0.0,
+        "latency_ms": 0.0,
+        "usage": {},
+        "total_tokens": 0,
+        "llm_calls": 0,
+        "cost_cny": 0.0,
     }
 
 

@@ -1,4 +1,4 @@
-"""REST endpoints for NL Configuration Control Plane (audit/undo, LLM runtime, workspace GitHub PAT & repos, skill targets)."""
+"""REST endpoints for workspace configuration actions (audit/undo, LLM runtime, workspace GitHub PAT & repos, skill targets)."""
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -83,8 +83,8 @@ async def post_undo_config_audit(
     ws: Owner,
     principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
-    is_owner, _account_id = _resolve_principal(ws, principal)
-    return await undo_config_audit(session, ws, audit_id, is_owner=is_owner)
+    is_owner, account_id = _resolve_principal(ws, principal)
+    return await undo_config_audit(session, ws, audit_id, is_owner=is_owner, account_id=account_id)
 
 
 @router.get("/settings/llm-runtime")

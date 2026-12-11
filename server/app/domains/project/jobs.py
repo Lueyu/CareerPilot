@@ -41,9 +41,13 @@ async def enqueue(session, project, request_key, mode='full', target_sha=None, b
                   language: Locale | None = None):
     language = language or request_language()
     if pipeline_version is None or prompt_bundle_version is None:
-        from app.domains.project.autopilot import PIPELINE_VERSION, PROMPT_BUNDLE_VERSION
-        pipeline_version=pipeline_version or PIPELINE_VERSION
-        prompt_bundle_version=prompt_bundle_version or PROMPT_BUNDLE_VERSION
+        from app.domains.project.sources import _ensure_codekit
+
+        _ensure_codekit()
+        from codekit.autopilot import PIPELINE_VERSION, PROMPT_BUNDLE_VERSION
+
+        pipeline_version = pipeline_version or PIPELINE_VERSION
+        prompt_bundle_version = prompt_bundle_version or PROMPT_BUNDLE_VERSION
     handoff = await session.scalar(select(AppSetting.value).where(
         AppSetting.key == HANDOFF_KEY).with_for_update(read=True))
     staging = bool(handoff and handoff.get('target_prompt') == prompt_bundle_version)

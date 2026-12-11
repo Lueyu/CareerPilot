@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import zipfile
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,7 +34,7 @@ _IGNORED_DIRS = frozenset({
     ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".mypy_cache", ".pytest_cache",
 })
 _BINARY_SUFFIXES = frozenset({
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg", ".mp4", ".mp3", ".wav", ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg", ".mp4", ".mp3", ".wav", ".pdf", ".pptx", ".ppt",
     ".woff", ".woff2", ".ttf", ".eot", ".pyc", ".pyo", ".so", ".dll", ".dylib", ".exe", ".bin", ".zip", ".tar", ".gz",
 })
 _PRIORITY_NAMES = frozenset({
@@ -87,22 +88,83 @@ def _zero_and_close(buf: bytearray | None, streams: list[io.BytesIO]) -> None:
         buf.clear()
 
 
+def parse_redaction_map_json(raw_json: str | None) -> list[dict[str, Any]]:
+    """Validate optional JSON `redaction_map` list of `{find, replace}` rules."""
+    if raw_json is None or not str(raw_json).strip():
+        return []
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid redaction_map JSON") from exc
+    if not isinstance(parsed, list):
+        raise ValueError("redaction_map must be a JSON array")
+    if len(parsed) > 200:
+        raise ValueError("redaction_map exceeds maximum of 200 rules")
+    rules: list[dict[str, Any]] = []
+    for idx, item in enumerate(parsed):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"redaction_map[{idx}] must be an object")
+        find, replace = item.get("find"), item.get("replace")
+        if not isinstance(find, str) or not find.strip() or not isinstance(replace, str):
+            raise ValueError(f"redaction_map[{idx}] requires non-empty string 'find' and string 'replace'")
+        rules.append({"find": find, "replace": replace, "case_sensitive": bool(item.get("case_sensitive", False))})
+    return rules
+
+
+def apply_redaction_rules(text: str, rules: Sequence[Mapping[str, Any]] | None) -> str:
+    """Apply longest-match-first single-pass NDA redaction rules strictly in memory."""
+    if not text or not rules:
+        return text
+    normalized: dict[str, tuple[str, str, bool]] = {}
+    for item in rules:
+        if not isinstance(item, Mapping):
+            continue
+        find, replace = item.get("find"), item.get("replace")
+        if isinstance(find, str) and find and isinstance(replace, str):
+            cs = bool(item.get("case_sensitive", False))
+            normalized[find if cs else find.casefold()] = (find, replace, cs)
+    if not normalized:
+        return text
+    ordered = sorted(normalized.values(), key=lambda entry: len(entry[0]), reverse=True)
+    if all(not cs for _, _, cs in ordered):
+        lookup_ci = {f.casefold(): rep for f, rep, _ in ordered}
+        pat = re.compile("|".join(re.escape(f) for f, _, _ in ordered), re.IGNORECASE)
+        return pat.sub(lambda m: lookup_ci.get(m.group(0).casefold(), m.group(0)), text)
+    out = text
+    for find, rep, cs in ordered:
+        out = re.compile(re.escape(find), 0 if cs else re.IGNORECASE).sub(lambda _m, r=rep: r, out)
+    return out
+
+
+def _extract_pptx_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> str:
+    """Delegate in-memory PPTX parsing (slides, tables & speaker notes) to office_and_code._parse_pptx."""
+    from app.platform.documents.markdown import strip_internal_locators
+    from app.platform.documents.markdown.office_and_code import _parse_pptx
+    from app.platform.documents.policy import KNOWLEDGE_POLICY, ParseRejected
+
+    stream = io.BytesIO(buf)
+    streams.append(stream)
+    try:
+        markdown_text, _meta = _parse_pptx(stream.getvalue(), KNOWLEDGE_POLICY)
+    except ParseRejected as exc:
+        raise ValueError(str(exc)) from exc
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Invalid PPTX archive") from exc
+    return strip_internal_locators(markdown_text)[:MAX_EXTRACTED_CHARS]
+
+
 def _extract_pdf_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> str:
     parts: list[str] = []
     try:
         import pypdf  # type: ignore[import-not-found]
-
         stream = io.BytesIO(buf)
         streams.append(stream)
-        for page in pypdf.PdfReader(stream).pages[:40]:
-            if txt := (page.extract_text() or "").strip():
-                parts.append(txt)
+        parts = [txt for page in pypdf.PdfReader(stream).pages[:40] if (txt := (page.extract_text() or "").strip())]
     except Exception:
         parts = []
     if not parts:
         try:
             import fitz  # type: ignore[import-not-found]
-
             doc = fitz.open(stream=bytes(buf), filetype="pdf")
             try:
                 parts = [t for p in list(doc)[:40] if (t := (p.get_text("text") or "").strip())]
@@ -119,15 +181,12 @@ def _extract_docx_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> str:
     parts: list[str] = []
     try:
         import docx  # type: ignore[import-not-found]
-
         stream = io.BytesIO(buf)
         streams.append(stream)
         document = docx.Document(stream)
         parts.extend(p.text.strip() for p in document.paragraphs if p.text.strip())
         for table in document.tables:
-            for row in table.rows:
-                if cells := [c.text.strip() for c in row.cells if c.text.strip()]:
-                    parts.append(" | ".join(cells))
+            parts.extend(" | ".join(cells) for row in table.rows if (cells := [c.text.strip() for c in row.cells if c.text.strip()]))
     except Exception:
         parts = []
     if not parts:
@@ -144,11 +203,11 @@ def _extract_docx_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> str:
 
 
 def _extract_zip_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> tuple[str, list[str]]:
+    from app.domains.project.sources import EphemeralUploadProvider, redact_source
+
     stream = io.BytesIO(buf)
     streams.append(stream)
-    tree_sample: list[str] = []
-    priority_chunks: list[str] = []
-    other_chunks: list[str] = []
+    extracted_files: dict[str, str] = {}
     bytes_read = 0
     with zipfile.ZipFile(stream, "r") as zf:
         for info in [i for i in zf.infolist() if not i.is_dir()][:MAX_ZIP_ENTRIES]:
@@ -156,26 +215,35 @@ def _extract_zip_in_memory(buf: bytearray, streams: list[io.BytesIO]) -> tuple[s
             path = PurePosixPath(norm)
             if not norm or ".." in path.parts or any(part in _IGNORED_DIRS for part in path.parts):
                 continue
-            if len(tree_sample) < 60:
-                tree_sample.append(norm)
             suffix = path.suffix.lower()
             if suffix in _BINARY_SUFFIXES or info.file_size <= 0 or info.file_size > 250_000 or bytes_read >= MAX_ZIP_READ_BYTES:
                 continue
             raw_entry = bytearray(zf.read(info))
             try:
                 bytes_read += len(raw_entry)
-                excerpt = _decode_text_bytes(raw_entry).strip()[:4000]
+                excerpt = redact_source(_decode_text_bytes(raw_entry).strip())[:4000]
             finally:
                 raw_entry[:] = b"\x00" * len(raw_entry)
                 raw_entry.clear()
             if excerpt:
-                block = f"--- FILE: {norm} ---\n{excerpt}"
-                (priority_chunks if (path.name.lower() in _PRIORITY_NAMES or suffix in (".md", ".txt", ".toml", ".json")) else other_chunks).append(block)
+                extracted_files[norm] = excerpt
+
+    provider = EphemeralUploadProvider(extracted_files, allow_excerpts=True)
+    listed = provider.list_tree(max_depth=12, limit=MAX_ZIP_ENTRIES)
+    tree_sample = [entry["path"] for entry in listed["entries"]][:60] or sorted(extracted_files)[:60]
+    priority_chunks: list[str] = []
+    other_chunks: list[str] = []
+    for norm in sorted(extracted_files):
+        p = PurePosixPath(norm)
+        block = f"--- FILE: {norm} ---\n{extracted_files[norm]}"
+        (priority_chunks if (p.name.lower() in _PRIORITY_NAMES or p.suffix.lower() in (".md", ".txt", ".toml", ".json")) else other_chunks).append(block)
     return "\n\n".join([*priority_chunks, *other_chunks])[:MAX_EXTRACTED_CHARS], tree_sample
 
 
-def extract_text_from_upload_bytes(filename: str, raw_bytes: bytes) -> tuple[str, list[str], str]:
-    """Strictly in-memory parser for PDF/DOCX/MD/TXT/ZIP. Zeroes bytearray & closes BytesIO in finally."""
+def extract_text_from_upload_bytes(
+    filename: str, raw_bytes: bytes, *, redaction_rules: Sequence[Mapping[str, Any]] | None = None
+) -> tuple[str, list[str], str]:
+    """Strictly in-memory parser for PDF/PPTX/DOCX/MD/TXT/ZIP. Zeroes bytearray & closes BytesIO in finally."""
     if not raw_bytes:
         raise ValueError("Uploaded file is empty")
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
@@ -185,27 +253,32 @@ def extract_text_from_upload_bytes(filename: str, raw_bytes: bytes) -> tuple[str
     buf = bytearray(raw_bytes)
     streams: list[io.BytesIO] = []
     try:
+        tree: list[str] = []
         if suffix == ".zip":
             try:
                 text, tree = _extract_zip_in_memory(buf, streams)
-                return _sanitize_pg_text(text), [_sanitize_pg_text(p) for p in tree], "zip"
+                kind = "zip"
             except zipfile.BadZipFile as exc:
                 raise ValueError("Invalid ZIP archive") from exc
-        if suffix == ".pdf":
-            return _sanitize_pg_text(_extract_pdf_in_memory(buf, streams)), [], "pdf"
-        if suffix == ".docx":
-            return _sanitize_pg_text(_extract_docx_in_memory(buf, streams)), [], "docx"
-        if suffix in (".html", ".htm"):
+        elif suffix == ".pdf":
+            text, kind = _extract_pdf_in_memory(buf, streams), "pdf"
+        elif suffix == ".pptx":
+            text, kind = _extract_pptx_in_memory(buf, streams), "pptx"
+        elif suffix == ".docx":
+            text, kind = _extract_docx_in_memory(buf, streams), "docx"
+        elif suffix in (".html", ".htm"):
             from app.domains.project.source_ingest import extract_structured_html
-
-            _, cleaned_html = extract_structured_html(_decode_text_bytes(buf))
-            return _sanitize_pg_text(cleaned_html)[:MAX_EXTRACTED_CHARS], [], "html"
-        if suffix == ".json":
+            _, text = extract_structured_html(_decode_text_bytes(buf))
+            kind = "html"
+        elif suffix == ".json":
             from app.domains.project.source_ingest import format_json_resume_to_text
-
-            return _sanitize_pg_text(format_json_resume_to_text(_decode_text_bytes(buf)))[:MAX_EXTRACTED_CHARS], [], "json"
-        kind = "markdown" if suffix in (".md", ".markdown") else "text"
-        return _sanitize_pg_text(_decode_text_bytes(buf))[:MAX_EXTRACTED_CHARS], [], kind
+            text, kind = format_json_resume_to_text(_decode_text_bytes(buf)), "json"
+        else:
+            text = _decode_text_bytes(buf)
+            kind = "markdown" if suffix in (".md", ".markdown") else "text"
+        clean_text = apply_redaction_rules(_sanitize_pg_text(text)[:MAX_EXTRACTED_CHARS], redaction_rules)
+        clean_tree = [apply_redaction_rules(_sanitize_pg_text(p), redaction_rules) for p in tree]
+        return clean_text, clean_tree, kind
     finally:
         _zero_and_close(buf, streams)
 
@@ -312,14 +385,16 @@ def _distill_dossier(
 def scan_ephemeral_upload_bytes(
     filename: str, raw_bytes: bytes, *, role_hint: str | None = None,
     llm_adapter: Any = None, workspace_id: int | None = None,
+    redaction_rules: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Parse PDF/DOCX/MD/TXT/ZIP strictly in RAM, distill structured dossier + memories, zero raw bytes."""
+    """Parse PDF/PPTX/DOCX/MD/TXT/ZIP strictly in RAM, redact NDA text, distill dossier, zero raw bytes."""
     _ = llm_adapter, workspace_id
-    text, file_tree, file_kind = extract_text_from_upload_bytes(filename, raw_bytes)
-    safe_name = PurePosixPath(filename.replace("\\", "/")).name or "upload.txt"
+    text, file_tree, file_kind = extract_text_from_upload_bytes(filename, raw_bytes, redaction_rules=redaction_rules)
+    safe_name = apply_redaction_rules(PurePosixPath(filename.replace("\\", "/")).name or "upload.txt", redaction_rules)
     return _distill_dossier(
         name=_infer_project_name(safe_name, text, file_tree), text=text, file_tree=file_tree,
         source_kind="ephemeral_upload", source_filename=safe_name, file_kind=file_kind, role_hint=role_hint,
+        extra={"redacted": bool(redaction_rules)},
     )
 
 
@@ -353,28 +428,16 @@ async def scan_external_project_url(
 
     if fetch_remote:
         bundle = await fetch_external_source_bundle(
-            parsed,
-            transport=transport,
-            workspace_id=workspace_id,
-            account_id=account_id,
-            is_owner=is_owner,
+            parsed, transport=transport, workspace_id=workspace_id, account_id=account_id, is_owner=is_owner,
         )
     else:
         bundle = {
-            "fetch_status": "offline_skipped",
-            "fetch_mode": "fallback_offline",
-            "text": "",
-            "file_tree": [],
-            "stack_hints": [],
-            "name_hint": repo or owner or parsed["host"],
-            "default_branch": parsed.get("branch") or "",
-            "extra_meta": {},
-            "fetch_warning": "已跳过远程联网拉取（离线模式）。",
-            "platform_guidance": meta["guidance_zh"],
-            "fallback_actions": list(meta["fallback_actions"]),
+            "fetch_status": "offline_skipped", "fetch_mode": "fallback_offline", "text": "", "file_tree": [],
+            "stack_hints": [], "name_hint": repo or owner or parsed["host"], "default_branch": parsed.get("branch") or "",
+            "extra_meta": {}, "fetch_warning": "已跳过远程联网拉取（离线模式）。",
+            "platform_guidance": meta["guidance_zh"], "fallback_actions": list(meta["fallback_actions"]),
             "needs_manual_supplement": True,
         }
-
     fetched_text = str(bundle.get("text") or "").strip()
     fetch_status = str(bundle.get("fetch_status") or "fetch_failed")
     fetch_mode = str(bundle.get("fetch_mode") or "fallback_offline")
@@ -382,44 +445,25 @@ async def scan_external_project_url(
     stack_hints = list(bundle.get("stack_hints") or [])
     extra_meta = dict(bundle.get("extra_meta") or {})
     name_hint = str(bundle.get("name_hint") or repo or owner or parsed["host"])
-
     if not fetched_text:
-        if parsed["category"] == "code_repo" and owner and repo:
-            fetched_text = (
-                f"# {repo}\n来自 {meta['label_zh']} 的项目仓库 {owner}/{repo}（{parsed['url']}），"
-                f"暂未实时拉取到仓库正文，待补充 Token、重新同步或上传源码包。"
-            )
-        else:
-            fetched_text = (
-                f"# {name_hint}\n来源链接：{parsed['url']}（{meta['label_zh']}）。"
-                f"{bundle.get('fetch_warning') or ''}"
-            )
-
+        fetched_text = (
+            f"# {repo}\n来自 {meta['label_zh']} 的项目仓库 {owner}/{repo}（{parsed['url']}），暂未实时拉取到仓库正文，待补充 Token、重新同步或上传源码包。"
+            if parsed["category"] == "code_repo" and owner and repo
+            else f"# {name_hint}\n来源链接：{parsed['url']}（{meta['label_zh']}）。{bundle.get('fetch_warning') or ''}"
+        )
     inferred_name = repo or name_hint or _infer_project_name(parsed["host"], fetched_text, file_tree)
     dossier = _distill_dossier(
-        name=inferred_name,
-        text=fetched_text,
-        file_tree=file_tree,
-        source_kind="url_scan",
-        file_kind=provider,
-        role_hint=role_hint,
+        name=inferred_name, text=fetched_text, file_tree=file_tree, source_kind="url_scan",
+        file_kind=provider, role_hint=role_hint,
         extra={
-            "provider": provider,
-            "platform_label": meta["label_zh"],
-            "category": parsed["category"],
-            "owner": owner,
-            "repo": repo,
-            "branch": parsed.get("branch") or bundle.get("default_branch") or "",
-            "default_branch": bundle.get("default_branch") or parsed.get("branch") or "",
-            "repo_url": parsed["url"],
-            "fetch_mode": fetch_mode,
-            "fetch_status": fetch_status,
-            "fetch_warning": str(bundle.get("fetch_warning") or ""),
+            "provider": provider, "platform_label": meta["label_zh"], "category": parsed["category"],
+            "owner": owner, "repo": repo, "branch": parsed.get("branch") or bundle.get("default_branch") or "",
+            "default_branch": bundle.get("default_branch") or parsed.get("branch") or "", "repo_url": parsed["url"],
+            "fetch_mode": fetch_mode, "fetch_status": fetch_status, "fetch_warning": str(bundle.get("fetch_warning") or ""),
             "platform_guidance": str(bundle.get("platform_guidance") or ""),
             "fallback_actions": list(bundle.get("fallback_actions") or []),
             "needs_manual_supplement": bool(bundle.get("needs_manual_supplement", fetch_status != "live")),
-            "raw_excerpt": fetched_text[:10000],
-            **extra_meta,
+            "raw_excerpt": fetched_text[:10000], **extra_meta,
         },
     )
     if stack_hints:
@@ -469,45 +513,32 @@ async def enrich_dossier_with_llm(
         adapter = AgentAdapter()
         scope = BillingScope(workspace_id, "project:ephemeral_deep_synthesis") if workspace_id else None
         res = await adapter.complete(
-            prompt_messages(sys_prompt, user_prompt),
-            cfg={**cfg, "output_limit": 4096},
-            timeout=90.0,
-            billing_scope=scope,
+            prompt_messages(sys_prompt, user_prompt), cfg={**cfg, "output_limit": 4096},
+            timeout=90.0, billing_scope=scope,
         )
-        if not res.ok or not (res.content or "").strip():
-            return fallback
-        raw_json = res.content.strip()
+        raw_json = (res.content or "").strip() if res.ok else ""
         start_idx = raw_json.find("{")
         if start_idx < 0:
             return fallback
         parsed, _ = json.JSONDecoder().raw_decode(raw_json[start_idx:])
         if not isinstance(parsed, dict):
             return fallback
-        updated = dict(dossier)
-        profile = dict(updated.get("profile") or {})
+        updated, profile = dict(dossier), dict(dossier.get("profile") or {})
         if isinstance(parsed.get("summary"), str) and parsed["summary"].strip():
-            updated["summary"] = parsed["summary"].strip()[:1200]
-            profile["background"] = updated["summary"]
-        if isinstance(parsed.get("responsibilities"), str) and parsed["responsibilities"].strip():
-            profile["responsibilities"] = parsed["responsibilities"].strip()[:1200]
-        if isinstance(parsed.get("outcomes"), str) and parsed["outcomes"].strip():
-            profile["outcomes"] = parsed["outcomes"].strip()[:1200]
-        if isinstance(parsed.get("key_highlights"), list):
-            hl = [str(x).strip()[:280] for x in parsed["key_highlights"] if str(x).strip()][:5]
-            if hl:
-                updated["key_highlights"] = hl
-        if isinstance(parsed.get("interview_probes"), list):
-            probes = [str(x).strip()[:280] for x in parsed["interview_probes"] if str(x).strip()][:6]
-            if probes:
-                updated["interview_probes"] = probes
+            updated["summary"] = profile["background"] = parsed["summary"].strip()[:1200]
+        for key in ("responsibilities", "outcomes"):
+            if isinstance(parsed.get(key), str) and parsed[key].strip():
+                profile[key] = parsed[key].strip()[:1200]
+        for key, limit in (("key_highlights", 5), ("interview_probes", 6)):
+            if isinstance(parsed.get(key), list):
+                cleaned = [str(x).strip()[:280] for x in parsed[key] if str(x).strip()][:limit]
+                if cleaned:
+                    updated[key] = cleaned
         if isinstance(parsed.get("stack"), list):
             st = list(dict.fromkeys([*(updated.get("stack") or []), *(str(x).strip()[:40] for x in parsed["stack"] if str(x).strip())]))[:12]
             if st:
-                updated["stack"] = st
-                profile["stack"] = ", ".join(st)
-        updated["profile"] = profile
-        updated["deep_synthesized"] = True
-        return updated
+                updated["stack"], profile["stack"] = st, ", ".join(st)
+        return {**updated, "profile": profile, "deep_synthesized": True}
     except Exception:
         logger.debug("ephemeral_dossier_llm_enrich_failed", exc_info=True)
         return fallback

@@ -38,6 +38,7 @@ class Exam(Base):
     KIND_FOCUSED = "focused"
     KIND_BANK = "bank_exam"
     KIND_PROJECT = "project"
+    KIND_VOICE_MOCK = "voice_mock"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))

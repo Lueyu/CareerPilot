@@ -1,4 +1,4 @@
-"""Unified natural-language configuration control plane services (audit, GitHub access, runtime tuning, benchmarks, feedback)."""
+"""Workspace configuration control services (audit/undo, GitHub access, LLM runtime tuning, benchmark targets)."""
 from app.domains.config_control.audit import (
     list_config_audits,
     record_config_audit,
@@ -8,11 +8,6 @@ from app.domains.config_control.audit import (
 from app.domains.config_control.benchmark_targets import (
     inspect_benchmark_state,
     update_skill_targets_and_focus,
-)
-from app.domains.config_control.feedback_service import (
-    submit_curation_feedback_domain,
-    submit_message_feedback_domain,
-    submit_product_feedback_domain,
 )
 from app.domains.config_control.github_access import (
     delete_workspace_github_pat,
@@ -43,9 +38,6 @@ __all__ = [
     "resolve_scoped_github_token",
     "save_workspace_github_pat",
     "serialize_audit",
-    "submit_curation_feedback_domain",
-    "submit_message_feedback_domain",
-    "submit_product_feedback_domain",
     "undo_config_audit",
     "update_llm_runtime_config",
     "update_skill_targets_and_focus",

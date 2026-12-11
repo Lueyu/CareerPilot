@@ -12,7 +12,17 @@ from app.domains.bank.review_memory import load_review_feedback, record_review_f
 from app.domains.learning.memory import attach_learning_context
 from app.ai.memory.long_term import build_memory_context, get_user_memory
 from app.ai.memory.long_term.ranking import memory_importance, memory_time_decay, rank_memories_hybrid
+from app.ai.rag.providers import reset_default_rag_providers
 from app.domains.study.context_snapshot import project_sources
+
+
+@pytest.fixture(autouse=True)
+def _opt_in_local_onnx(monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    yield
+    reset_default_rag_providers()
 
 
 def test_six_month_old_core_goal_and_relevant_memory_beat_recent_trivial_noise():

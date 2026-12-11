@@ -144,7 +144,10 @@ async def upsert_mirrored_markdown_source(
             KnowledgeDocument.external_ref_id == external_ref_id,
         )
     )
-    embed_model = get_embedding_provider().model_id
+    try:
+        embed_model = get_embedding_provider().model_id
+    except Exception:
+        embed_model = "bm25-lexical-fallback"
     if (
         existing is not None
         and existing.raw_sha256 == sha
@@ -222,9 +225,14 @@ async def upsert_mirrored_markdown_sources_batch(
     if not prepared:
         return []
 
-    embedder = get_embedding_provider()
-    embed_model = embedder.model_id
-    all_vecs = await embedder.embed_documents(all_chunk_texts) if all_chunk_texts else []
+    try:
+        embedder = get_embedding_provider()
+        embed_model = embedder.model_id
+        all_vecs = await embedder.embed_documents(all_chunk_texts) if all_chunk_texts else []
+    except Exception as exc:
+        log.warning("rag_batch_embed_degraded_to_bm25 (%s)", type(exc).__name__)
+        embed_model = "bm25-lexical-fallback"
+        all_vecs = [[0.0] * 512 for _ in all_chunk_texts]
 
     lookup = existing_map if existing_map is not None else {}
     bm25_bucket: dict[str, tuple[list[tuple[int, dict[str, int]]], list[tuple[int, dict[str, int]]]]] = {}

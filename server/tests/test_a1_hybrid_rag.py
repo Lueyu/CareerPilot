@@ -10,8 +10,19 @@ from acceptance.rag_ablation_a1 import run_four_stage_ablation_in_session
 
 from app.models import Question, SearchChunk, StudyNote, StudyNoteVersion, StudySession, Workspace
 from app.ai.rag import chunk_markdown_document, chunk_source_line_ranges, search_bank_paginated, sync_workspace_library_chunks
-from app.domains.project.autopilot import StageError, _split_source
+from app.ai.rag.providers import reset_default_rag_providers
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit.autopilot import StageError, _split_source
 from app.domains.study.context_snapshot import library_sources
+
+
+@pytest.fixture(autouse=True)
+def _opt_in_local_onnx(monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    yield
+    reset_default_rag_providers()
 
 
 def test_markdown_chunking_preserves_code_fences_and_injects_parent_headers():

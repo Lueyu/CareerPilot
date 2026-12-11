@@ -2,21 +2,14 @@ import {
   createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import type { Familiarity, PodcastEpisode } from '../api/podcasts';
-import {
-  exportOfflinePlaylist, offlineLibrary, offlinePodcastUrl, podcastLibraryChanged, podcastPacksChanged,
-} from './podcastOfflineMedia';
-import {
-  identityIsCurrent, podcastStorageScope, rememberOfflineIdentity, watchPodcastIdentity, type PodcastIdentity,
-} from './podcastOfflineIdentity';
 import { PodcastCards, PodcastDialog, podcastTime } from './PodcastPlayerDialog';
 import {
   adjacentEpisode, playbackScopeKey, scopeEpisodes, shuffleRound,
   type PlaybackLibrary, type PlaybackScope, type StartPodcastPlayback,
 } from './podcastQueue';
 import {
-  clearPodcastResume, flushPodcastChanges, readPodcastResume, readPodcastWorkspace, readSavedMedia,
-  removePodcastPack, rememberPodcastResume, savePodcastChange,
-  type EpisodePatch, type OfflinePlaylist, type Resume,
+  clearPodcastResume, podcastLibraryChanged, readPodcastResume, rememberPodcastResume,
+  type EpisodePatch, type Resume,
 } from './podcastStore';
 import { usePodcastAudio } from './usePodcastAudio';
 import './podcastPlayer.css';
@@ -29,6 +22,12 @@ const PlayerContext = createContext<Player | null>(null);
 const allScope: PlaybackScope = { kind: 'all' };
 const emptyLibrary: PlaybackLibrary = { episodes: [], playlists: [] };
 const noEpisodes = '这个范围没有可播放的节目，请换一个范围。';
+const SPEED_OPTIONS = [
+  { value: 0.8, label: '0.8x' },
+  { value: 1.0, label: '1.0x' },
+  { value: 1.25, label: '1.25x' },
+  { value: 1.5, label: '1.5x' },
+] as const;
 
 export function usePodcastPlayer() {
   const player = useContext(PlayerContext);
@@ -42,61 +41,46 @@ type WorkspaceAccess = {
   audio: (id: number, signal: AbortSignal) => Promise<Blob>;
   script: (id: number) => Promise<{ script: string }>;
   update: (id: number, patch: EpisodePatch, signal: AbortSignal) => Promise<unknown>;
-  save: (episodes: PodcastEpisode[], name: string, scope: PlaybackScope) => Promise<void>;
-  export: (episodes: PodcastEpisode[], name: string) => Promise<void>;
 };
 
-export function PodcastPlaybackProvider({ children, identity, access }: {
-  children: ReactNode; identity: PodcastIdentity; access?: WorkspaceAccess;
+export function PodcastPlaybackProvider({ children, workspace, access }: {
+  children: ReactNode; workspace: string; access: WorkspaceAccess;
 }) {
-  return <ScopedPlayer key={podcastStorageScope(identity) + ':' + identity.epoch} identity={identity} access={access}>
-    {children}
-  </ScopedPlayer>;
+  return (
+    <ScopedPlayer key={workspace} workspace={workspace} access={access}>
+      {children}
+    </ScopedPlayer>
+  );
 }
 
-function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentity; access?: WorkspaceAccess; children: ReactNode }) {
-  const offline = !access;
+function ScopedPlayer({ workspace, access, children }: {
+  workspace: string; access: WorkspaceAccess; children: ReactNode;
+}) {
   const [library, setLibrary] = useState<PlaybackLibrary>();
   const [fallback, setFallback] = useState<PlaybackLibrary>(emptyLibrary);
   const [patches, setPatches] = useState<Record<number, EpisodePatch>>({});
-  const [packs, setPacks] = useState<OfflinePlaylist[]>([]);
   const [scope, setScope] = useState<PlaybackScope>(allScope);
   const [selection, setSelection] = useState<Extract<PlaybackScope, { kind: 'selection' }>>();
   const [order, setOrder] = useState<'ordered' | 'shuffle'>('ordered');
   const [shuffled, setShuffled] = useState<number[]>([]);
   const [repeat, setRepeat] = useState(false);
   const [visible, setVisible] = useState(false);
-  const [managing, setManaging] = useState(false);
   const [transcript, setTranscript] = useState<null | { id: number; text?: string }>(null);
   const [status, setStatus] = useState('');
-  const [pending, setPending] = useState(false);
-  const [locked, setLocked] = useState(false);
   const lifetime = useRef<AbortController>();
   const transcriptRequest = useRef<AbortController>();
   const picked = useRef(false);
-  const authorized = useRef(offline);
   const syncTimer = useRef<number>();
-  const syncRunning = useRef(false);
-  const syncAgain = useRef(false);
+  const pendingPatches = useRef<Record<number, EpisodePatch>>({});
   const refreshId = useRef(0);
-  const changeRevision = useRef(0);
   const mediaActions = useRef<(action: MediaSessionAction, details: MediaSessionActionDetails) => void>();
 
   function isCurrent() {
-    return !lifetime.current?.signal.aborted && identityIsCurrent(identity) &&
-      (!access || access.isCurrent());
+    return !lifetime.current?.signal.aborted && access.isCurrent();
   }
 
   async function sourceAudio(id: number, signal: AbortSignal) {
     if (!isCurrent()) throw new Error('工作区已切换');
-    const data = await readSavedMedia(identity, id).catch(error => {
-      if (offline) throw error;
-      return undefined;
-    });
-    signal.throwIfAborted();
-    if (!isCurrent()) throw new Error('工作区已切换');
-    if (data?.audio.size) return data.audio;
-    if (!access) throw new Error('离线音频已被移除，请联网后重新保存');
     const audio = await access.audio(id, signal);
     signal.throwIfAborted();
     if (!isCurrent()) throw new Error('工作区已切换');
@@ -151,52 +135,44 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
   if (!scopeOptions.some(option => playbackScopeKey(option.scope) === scopeValue)) {
     scopeOptions.push({ scope, name: scope.kind === 'topic' ? scope.topic : '当前歌单' });
   }
-  const scopeName = scopeOptions.find(option => playbackScopeKey(option.scope) === scopeValue)?.name ?? '全部节目';
 
-  function syncSoon(delay = 0) {
-    if (!access || !authorized.current || !isCurrent() || !navigator.onLine) return;
+  function flushPending(delay = 0) {
+    if (!isCurrent()) return;
     if (delay && syncTimer.current !== undefined) return;
     clearTimeout(syncTimer.current);
     syncTimer.current = window.setTimeout(() => {
       syncTimer.current = undefined;
-      if (syncRunning.current) {
-        syncAgain.current = true;
-        return;
-      }
       const signal = lifetime.current?.signal;
       if (!signal || !isCurrent()) return;
-      syncRunning.current = true;
-      void flushPodcastChanges(identity, signal, (id, patch, requestSignal) => {
-        requestSignal.throwIfAborted();
-        if (!isCurrent()) throw new Error('工作区已切换');
-        return access.update(id, patch, requestSignal);
-      }).then(sent => {
+      const batch = Object.entries(pendingPatches.current);
+      if (!batch.length) return;
+      pendingPatches.current = {};
+      void (async () => {
+        let sent = 0;
+        for (const [rawId, patch] of batch) {
+          if (signal.aborted || !isCurrent()) return;
+          try {
+            await access.update(Number(rawId), patch, signal);
+            sent++;
+          } catch {
+            // Keep UI responsive; next progress tick or action retries online.
+          }
+        }
         if (sent && isCurrent()) {
           window.dispatchEvent(new CustomEvent(podcastLibraryChanged, { detail: { source: 'player' } }));
-          void refresh();
         }
-      }).catch(() => { /* Pending changes stay queued for the next connection. */ }).finally(() => {
-        syncRunning.current = false;
-        if (syncAgain.current) {
-          syncAgain.current = false;
-          syncSoon(0);
-        }
-      });
+      })();
     }, delay);
   }
 
   function persist(id: number, patch: EpisodePatch, resume?: Resume, flush = true) {
     if (!isCurrent()) return;
-    const checkpoint = resume && rememberPodcastResume(identity, { ...resume, sendPosition: patch.position_seconds !== undefined });
+    if (resume) rememberPodcastResume(workspace, resume);
     if (Object.keys(patch).length) {
-      changeRevision.current++;
       setPatches(value => ({ ...value, [id]: { ...value[id], ...patch } }));
+      pendingPatches.current[id] = { ...pendingPatches.current[id], ...patch };
+      flushPending(flush ? 0 : 4500);
     }
-    void savePodcastChange(identity, id, patch, checkpoint).then(() => {
-      if (Object.keys(patch).length) syncSoon(flush ? 0 : 4500);
-    }).catch(() => {
-      if (isCurrent()) setStatus('这台设备未能保存收听进度或熟悉度。');
-    });
   }
 
   async function refresh(restore = false) {
@@ -204,14 +180,12 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
     const signal = lifetime.current?.signal;
     const request = ++refreshId.current;
     const selectionAtRequest = audio.getSelection();
-    const knownRevision = changeRevision.current;
     try {
-      const data = access ? await access.library() : await offlineLibrary(identity);
+      const data = await access.library();
       if (signal?.aborted || !isCurrent() || request !== refreshId.current) return;
       const selected = audio.getSelection();
-      if (access && selected && !data.episodes.some(item => item.id === selected.episode.id)) {
+      if (selected && !data.episodes.some(item => item.id === selected.episode.id)) {
         if (selected !== selectionAtRequest) {
-          // This snapshot predates the selection. Check again with the new episode active.
           void refresh(restore);
           return;
         }
@@ -219,39 +193,19 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
         navigator.mediaSession?.setPositionState?.();
         close();
         setStatus('');
-        void clearPodcastResume(identity, selected.episode.id).catch(() => {
-          if (isCurrent()) setStatus('这台设备未能清除已删除节目的收听进度。');
-        });
+        clearPodcastResume(workspace, selected.episode.id);
       }
-      authorized.current = true;
       setLibrary(data);
-      const local = await readPodcastWorkspace(identity).catch(() => undefined);
-      if (signal?.aborted || !isCurrent() || request !== refreshId.current) return;
-      const localPatches = offline ? local?.overrides : Object.fromEntries(Object.entries(local?.pending ?? {})
-        .map(([id, entry]) => [id, entry.patch]));
-      setPacks(local?.packs ?? []);
-      setPatches(previous => knownRevision === changeRevision.current
-        ? localPatches ?? {}
-        : { ...localPatches, ...previous });
-      if (!offline && local?.packs.length) {
-        try { rememberOfflineIdentity(identity); } catch { /* Online playback can proceed in a restricted browser. */ }
-      }
       if (restore && !picked.current) {
-        const journal = readPodcastResume(identity);
-        const useJournal = journal && journal.updatedAt > (local?.resume?.updatedAt ?? 0);
-        const resting = useJournal ? journal : local?.resume;
+        const resting = readPodcastResume(workspace);
         const last = data.episodes.find(item => item.id === resting?.id && item.status === 'ready');
         if (last && resting) {
           picked.current = true;
-          if (useJournal && journal.sendPosition) {
-            persist(last.id, { position_seconds: resting.position }, resting);
-          }
           audio.select(last, resting.position, false, true);
         }
       }
-      syncSoon();
     } catch {
-      if (offline && isCurrent()) setStatus('无法读取这台设备上保存的播客。');
+      // Online library fetch failure leaves current playback uninterrupted.
     }
   }
 
@@ -259,43 +213,20 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
     if (typeof window === 'undefined') return;
     const controller = new AbortController();
     lifetime.current = controller;
-    const verify = () => {
-      if (isCurrent()) return;
-      controller.abort();
-      transcriptRequest.current?.abort();
-      clearTimeout(syncTimer.current);
-      setVisible(false);
-      setLocked(true);
-      audio.reset();
-    };
-    const unwatch = watchPodcastIdentity(verify);
-    const reconnect = () => { void refresh(true); };
-    const packsChanged = () => { void refresh(true); };
     const libraryChanged = (event: Event) => {
-      if (!offline && (!(event instanceof CustomEvent) || event.detail?.source !== 'player')) void refresh(true);
+      if (!(event instanceof CustomEvent) || event.detail?.source !== 'player') void refresh(true);
     };
-    window.addEventListener('online', reconnect);
-    window.addEventListener(podcastPacksChanged, packsChanged);
     window.addEventListener(podcastLibraryChanged, libraryChanged);
-    if (offline || readPodcastResume(identity)) {
+    if (readPodcastResume(workspace)) {
       void refresh(true);
-    } else if (typeof indexedDB !== 'undefined') {
-      void readPodcastWorkspace(identity).then(local => {
-        if (!controller.signal.aborted && (local.resume || local.packs.length || Object.keys(local.pending).length)) {
-          return refresh(true);
-        }
-      }).catch(() => undefined);
     }
     return () => {
       controller.abort();
       transcriptRequest.current?.abort();
       clearTimeout(syncTimer.current);
-      unwatch();
-      window.removeEventListener('online', reconnect);
-      window.removeEventListener(podcastPacksChanged, packsChanged);
       window.removeEventListener(podcastLibraryChanged, libraryChanged);
     };
-  }, [identity.workspace, identity.epoch, offline]);
+  }, [workspace]);
 
   function pick(item: PodcastEpisode, autoplay: boolean) {
     picked.current = true;
@@ -381,7 +312,6 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
 
   function close() {
     setVisible(false);
-    setManaging(false);
     transcriptRequest.current?.abort();
     setTranscript(null);
   }
@@ -399,10 +329,8 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
     transcriptRequest.current = controller;
     setTranscript({ id });
     try {
-      const saved = await readSavedMedia(identity, id).catch(() => undefined);
-      if (controller.signal.aborted || !isCurrent()) return;
-      const text = saved?.script ?? (access ? (await access.script(id)).script : '这集逐字稿未保存。');
-      if (!controller.signal.aborted && isCurrent()) setTranscript({ id, text });
+      const { script } = await access.script(id);
+      if (!controller.signal.aborted && isCurrent()) setTranscript({ id, text: script });
     } catch {
       if (!controller.signal.aborted && isCurrent()) setTranscript({ id, text: '暂时无法读取逐字稿，请重试。' });
     }
@@ -413,20 +341,6 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
     if (scope.kind === 'unfamiliar' && value === 'familiar') setRepeat(false);
     persist(episode.id, { familiarity: value });
     setStatus(value === 'familiar' ? '已标为熟悉' : '已标为不熟悉');
-  }
-
-  async function operate(action: () => Promise<void>, message: string) {
-    if (pending || !isCurrent()) return;
-    setPending(true);
-    setStatus('');
-    try {
-      await action();
-      if (isCurrent()) setStatus(message);
-    } catch (error) {
-      if (isCurrent()) setStatus(error instanceof Error ? error.message : '操作失败，请重试');
-    } finally {
-      setPending(false);
-    }
   }
 
   useEffect(() => {
@@ -444,7 +358,7 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
 
   useEffect(() => {
     const session = navigator.mediaSession;
-    if (!session || typeof MediaMetadata === 'undefined' || !episode || locked) return;
+    if (!session || typeof MediaMetadata === 'undefined' || !episode) return;
     session.metadata = new MediaMetadata({ title: episode.title, artist: 'InterviewBuddy', album: episode.topic });
     const actions: MediaSessionAction[] = [
       'play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto',
@@ -461,34 +375,35 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
         try { session.setActionHandler(action, null); } catch { /* Unsupported action. */ }
       }
     };
-  }, [episode?.id, episode?.title, episode?.topic, previous?.id, next?.id, locked]);
+  }, [episode?.id, episode?.title, episode?.topic, previous?.id, next?.id]);
 
   useEffect(() => {
     const session = navigator.mediaSession;
-    if (!session || !episode || locked) return;
+    if (!session || !episode) return;
     session.playbackState = audio.playing ? 'playing' : 'paused';
     if (Number.isFinite(audio.duration) && audio.duration > 0 && Number.isFinite(audio.position)) {
-      session.setPositionState?.({ duration: audio.duration, position: Math.min(audio.position, audio.duration), playbackRate: 1 });
+      session.setPositionState?.({
+        duration: audio.duration,
+        position: Math.min(audio.position, audio.duration),
+        playbackRate: audio.playbackRate,
+      });
     }
-  }, [audio.playing, audio.duration, audio.position, episode?.id, locked]);
+  }, [audio.playing, audio.duration, audio.position, audio.playbackRate, episode?.id]);
 
   const toggle = () => audio.playing ? audio.pause() : audio.play();
   const chosen = (value: string) => {
     const option = scopeOptions.find(candidate => playbackScopeKey(candidate.scope) === value);
     if (option) chooseScope(option.scope);
   };
-  const itemsForExport = order === 'ordered' ? eligible : orderIds.flatMap(id => {
+  const orderedEligible = order === 'ordered' ? eligible : orderIds.flatMap(id => {
     const item = eligible.find(candidate => candidate.id === id);
     return item ? [item] : [];
   });
-  const exportItems = (items: PodcastEpisode[], name: string) => access
-    ? access.export(items, name)
-    : exportOfflinePlaylist(identity, items, name);
 
   return <PlayerContext.Provider value={{ play, open }}>
     {children}
     <audio ref={audio.element} preload="auto" hidden />
-    {!locked && episode && <aside className={offline ? 'podcast-mini' : 'podcast-mini podcast-mini-online'} aria-label="播客迷你播放器">
+    {episode && <aside className="podcast-mini podcast-mini-online" aria-label="播客迷你播放器">
       <button type="button" className="podcast-mini-title" onClick={open} aria-label={'打开播放器，' + episode.title}>
         <span aria-hidden="true">♫</span><span><strong>{episode.title}</strong><small>{podcastTime(audio.position)} / {podcastTime(audio.duration)}</small></span>
       </button>
@@ -497,12 +412,11 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
       <button type="button" className="podcast-icon" onClick={() => step(1)}
         disabled={!next} aria-label="下一集">⏭</button>
     </aside>}
-    <PodcastDialog name="播客播放器" open={visible && !locked} onClose={close}>
+    <PodcastDialog name="播客播放器" open={visible} onClose={close}>
       <header className="podcast-player-header">
         <button type="button" className="podcast-icon" onClick={close} aria-label="收起播放器">⌄</button>
         <h2>通勤播客</h2>
-        <button type="button" className="podcast-icon" onClick={() => setManaging(value => !value)}
-          aria-label="离线和导出" aria-expanded={managing}>⋯</button>
+        <span className="podcast-header-spacer" aria-hidden="true" />
       </header>
       {episode && <>
         <PodcastCards episode={episode} previous={previous} next={next} step={step} />
@@ -518,6 +432,22 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
           <button type="button" className="podcast-icon podcast-play" onClick={toggle} disabled={audio.loading}
             aria-label={audio.playing ? '暂停' : '播放'}>{audio.playing ? '❚❚' : '▶'}</button>
           <button type="button" className="podcast-icon" onClick={() => step(1)} disabled={!next} aria-label="下一集">⏭</button>
+        </div>
+        <div className="podcast-speed-pills" role="radiogroup" aria-label="播放倍速">
+          {SPEED_OPTIONS.map(({ value, label }) => {
+            const active = Math.abs(audio.playbackRate - value) < 0.02;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => audio.setPlaybackRate(value)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
         <div className="podcast-familiarity" role="group" aria-label="这集我">
           <span>{episode.familiarity === 'unmarked' ? '这集我 · 未标记' : '这集我'}</span>
@@ -545,29 +475,11 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
             onClick={() => setRepeat(value => !value)}>单集循环</button>
         </div>
         {!episode && eligible.length > 0 && <button type="button" onClick={() => {
-          const first = itemsForExport[0];
+          const first = orderedEligible[0];
           if (first) pick(first, true);
         }}>播放当前范围</button>}
         {!eligible.length && <p className="podcast-empty">{noEpisodes}</p>}
       </div>
-      {managing && <section className="podcast-offline-options" aria-label="离线和导出">
-        {access && <button type="button" disabled={pending || !eligible.length}
-          onClick={() => void operate(() => access.save(eligible, scopeName, scope), '已存到这台设备')}>保存当前范围到此设备</button>}
-        {episode && <button type="button" disabled={pending}
-          onClick={() => void operate(() => exportItems([episode], episode.title), '已发起 MP3 下载')}>导出这集 MP3</button>}
-        <button type="button" disabled={pending || !itemsForExport.length}
-          onClick={() => void operate(() => exportItems(itemsForExport, scopeName), '已发起下载')}>导出当前范围</button>
-        {!!packs.length && !offline && <a href={offlinePodcastUrl}>打开离线播放器</a>}
-        {packs.map(pack => <div className="podcast-pack" key={pack.id}>
-          <span>{pack.name} · {pack.episodeIds.length} 集</span>
-          <button type="button" disabled={pending} onClick={() => void operate(async () => {
-            if (offline) setScope(allScope);
-            await removePodcastPack(identity, pack.id);
-            if (offline && episode && !(await readSavedMedia(identity, episode.id))) audio.reset();
-            window.dispatchEvent(new Event(podcastPacksChanged));
-          }, '已移除此设备上的副本')}>移除</button>
-        </div>)}
-      </section>}
       {audio.error && <p role="alert" className="podcast-status">{audio.error}</p>}
       {audio.loading && <p role="status" className="podcast-status">正在读取音频…</p>}
       {status && <p role="status" className="podcast-status">{status}</p>}

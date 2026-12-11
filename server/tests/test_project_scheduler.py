@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import AppSetting, Project, ProjectAnalysis
-from app.domains.project.autopilot.config import CONSENT_VERSION
+from app.domains.project.runtime_cfg import CONSENT_VERSION
 
 
 async def setup(session,ws):
@@ -22,7 +22,8 @@ async def test_unchanged_probe_does_not_enqueue_or_call_model(db_session,test_wo
     monkeypatch.setattr(s,'probe_repository',probe)
     first=await s.check_project(db_session,p.id,test_workspace.id)
     run=await db_session.get(ProjectAnalysis,first['run_id']);run.status='COMPLETED';run.report_status='VALID';run.coverage_status='COMPLETE';run.source_revision='a'*40
-    from app.domains.project.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
     run.snapshot={'provenance':{'schema_version':SCHEMA_VERSION,'safety_policy_version':SAFETY_POLICY_VERSION}}
     run.prompt_bundle_version = 'project-autopilot-prompts-v2'
     run.model_config_fingerprint = 'old-routing-fingerprint'
@@ -35,7 +36,8 @@ async def test_unchanged_probe_does_not_enqueue_or_call_model(db_session,test_wo
 @pytest.mark.asyncio
 async def test_explicit_language_change_can_scan_same_revision(db_session, test_workspace, monkeypatch):
     from app.entrypoints.workers.project_worker import context_for
-    from app.domains.project.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
 
     scheduler, project = await setup(db_session, test_workspace)
     revision = 'a' * 40

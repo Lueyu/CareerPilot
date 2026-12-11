@@ -453,7 +453,16 @@ test("OnboardingWizard steps through 1->2->3 with shared-LLM green-light and per
       assert.ok(actions.includes("generate_starter_pack"), "Step 4 must trigger live starter pack generation");
       assert.match(collectText(tree.toJSON()), /Sample starter question 1/);
 
-      // Complete wizard on Step 4
+      // Advance Step 4 -> Step 5 (optional device connect)
+      const next4 = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
+      await act(async () => {
+        await next4.props.onClick();
+      });
+      await flush();
+
+      // Complete wizard on Step 5
       const finishBtn = tree.root
         .findAllByType("button")
         .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));

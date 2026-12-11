@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale } from "../../i18n";
 import { Icon } from "../kit/Icon";
 import { triggerTactile } from "../kit/tactileFeedback";
+import type { JdBattlegroundCardData } from "../chat/JdBattlegroundCard";
 import { TeachingBlockBody } from "./TeachingRenderers";
 import {
   blockCategoryMeta,
@@ -16,6 +17,8 @@ interface TeachingLayoutComposerProps {
   blocks?: TeachingBlock[] | null;
   sources?: TeachingEvidence[];
   onRetest?: (topic: string) => void;
+  sessionId?: number;
+  onStartMock?: (durationMinutes: 15 | 30 | 45, block: JdBattlegroundCardData) => void;
 }
 
 const BLOCK_VISUAL_PRIORITY: Record<string, number> = {
@@ -31,6 +34,8 @@ const BLOCK_VISUAL_PRIORITY: Record<string, number> = {
   demo: 3,
   interview_playbook: 4,
   micro_check: 5,
+  coach_retake_card: 6,
+  jd_battleground_card: 7,
 };
 
 function sortBlocksVisualFirst(blocks: TeachingBlock[]): TeachingBlock[] {
@@ -53,6 +58,8 @@ function TeachingCard({
   block,
   sources,
   onRetest,
+  sessionId,
+  onStartMock,
   copy,
 }: {
   anchorId: string;
@@ -61,6 +68,8 @@ function TeachingCard({
   block: TeachingBlock;
   sources: TeachingEvidence[];
   onRetest?: (topic: string) => void;
+  sessionId?: number;
+  onStartMock?: (durationMinutes: 15 | 30 | 45, block: JdBattlegroundCardData) => void;
   copy: (zh: string, en: string) => string;
 }) {
   const [zoom, setZoom] = useState(false);
@@ -112,7 +121,13 @@ function TeachingCard({
       </header>
 
       <div className="cp-tb-card-body">
-        <TeachingBlockBody block={block} sources={sources} onRetest={onRetest} />
+        <TeachingBlockBody
+          block={block}
+          sources={sources}
+          onRetest={onRetest}
+          sessionId={sessionId}
+          onStartMock={onStartMock}
+        />
       </div>
 
       <footer className="cp-tb-card-foot">
@@ -148,6 +163,15 @@ function TeachingCard({
             <TeachingBlockBody
               block={block}
               sources={sources}
+              sessionId={sessionId}
+              onStartMock={
+                onStartMock
+                  ? (dur, b) => {
+                      closeZoom();
+                      onStartMock(dur, b);
+                    }
+                  : undefined
+              }
               onRetest={
                 onRetest
                   ? (topic) => {
@@ -176,6 +200,8 @@ export function TeachingLayoutComposer({
   blocks,
   sources = [],
   onRetest,
+  sessionId,
+  onStartMock,
 }: TeachingLayoutComposerProps) {
   const locale = useLocale();
   const copy = (zh: string, en: string) => (locale === "en" ? en : zh);
@@ -251,6 +277,8 @@ export function TeachingLayoutComposer({
             block={slot.block}
             sources={sources}
             onRetest={onRetest}
+            sessionId={sessionId}
+            onStartMock={onStartMock}
             copy={copy}
           />
         ))}

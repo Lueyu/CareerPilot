@@ -146,7 +146,7 @@ test("LongTermMemorySection renders Legacy Noise Cleanup banner, SUPERSEDE trail
 
   const text = collectText(view.toJSON());
   assert.match(text, /发现 1 条历史低价值噪音记忆/);
-  assert.match(text, /SUPERSEDE 演进/);
+  assert.match(text, /已更新演进/);
   assert.match(text, /不知道 Harness 拦截空召回后具体做哪些步骤/);
   assert.match(text, /能力与短板/);
 

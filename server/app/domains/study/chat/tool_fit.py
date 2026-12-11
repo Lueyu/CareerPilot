@@ -7,21 +7,23 @@ import json
 from typing import Any, Callable
 
 from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
-from app.domains.study.chat.capacity import select_turn_tool_flags
+from app.ai.harness.contracts.specs import RuntimeCapabilities
+from app.ai.harness.tools import ToolsetComposer
 from app.domains.study.chat.channels import _messages_tokens, fit_messages
 from app.platform.i18n.core import Locale
 
 LAYER2_PULL_TOOL_NAMES: tuple[str, ...] = (
-    "get_study_plan_status",
-    "get_competency_gaps",
-    "get_project_dossier",
-    "search_bank",
+    "describe_capabilities",
+    "get_settings",
+    "query_resources",
+    "get_resource",
     "search_knowledge",
-    "search_code",
-    "read_file_lines",
-    "get_user_memory",
-    "list_recent_exams",
-    "get_exam_detail",
+    "web_search",
+    "code_list_tree",
+    "code_read_skeletons",
+    "code_read_slices",
+    "code_search_text",
+    "load_skill",
 )
 
 
@@ -45,11 +47,11 @@ def _classify_turn_profile(
     panel = str(panel_intent or "").strip().lower()
     action = str(route_action or "").strip().lower()
     role = str(route_role or "").strip().lower()
-    if skill in ("plan", "benchmark") or panel in ("plan", "benchmark"):
+    if skill in ("plan", "benchmark", "jd") or panel in ("plan", "benchmark"):
         return "planning"
-    if skill in ("grill", "mock") or role == "interviewer" or action == "interview":
+    if skill in ("grill", "mock", "case", "pei") or role == "interviewer" or action == "interview":
         return "interview_grill"
-    if skill in ("project", "star", "sysdesign", "postmortem", "resume") or project_relevant or role == "resume" or action in ("project", "improve"):
+    if skill in ("project", "star", "sysdesign", "postmortem", "resume", "review", "repo", "mianjing") or project_relevant or role == "resume" or action in ("project", "improve"):
         return "project_deep_dive"
     if has_explicit_attachments or action in ("explain", "why", "how", "example", "simplify"):
         return "single_question"
@@ -88,9 +90,8 @@ def fit_candidate_with_tools(
     fit_messages_fn: Callable[..., Any] = fit_messages,
     messages_tokens_fn: Callable[..., int] = _messages_tokens,
 ):
-    """Fit prompt messages and native tool schemas for one candidate profile with headroom protection."""
-    from app.ai.harness.tools import get_study_chat_native_tools
-
+    """Fit prompt messages and pinned constant session toolset with headroom protection."""
+    del proactive_diagram
     provider = candidate.config.get("provider")
     model = candidate.config.get("model")
 
@@ -101,46 +102,55 @@ def fit_candidate_with_tools(
         msgs = fit_messages_fn(
             data,
             question,
-            system,
-            candidate.context,
-            tools=active_tools,
-            language=language,
-            provider=provider,
-            model=model,
-            shrink_ratio=shrink_ratio,
-            target_prompt_limit=target_prompt_limit,
+            system, candidate.context, tools=active_tools, language=language,
+            provider=provider, model=model, shrink_ratio=shrink_ratio, target_prompt_limit=target_prompt_limit,
         )
         prompt_tokens = messages_tokens_fn(msgs, tools=active_tools, provider=provider, model=model)
         available = candidate.context - prompt_tokens - 64
         return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools, prompt_tokens
 
     if use_tools:
-        t_flags = turn.get("tool_flags") or select_turn_tool_flags(turn, question)
-        raw_full_tools = get_study_chat_native_tools(**t_flags)
-        if tool_filter is not None:
-            full_tools = tool_filter(raw_full_tools)
-            fit_meta["total_available_tools"] = len(raw_full_tools or [])
-            fit_meta["tools_pruned_reason"] = tool_filter_reason
-        else:
-            full_tools = raw_full_tools
-            fit_meta["total_available_tools"] = len(full_tools or [])
-            fit_meta["tools_pruned_reason"] = None
-        msgs, allow, active_tools, full_tok = _try(full_tools)
-        no_tool_tok = messages_tokens_fn(msgs, tools=None, provider=provider, model=model)
-        full_tools_tok = max(0, full_tok - no_tool_tok)
+        row = turn.get("row")
+        row_ctx = getattr(row, "context", None) if row is not None else None
+        sess_ctx = dict(row_ctx) if isinstance(row_ctx, dict) else {}
+        online_raw = turn.get("online_devices")
+        runtime = RuntimeCapabilities(
+            web_search_enabled=bool(turn.get("web_search_enabled")),
+            has_ephemeral_code_upload=bool(turn.get("has_ephemeral_code_upload")),
+            bound_project_id=turn.get("project_id"),
+            paired_devices=tuple(turn.get("paired_devices") or ()),
+            online_devices=tuple(online_raw) if online_raw is not None else None,
+            device_capabilities=frozenset(turn.get("device_capabilities") or ()),
+            session_write_mode="readonly" if turn.get("session_write_mode") == "readonly" else "normal",
+            spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
+            settings_values=dict(turn.get("settings_values") or {}),
+        )
+        pack_contract = turn.get("pack_contract")
+        if pack_contract is None:
+            from app.ai.harness.registry import get_harness_registry
+            from app.ai.packs import resolve_pack_contract
+            from app.domains.authoring.plugin import resolve_workspace_authored_pack_contract
+
+            ws_id = getattr(row, "workspace_id", None) or turn.get("workspace_id")
+            pack_id = str(turn.get("pack_id") or sess_ctx.get("pinned_pack_id") or "ai-engineering")
+            authored_pack = resolve_workspace_authored_pack_contract(int(ws_id), pack_id) if ws_id is not None else None
+            pack_contract = get_harness_registry().packs.get_exact(pack_id) or authored_pack or resolve_pack_contract(pack_id)
+        raw_full_tools, fp = ToolsetComposer().pin_session_toolset(sess_ctx, runtime, pack=pack_contract)
+        turn["toolset_fingerprint"] = fp
+        if row is not None and isinstance(getattr(row, "context", None), dict):
+            if row.context.get("toolset_fingerprint") != fp or "toolset_pinned_flags" not in row.context:
+                turn["toolset_pins_to_save"] = (sess_ctx["toolset_pinned_flags"], fp)
+        full_tools = tool_filter(raw_full_tools) if tool_filter is not None else raw_full_tools
+        fit_meta["total_available_tools"] = len(full_tools or [])
+        fit_meta["tools_pruned_reason"] = tool_filter_reason
+        msgs, allow, active_tools, _full_tok = _try(full_tools)
+        probe_msg = [{"role": "user", "content": "x"}]
+        probe_with = messages_tokens_fn(probe_msg, tools=full_tools, provider=provider, model=model)
+        probe_without = messages_tokens_fn(probe_msg, tools=None, provider=provider, model=model)
+        full_tools_tok = max(0, probe_with - probe_without)
         fit_meta["tools_tokens_est"] = full_tools_tok
         fit_meta["headroom_guard_triggered"] = False
         fit_meta["saved_tool_tokens_est"] = 0
-        min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
-        if allow < min_headroom and t_flags.get("include_visual_tools") and not artifact and not proactive_diagram:
-            raw_pruned = get_study_chat_native_tools(**{**t_flags, "include_visual_tools": False})
-            pruned_tools = tool_filter(raw_pruned) if tool_filter is not None else raw_pruned
-            msgs, allow, active_tools, pruned_tok = _try(pruned_tools)
-            no_tool_pruned = messages_tokens_fn(msgs, tools=None, provider=provider, model=model)
-            pruned_tools_tok = max(0, pruned_tok - no_tool_pruned)
-            fit_meta["tools_tokens_est"] = pruned_tools_tok
-            fit_meta["saved_tool_tokens_est"] = max(0, full_tools_tok - pruned_tools_tok)
-            fit_meta["tools_pruned_reason"] = "visual_tools_pruned_for_headroom"
         # Hard headroom floor: never dispatch a reply starved to ~300 output tokens by tool schemas
         safe_floor = min(remaining_budget, candidate.output_tokens, 1024)
         if allow >= safe_floor:

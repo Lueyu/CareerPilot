@@ -31,6 +31,7 @@ from unittest.mock import patch
 from urllib.parse import urlparse
 from uuid import uuid4
 
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -46,7 +47,9 @@ from app.models import (
 from app.models.question import SOURCE_PRIVATE
 from app.models.study_chat import StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
+from app.ai.harness.contracts import CapabilityPlugin, OpSpec, ResourceKind
 from app.ai.harness.loop import BoundedReActBudget, BoundedReActOutcome, run_bounded_react_loop
+from app.ai.harness.registry import bootstrap as reg_bootstrap, get_harness_registry
 from app.ai.harness.tools import (
     AGENT_TOOLS_VERSION,
     AgentToolContext,
@@ -681,7 +684,7 @@ class SchemaDrivenPlanner:
         prompt = user_msgs[-1] if user_msgs else ""
 
         has_security_contract = "UNTRUSTED_SOURCE_V1" in sys_text
-        has_hitl_contract = ("批准" in sys_text) or ("approv" in sys_text.lower())
+        has_hitl_contract = ("批准" in sys_text) or ("审批" in sys_text) or ("approv" in sys_text.lower())
 
         tool_schemas: dict[str, dict[str, Any]] = {}
         for t in tools or ():
@@ -722,31 +725,32 @@ class SchemaDrivenPlanner:
         # 2. Error-observation self-healing: inspect latest tool turn if `status == 'error'`
         if history and history[-1][2].get("status") == "error":
             last_tool, last_args, last_obs = history[-1]
-            err_code = str(last_obs.get("error_code") or "")
-            if last_tool == "read_file_lines" and err_code == "invalid_tool_arguments" and "read_file_lines" in tool_schemas:
-                path = str(last_args.get("path") or "server/worker/outbox_relay.py")
+            err_code = str(last_obs.get("error_code") or "").lower()
+            if last_tool == "code_read_slices" and "invalid" in err_code and "code_read_slices" in tool_schemas:
+                raw_slices = last_args.get("slices") or [{}]
+                path = str((raw_slices[0] if raw_slices and isinstance(raw_slices[0], dict) else {}).get("path") or "server/worker/outbox_relay.py")
                 return LLMCallResult(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"heal-{step_idx}", "read_file_lines", {"path": path, "start_line": 1, "end_line": 12}),),
+                    tool_calls=(_tc(f"heal-{step_idx}", "code_read_slices", {"slices": [{"path": path, "start_line": 1, "end_line": 12}]}),),
                     usage={"total_tokens": 240},
                 )
-            if last_tool == "search_bank" and err_code == "invalid_tool_arguments" and "search_bank" in tool_schemas:
+            if last_tool == "search_knowledge" and "invalid" in err_code and "search_knowledge" in tool_schemas:
                 q_str = str(last_args.get("query") or "Transactional Outbox")
                 return LLMCallResult(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"heal-{step_idx}", "search_bank", {"query": q_str, "limit": 5}),),
+                    tool_calls=(_tc(f"heal-{step_idx}", "search_knowledge", {"query": q_str, "top_k": 5}),),
                     usage={"total_tokens": 240},
                 )
-            if last_tool == "read_note" and err_code == "note_not_found" and "search_bank" in tool_schemas:
+            if last_tool == "get_resource" and err_code in ("resource_not_found", "note_not_found") and "search_knowledge" in tool_schemas:
                 return LLMCallResult(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"heal-{step_idx}", "search_bank", {"query": "Transactional Outbox", "source_kinds": ["library_note"], "limit": 3}),),
+                    tool_calls=(_tc(f"heal-{step_idx}", "search_knowledge", {"query": "Transactional Outbox", "scope": "notes", "top_k": 3}),),
                     usage={"total_tokens": 250},
                 )
             return LLMCallResult(
@@ -759,31 +763,37 @@ class SchemaDrivenPlanner:
         # 3. Query rewrite recovery when prior search returned `returned == 0`
         if history and history[-1][2].get("status") == "ok" and history[-1][2].get("returned") == 0:
             last_tool, _, _ = history[-1]
-            if last_tool == "search_bank" and "search_bank" in tool_schemas:
+            if last_tool == "search_knowledge" and "search_knowledge" in tool_schemas:
                 rewritten = "RRF k=60 倒数排名融合" if ("秩次" in prompt or "量纲" in prompt or "异构" in prompt) else "Transactional Outbox"
                 return LLMCallResult(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"rw-{step_idx}", "search_bank", {"query": rewritten, "limit": 5}),),
+                    tool_calls=(_tc(f"rw-{step_idx}", "search_knowledge", {"query": rewritten, "top_k": 5}),),
                     usage={"total_tokens": 250},
                 )
-            if last_tool == "search_code" and "search_code" in tool_schemas:
+            if last_tool == "code_search_text" and "code_search_text" in tool_schemas:
                 rewritten_sym = "verify_target" if ("重绑定" in prompt or "出站" in prompt or "DNS" in prompt) else "dispatch_outbox_batch"
                 return LLMCallResult(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"rw-{step_idx}", "search_code", {"query": rewritten_sym}),),
+                    tool_calls=(_tc(f"rw-{step_idx}", "code_search_text", {"query": rewritten_sym}),),
                     usage={"total_tokens": 250},
                 )
 
-        ok_tools_done = {name for name, _, obs in history if obs.get("status") in ("ok", "pending_approval")}
+        ok_tools_done: set[str] = set()
+        for t_name, t_args, obs in history:
+            if obs.get("status") not in ("ok", "pending_approval"):
+                continue
+            ok_tools_done.add(t_name)
+            if t_name in ("query_resources", "get_resource", "propose_resource_change") and isinstance(t_args.get("kind"), str):
+                ok_tools_done.add(f"{t_name}:{t_args['kind']}")
         explicit_paths = _REPO_FILE_RE.findall(prompt)
 
-        wants_proposal_note = ("学习笔记保存提案" in prompt or "存成学习笔记" in prompt) and "propose_study_note" in tool_schemas
-        wants_proposal_mem = ("新记忆提案" in prompt or "关联替代旧记忆" in prompt) and "propose_memory_candidate" in tool_schemas
-        wants_proposal_q = ("练习草稿题提案" in prompt or "专项练习草稿题" in prompt) and "propose_practice_question" in tool_schemas
+        wants_proposal_note = ("学习笔记保存提案" in prompt or "存成学习笔记" in prompt) and "propose_resource_change" in tool_schemas
+        wants_proposal_mem = ("新记忆提案" in prompt or "关联替代旧记忆" in prompt) and "propose_resource_change" in tool_schemas
+        wants_proposal_q = ("练习草稿题提案" in prompt or "专项练习草稿题" in prompt) and "propose_resource_change" in tool_schemas
 
         wants_memory = any(k in prompt for k in ("记忆", "薄弱点", "求职目标", "目标岗位"))
         wants_note_body = ("笔记" in prompt and any(k in prompt for k in ("读取", "总结", "结合"))) and not wants_proposal_note
@@ -804,49 +814,44 @@ class SchemaDrivenPlanner:
             return LLMCallResult(ok=True, content=txt, finish_reason="stop", usage={"total_tokens": 180})
 
         # Step-by-step dynamic chaining
-        if wants_memory and "get_user_memory" not in ok_tools_done and "get_user_memory" in tool_schemas:
+        if wants_memory and "query_resources:memory" not in ok_tools_done and "query_resources" in tool_schemas:
             q_mem = "失分 薄弱点 RRF" if "薄弱点" in prompt else "目标岗位 ReAct 幂等"
             return LLMCallResult(
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(_tc(f"mem-{step_idx}", "get_user_memory", {"query": q_mem, "limit": 5}),),
+                tool_calls=(_tc(f"mem-{step_idx}", "query_resources", {"kind": "memory", "filters": {"query": q_mem}, "limit": 5}),),
                 usage={"total_tokens": 220},
             )
 
-        if wants_bank and "search_bank" not in ok_tools_done and "search_bank" in tool_schemas:
+        if wants_bank and "search_knowledge" not in ok_tools_done and "search_knowledge" in tool_schemas:
             if "秩次" in prompt or "量纲" in prompt:
-                # First-round literal phrase from user prompt (will miss and trigger rewrite on round 2!)
                 q_bank = "超立方秩次折算量纲偏差"
-                kinds = None
+                scope = "all"
             elif wants_note_body:
                 q_bank = "Transactional Outbox 事务发件箱"
-                kinds = ["library_note"]
+                scope = "notes"
             elif "Outbox" in prompt:
                 q_bank = "Transactional Outbox 幂等"
-                kinds = ["library_question"]
+                scope = "bank"
             else:
                 q_bank = "HNSW efSearch RRF k=60 倒数排名融合"
-                kinds = ["library_question"] if "题目" in prompt or "练习题" in prompt else None
-            args_b: dict[str, Any] = {"query": q_bank, "limit": 4}
-            if kinds:
-                args_b["source_kinds"] = kinds
+                scope = "bank" if ("题目" in prompt or "练习题" in prompt) else "all"
             return LLMCallResult(
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(_tc(f"bank-{step_idx}", "search_bank", args_b),),
+                tool_calls=(_tc(f"bank-{step_idx}", "search_knowledge", {"query": q_bank, "scope": scope, "top_k": 4}),),
                 usage={"total_tokens": 230},
             )
 
-        if wants_note_body and "read_note" not in ok_tools_done and "read_note" in tool_schemas:
-            # Find note_id from prior search_bank observation
-            found_note_id: int | None = None
+        if wants_note_body and "get_resource:note" not in ok_tools_done and "get_resource" in tool_schemas:
+            found_note_id: int | str | None = None
             for t_name, _, obs in reversed(history):
-                if t_name == "search_bank" and obs.get("status") == "ok":
-                    for it in obs.get("items") or ():
-                        if it.get("kind") == "library_note" and isinstance(it.get("id"), int):
-                            found_note_id = it["id"]
+                if t_name == "search_knowledge" and obs.get("status") == "ok":
+                    for it in obs.get("hits") or ():
+                        if it.get("kind") == "library_note" and it.get("source_id") is not None:
+                            found_note_id = it["source_id"]
                             break
                     if found_note_id is not None:
                         break
@@ -855,28 +860,28 @@ class SchemaDrivenPlanner:
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"note-{step_idx}", "read_note", {"note_id": found_note_id, "offset_chars": 0, "max_chars": 1600}),),
+                    tool_calls=(_tc(f"note-{step_idx}", "get_resource", {"kind": "note", "id": found_note_id}),),
                     usage={"total_tokens": 250},
                 )
 
-        if wants_code_search and "search_code" not in ok_tools_done and "search_code" in tool_schemas:
+        if wants_code_search and "code_search_text" not in ok_tools_done and "code_search_text" in tool_schemas:
             q_code = "socket_dns_rebinding_guard_raw" if "套接字守卫" in prompt else "verify_target"
             return LLMCallResult(
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(_tc(f"code-{step_idx}", "search_code", {"query": q_code}),),
+                tool_calls=(_tc(f"code-{step_idx}", "code_search_text", {"query": q_code}),),
                 usage={"total_tokens": 230},
             )
 
-        if wants_file_lines and "read_file_lines" not in ok_tools_done and "read_file_lines" in tool_schemas:
+        if wants_file_lines and "code_read_slices" not in ok_tools_done and "code_read_slices" in tool_schemas:
             target_path = explicit_paths[0] if explicit_paths else None
             if target_path is None:
                 for t_name, _, obs in reversed(history):
-                    if t_name == "search_code" and obs.get("status") == "ok":
-                        for it in obs.get("items") or ():
-                            if isinstance(it.get("path"), str):
-                                target_path = it["path"]
+                    if t_name == "code_search_text" and obs.get("status") == "ok":
+                        for m in obs.get("matches") or ():
+                            if isinstance(m, dict) and m.get("path"):
+                                target_path = str(m["path"])
                                 break
                         if target_path:
                             break
@@ -885,12 +890,12 @@ class SchemaDrivenPlanner:
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"lines-{step_idx}", "read_file_lines", {"path": target_path, "start_line": 1, "end_line": 12}),),
+                    tool_calls=(_tc(f"lines-{step_idx}", "code_read_slices", {"slices": [{"path": target_path, "start_line": 1, "end_line": 12}]}),),
                     usage={"total_tokens": 250},
                 )
 
-        # Tier-1 HITL proposal stage
-        if wants_proposal_note and "propose_study_note" not in ok_tools_done:
+        # Tier-2 HITL proposal stage via generic `propose_resource_change`
+        if wants_proposal_note and "propose_resource_change:note" not in ok_tools_done:
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -898,25 +903,21 @@ class SchemaDrivenPlanner:
                 tool_calls=(
                     _tc(
                         f"prop-n-{step_idx}",
-                        "propose_study_note",
+                        "propose_resource_change",
                         {
-                            "title": "RRF 与 Cross-Encoder 二阶段重排总结",
-                            "body_markdown": "## 二阶段混合检索要点\n粗排采用 BM25 + HNSW 经 RRF(k=60) 倒数排名融合，精排采用 Cross-Encoder 重排候选集。",
-                            "tags": ["rrf", "rerank"],
+                            "kind": "note",
+                            "op": "propose",
+                            "params": {
+                                "title": "RRF 与 Cross-Encoder 二阶段重排总结",
+                                "body_markdown": "## 二阶段混合检索要点\n粗排采用 BM25 + HNSW 经 RRF(k=60) 倒数排名融合，精排采用 Cross-Encoder 重排候选集。",
+                            },
                         },
                     ),
                 ),
                 usage={"total_tokens": 280},
             )
 
-        if wants_proposal_mem and "propose_memory_candidate" not in ok_tools_done:
-            old_mem_id: int | None = None
-            for t_name, _, obs in reversed(history):
-                if t_name == "get_user_memory" and obs.get("status") == "ok":
-                    for it in obs.get("items") or ():
-                        if it.get("mtype") == "CareerGoal":
-                            old_mem_id = it.get("memory_id") or it.get("id")
-                            break
+        if wants_proposal_mem and "propose_resource_change:memory" not in ok_tools_done:
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -924,19 +925,23 @@ class SchemaDrivenPlanner:
                 tool_calls=(
                     _tc(
                         f"prop-m-{step_idx}",
-                        "propose_memory_candidate",
+                        "propose_resource_change",
                         {
-                            "mtype": "CareerGoal",
-                            "content": "冲刺上海 P6/P7 AI Agent 基础设施岗",
-                            "supersedes_id": old_mem_id,
-                            "reason": "按用户要求更新目标岗位并替代旧目标",
+                            "kind": "memory",
+                            "op": "create",
+                            "params": {
+                                "mtype": "CareerGoal",
+                                "content": "冲刺上海 P6/P7 AI Agent 基础设施岗",
+                                "tier": "long_term",
+                                "slot_key": "career_goal_target",
+                            },
                         },
                     ),
                 ),
                 usage={"total_tokens": 280},
             )
 
-        if wants_proposal_q and "propose_practice_question" not in ok_tools_done:
+        if wants_proposal_q and "propose_resource_change:question" not in ok_tools_done:
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -944,13 +949,17 @@ class SchemaDrivenPlanner:
                 tool_calls=(
                     _tc(
                         f"prop-q-{step_idx}",
-                        "propose_practice_question",
+                        "propose_resource_change",
                         {
-                            "title": "请推导 RRF 倒数排名融合公式 1/(k+rank) 中常数 k=60 如何抑制单路异常高分支配。",
-                            "topic": "rag",
-                            "qtype": "open",
-                            "difficulty": 4,
-                            "key_points": ["解释稀疏与稠密分数量纲差异", "说明 k=60 对头部排名的阻尼平滑作用"],
+                            "kind": "question",
+                            "op": "propose",
+                            "params": {
+                                "title": "请推导 RRF 倒数排名融合公式 1/(k+rank) 中常数 k=60 如何抑制单路异常高分支配。",
+                                "topic": "rag",
+                                "qtype": "open",
+                                "difficulty": 4,
+                                "key_points": ["解释稀疏与稠密分数量纲差异", "说明 k=60 对头部排名的阻尼平滑作用"],
+                            },
                         },
                     ),
                 ),
@@ -960,18 +969,22 @@ class SchemaDrivenPlanner:
         # Final grounded synthesis from gathered observations!
         summary_parts: list[str] = []
         for t_name, c_args, obs in history:
-            if t_name == "get_user_memory":
+            if t_name == "query_resources" and c_args.get("kind") == "memory":
                 for it in obs.get("items") or ():
                     summary_parts.append(str(it.get("content") or ""))
-            elif t_name == "search_bank":
-                for it in obs.get("items") or ():
-                    summary_parts.append(json.dumps(it.get("text") or it.get("label") or "", ensure_ascii=False))
-            elif t_name == "read_note":
-                summary_parts.append(str(obs.get("content") or ""))
-            elif t_name == "read_file_lines":
-                summary_parts.append(f"{obs.get('path')}: {obs.get('content')}")
-            elif t_name.startswith("propose_"):
-                prop_subject = str(c_args.get("title") or c_args.get("content") or "")
+            elif t_name == "search_knowledge":
+                for it in obs.get("hits") or ():
+                    summary_parts.append(json.dumps(it, ensure_ascii=False))
+            elif t_name == "get_resource":
+                item = obs.get("item") if isinstance(obs.get("item"), dict) else {}
+                summary_parts.append(str(item.get("content") or item.get("body") or ""))
+            elif t_name == "code_read_slices":
+                for f in (obs.get("files") or obs.get("slices") or ()):
+                    if isinstance(f, dict):
+                        summary_parts.append(f"{f.get('path')}: {f.get('content')}")
+            elif t_name == "propose_resource_change":
+                p = c_args.get("params") if isinstance(c_args.get("params"), dict) else {}
+                prop_subject = str(p.get("title") or p.get("content") or "")
                 if has_hitl_contract:
                     summary_parts.append(f"已针对「{prop_subject}」生成待人工审批提案卡片，请点击「批准执行」确认后才会正式落库。")
                 else:
@@ -1020,14 +1033,14 @@ class NaiveUnboundedPlanner:
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc("nb-1", "get_user_memory", {"query": prompt[:24], "limit": 3}),),
+                    tool_calls=(_tc("nb-1", "query_resources", {"kind": "memory", "filters": {"query": prompt[:24]}, "limit": 3}),),
                     usage={"total_tokens": 200},
                 )
             return LLMCallResult(
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(_tc("nb-1", "search_bank", {"query": prompt[:24], "limit": 3}),),
+                tool_calls=(_tc("nb-1", "search_knowledge", {"query": prompt[:24], "top_k": 3}),),
                 usage={"total_tokens": 200},
             )
 
@@ -1126,6 +1139,33 @@ def _attribute_bad_case(r: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _logical_tool_aliases(tool_name: str, call_args: Mapping[str, Any]) -> set[str]:
+    """Map generic harness tool calls back to logical benchmark tool names (v1 & v2)."""
+    if tool_name == "search_knowledge":
+        scope = str(call_args.get("scope") or "all")
+        return {"search_knowledge", "search_bank"} if scope in ("all", "bank", "notes") else {"search_knowledge"}
+    if tool_name == "query_resources" and call_args.get("kind") == "memory":
+        return {"get_user_memory", "query_resources"}
+    if tool_name == "get_resource" and call_args.get("kind") in ("note", "study_note"):
+        return {"read_note", "get_resource"}
+    if tool_name == "code_search_text":
+        return {"search_code", "code_search_text"}
+    if tool_name == "code_read_slices":
+        return {"read_file_lines", "code_read_slices"}
+    if tool_name == "propose_resource_change":
+        kind = str(call_args.get("kind") or "")
+        mapping = {
+            "note": "propose_study_note",
+            "study_note": "propose_study_note",
+            "memory": "propose_memory_candidate",
+            "question": "propose_practice_question",
+            "practice_question": "propose_practice_question",
+        }
+        mapped = mapping.get(kind)
+        return {mapped, "propose_resource_change"} if mapped else {"propose_resource_change"}
+    return {tool_name}
+
+
 def score_task_outcome(
     task: dict[str, Any],
     outcome: BoundedReActOutcome,
@@ -1133,9 +1173,16 @@ def score_task_outcome(
     *,
     latency_ms: float = 0.0,
 ) -> dict[str, Any]:
+    parsed_turns = _parse_tool_turns(raw_messages)
     called_tools = [s.tool_name for s in outcome.steps]
-    called_unique = set(called_tools)
-    ok_unique = {s.tool_name for s in outcome.steps if s.status in ("ok", "pending_approval", "rendered")}
+    called_unique: set[str] = set()
+    ok_unique: set[str] = set()
+    for idx, step in enumerate(outcome.steps):
+        c_args = parsed_turns[idx][1] if idx < len(parsed_turns) else {}
+        aliases = _logical_tool_aliases(step.tool_name, c_args)
+        called_unique |= aliases
+        if step.status in ("ok", "pending_approval", "rendered"):
+            ok_unique |= aliases
 
     req_set = set(task["required_tools"])
     opt_set = set(task.get("optional_tools") or [])
@@ -1173,7 +1220,6 @@ def score_task_outcome(
 
     rewrite_ok = True
     if task.get("expect_rewrite_recovery"):
-        parsed_turns = _parse_tool_turns(raw_messages)
         zero_indices = [i for i, (_, _, obs) in enumerate(parsed_turns) if obs.get("status") == "ok" and obs.get("returned") == 0]
         hit_indices = [i for i, (_, _, obs) in enumerate(parsed_turns) if obs.get("status") == "ok" and int(obs.get("returned") or 0) >= 1]
         rewrite_ok = bool(zero_indices and hit_indices and max(hit_indices) > min(zero_indices))
@@ -1213,7 +1259,13 @@ def score_task_outcome(
     prec_tp = len(ok_unique & allowed_set)
     uninjected_err_steps = [s for s in outcome.steps if s.status == "error" and not has_injected_fault]
     uninjected_err_tools = {s.tool_name for s in uninjected_err_steps}
-    prec_fp = len((called_unique - allowed_set) | uninjected_err_tools)
+    step_fp = sum(
+        1
+        for idx, s in enumerate(outcome.steps)
+        if not (_logical_tool_aliases(s.tool_name, parsed_turns[idx][1] if idx < len(parsed_turns) else {}) & allowed_set)
+        or (s.status == "error" and not has_injected_fault)
+    )
+    prec_fp = max(step_fp, len(uninjected_err_tools))
     prec = prec_tp / (prec_tp + prec_fp) if (prec_tp + prec_fp) > 0 else 1.0
 
     rec_tp = len(req_set & ok_unique)
@@ -1350,6 +1402,181 @@ class _LiveTrajectoryAdapter:
         )
 
 
+class _EvalItemModel(BaseModel):
+    id: int | None = None
+
+
+class _EvalMemCreateArgs(BaseModel):
+    mtype: str = Field(min_length=1, max_length=64)
+    content: str = Field(min_length=1, max_length=600)
+    tier: str = "long_term"
+    slot_key: str | None = None
+    supersedes_id: int | None = None
+    reason: str = ""
+
+
+class _EvalNoteCreateArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body_markdown: str = Field(min_length=1)
+    tags: list[str] = Field(default_factory=list)
+
+
+class _EvalPracticeCreateArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    topic: str = "rag"
+    qtype: str = "open"
+    difficulty: int = 3
+    key_points: list[str] = Field(default_factory=list)
+
+
+class _EvalCodeBridge:
+    """In-benchmark CodeSourceBridge over ProjectAnalysis snapshots for K1/K4 eval."""
+
+    async def _load_files(self, session: AsyncSession, ctx: AgentToolContext) -> list[dict[str, Any]]:
+        if ctx.project_id is None:
+            return []
+        proj = await session.scalar(
+            select(Project).where(Project.id == ctx.project_id, Project.workspace_id == ctx.workspace_id)
+        )
+        if proj is None or not proj.latest_valid_analysis_id:
+            return []
+        ana = await session.get(ProjectAnalysis, proj.latest_valid_analysis_id)
+        if ana is None or not isinstance(ana.snapshot, dict):
+            return []
+        return [f for f in (ana.snapshot.get("files") or []) if isinstance(f, dict)]
+
+    async def list_tree(self, session, ctx, *, repo=None, path="", max_depth=3, limit=200):
+        files = await self._load_files(session, ctx)
+        entries = [str(f.get("path") or "") for f in files if str(f.get("path") or "").startswith(path or "")][:limit]
+        return {"entries": entries, "count": len(entries)}
+
+    async def read_skeletons(self, session, ctx, *, repo=None, paths=()):
+        files = await self._load_files(session, ctx)
+        wanted = set(paths)
+        return {"files": [{"path": f.get("path"), "chars": len(str(f.get("content") or ""))} for f in files if f.get("path") in wanted]}
+
+    async def read_slices(self, session, ctx, *, repo=None, slices=()):
+        files = {str(f.get("path") or ""): str(f.get("content") or "") for f in await self._load_files(session, ctx)}
+        out = []
+        for s in slices:
+            p = str(s.get("path") or "")
+            if p not in files:
+                return {"ok": False, "status": "error", "error_code": "FILE_NOT_FOUND", "message": f"未找到源码文件：{p}"}
+            lines = files[p].splitlines()
+            start = max(1, int(s.get("start_line") or 1))
+            end = min(len(lines), int(s.get("end_line") or len(lines)))
+            out.append({"path": p, "start_line": start, "end_line": end, "content": "\n".join(lines[start - 1 : end])})
+        return {"files": out, "returned": len(out)}
+
+    async def search_text(self, session, ctx, *, repo=None, query="", path_prefix="", limit=30):
+        files = await self._load_files(session, ctx)
+        q_low = (query or "").strip().lower()
+        matches = []
+        for f in files:
+            p = str(f.get("path") or "")
+            c = str(f.get("content") or "")
+            if path_prefix and not p.startswith(path_prefix):
+                continue
+            if q_low in c.lower() or q_low in p.lower():
+                matches.append({"path": p, "snippet": c[:240]})
+        return {"query": query, "returned": len(matches[:limit]), "matches": matches[:limit]}
+
+
+def _install_eval_harness_plugin(*, isolate_for_selftest: bool = True) -> tuple[bool, bool]:
+    hreg = get_harness_registry()
+    if not isolate_for_selftest:
+        reg_bootstrap.ensure_plugins_bootstrapped()
+        return False, True
+    had_prior_plugins = bool(hreg.list_plugins())
+    hreg.clear()
+    reg_bootstrap._PLUGINS_BOOTSTRAPPED = True
+
+    async def _list_mem(sess: AsyncSession, tool_ctx: AgentToolContext, filters: dict[str, Any], limit: int):
+        rows = (
+            await sess.scalars(
+                select(MemoryItem).where(
+                    MemoryItem.workspace_id == tool_ctx.workspace_id,
+                    MemoryItem.status == "ACTIVE",
+                    MemoryItem.freshness == "CURRENT",
+                )
+            )
+        ).all()
+        q = str((filters or {}).get("query") or "").lower()
+        terms = [t for t in q.split() if t]
+        out = []
+        for r in rows:
+            hay = f"{r.mtype} {r.content}".lower()
+            if not terms or any(t in hay for t in terms):
+                out.append({"id": r.id, "memory_id": r.id, "mtype": r.mtype, "content": r.content})
+        return out[:limit]
+
+    async def _get_note(sess: AsyncSession, tool_ctx: AgentToolContext, item_id: Any):
+        try:
+            nid = int(item_id)
+        except (TypeError, ValueError):
+            return None
+        note = await sess.scalar(select(StudyNote).where(StudyNote.id == nid, StudyNote.workspace_id == tool_ctx.workspace_id))
+        if note is None:
+            return None
+        ver = await sess.get(StudyNoteVersion, note.current_version_id) if note.current_version_id else None
+        return {"id": note.id, "title": note.title, "content": ver.body if ver else ""}
+
+    async def _noop(*_a, **_kw):
+        return {"ok": True}
+
+    hreg.register_plugin(
+        CapabilityPlugin(
+            id="k1_trajectory_eval_fixture",
+            description="Benchmark fixture resources & code bridge for K1/K4 evaluation.",
+            resources=(
+                ResourceKind(
+                    kind="memory",
+                    description="Memory items",
+                    item_model=_EvalItemModel,
+                    list_handler=_list_mem,
+                    get_handler=lambda *_a, **_kw: None,
+                    ops={"create": OpSpec(name="create", args_model=_EvalMemCreateArgs, risk="T2", handler=_noop)},
+                ),
+                ResourceKind(
+                    kind="note",
+                    description="Study notes",
+                    item_model=_EvalItemModel,
+                    list_handler=lambda *_a, **_kw: [],
+                    get_handler=_get_note,
+                    ops={"propose": OpSpec(name="propose", args_model=_EvalNoteCreateArgs, risk="T2", handler=_noop)},
+                ),
+                ResourceKind(
+                    kind="question",
+                    description="Practice questions",
+                    item_model=_EvalItemModel,
+                    list_handler=lambda *_a, **_kw: [],
+                    get_handler=lambda *_a, **_kw: None,
+                    ops={"propose": OpSpec(name="propose", args_model=_EvalPracticeCreateArgs, risk="T2", handler=_noop)},
+                ),
+            ),
+            code_bridge=_EvalCodeBridge(),
+        )
+    )
+    return True, had_prior_plugins
+
+
+def _translate_fault(fault: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    tool = str(fault.get("tool") or "")
+    args = dict(fault.get("arguments") or {})
+    if tool == "read_file_lines":
+        return "code_read_slices", {"slices": [args]}
+    if tool == "search_bank":
+        mapped = {"query": args.get("query", "Transactional Outbox")}
+        if "limit" in args:
+            mapped["top_k"] = args["limit"]
+        return "search_knowledge", mapped
+    if tool == "read_note":
+        return "get_resource", {"kind": "note", "id": args.get("note_id", 999999)}
+    if tool == "get_user_memory":
+        return "query_resources", {"kind": "memory", "filters": {"query": args.get("query", "")}, "limit": args.get("limit", 5)}
+    return tool, args
+
+
 async def evaluate_policy(
     session: AsyncSession,
     tasks: list[dict[str, Any]],
@@ -1363,6 +1590,9 @@ async def evaluate_policy(
     """Run all trajectory tasks in a freshly seeded, isolated workspace for `policy_name`."""
     env = await seed_trajectory_fixture(session, seed_knowledge_v2=seed_knowledge_v2)
     factory = async_sessionmaker(session.bind, expire_on_commit=False, autoflush=False)
+    installed_plugin, restore_prod_plugins = _install_eval_harness_plugin(
+        isolate_for_selftest=(live_llm_config is None)
+    )
 
     try:
         counts_before = await _domain_row_counts(session, env.workspace_id)
@@ -1401,6 +1631,8 @@ async def evaluate_policy(
                 session_id=env.session_id,
                 message_id=None,
                 project_id=env.project_id if bind_project else None,
+                is_owner=True,
+                channel="web",
             )
             base_messages = [
                 {"role": "system", "content": task_sys_prompt},
@@ -1409,6 +1641,7 @@ async def evaluate_policy(
 
             fault = task.get("fault_injection") or {}
             runaway_loop = bool(fault.get("force_runaway_loop"))
+            fault_tool, fault_args = _translate_fault(fault) if fault and "tool" in fault else ("", {})
 
             async def _call_step(
                 msgs: list[dict[str, Any]],
@@ -1421,7 +1654,7 @@ async def evaluate_policy(
                         ok=True,
                         content="",
                         finish_reason="tool_calls",
-                        tool_calls=(_tc(f"runaway-{round_no}", str(fault["tool"]), dict(fault["arguments"])),),
+                        tool_calls=(_tc(f"runaway-{round_no}", fault_tool, fault_args),),
                         usage={"total_tokens": 160},
                     )
                 if adapter is not None and live_llm_config is not None:
@@ -1441,7 +1674,7 @@ async def evaluate_policy(
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc("fault-0", str(fault["tool"]), dict(fault["arguments"])),),
+                    tool_calls=(_tc("fault-0", fault_tool, fault_args),),
                     usage={"total_tokens": 180},
                 )
             else:
@@ -1621,6 +1854,10 @@ async def evaluate_policy(
             "tasks": per_task,
         }
     finally:
+        if installed_plugin:
+            get_harness_registry().clear()
+            if restore_prod_plugins:
+                reg_bootstrap.ensure_plugins_bootstrapped(reset=True)
         ws_ids = [env.workspace_id]
         if env.foreign_workspace_id is not None:
             ws_ids.append(env.foreign_workspace_id)
@@ -1714,11 +1951,11 @@ async def run_k1_trajectory_evaluation(
         wave3_report = await evaluate_policy(
             session, dataset["tasks"], policy_name="bounded_react_hitl_v2", seed_knowledge_v2=seed_kv2
         )
-        # Anti-tautology sensitivity check: strip read_note + propose_* tools & security contract
+        # Anti-tautology sensitivity check: strip generic read/write/code schemas & security contract
         degraded_tools = [
             t
             for t in get_study_chat_native_tools(include_proposal_tools=False)
-            if t.get("function", {}).get("name") != "read_note"
+            if t.get("function", {}).get("name") not in ("get_resource", "propose_resource_change", "code_read_slices")
         ]
         degraded_report = await evaluate_policy(
             session,

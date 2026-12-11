@@ -100,7 +100,7 @@ async function withMockBrowser(fetchImpl, fn) {
   }
 }
 
-test("All-Industry 4-Step Onboarding selects Finance Consulting, custom direction, and generates starter pack via LLM", async () => {
+test("OnboardingWizard presents 2 supported industries, selects Management Consulting, and generates starter pack via LLM", async () => {
   const savedPayloads = [];
   const statePayload = {
     onboarding: {
@@ -194,9 +194,18 @@ test("All-Industry 4-Step Onboarding selects Finance Consulting, custom directio
       const cta1 = tree.root.findAllByType("button").find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
       act(() => cta1.props.onClick());
 
-      // Select Finance & Consulting card (`cp-industry-finance_consulting`)
-      const finCard = tree.root.findByProps({ "data-testid": "cp-industry-finance_consulting" });
-      act(() => finCard.props.onClick());
+      // Only 2 supported industry cards are presented (`tech_ai` & `management_consulting`)
+      const industryCards = tree.root
+        .findAllByType("button")
+        .filter((b) => String(b.props["data-testid"] || "").startsWith("cp-industry-"));
+      assert.deepEqual(
+        industryCards.map((c) => c.props["data-testid"]),
+        ["cp-industry-tech_ai", "cp-industry-management_consulting"],
+      );
+
+      // Select Management Consulting card (`cp-industry-management_consulting`)
+      const mcCard = tree.root.findByProps({ "data-testid": "cp-industry-management_consulting" });
+      act(() => mcCard.props.onClick());
 
       // Add a custom learning direction
       const customInput = tree.root.findByProps({ "aria-label": "添加自定义学习方向" });
@@ -209,7 +218,7 @@ test("All-Industry 4-Step Onboarding selects Finance Consulting, custom directio
         await cta2.props.onClick();
       });
       assert.equal(savedPayloads.length, 1);
-      assert.equal(savedPayloads[0].industry_key, "finance_consulting");
+      assert.equal(savedPayloads[0].industry_key, "management_consulting");
       assert.equal(savedPayloads[0].target_role, "管理咨询顾问");
       assert.ok(savedPayloads[0].focus_domains.includes("并购协同效应测算"));
 
@@ -286,6 +295,91 @@ test("case_proposal format renders structured 3-section studio and composes answ
       assert.match(renderedText, /案例背景与已知条件/);
       assert.match(renderedText, /MECE 商业拆解/);
       assert.match(renderedText, /问题-原因-对策/);
+      act(() => tree.unmount());
+    },
+  );
+});
+
+test("OnboardingWizard normalizes legacy finance_consulting industry_key cleanly to management_consulting", async () => {
+  const savedPayloads = [];
+  const statePayload = {
+    onboarding: {
+      version: 2,
+      wizard_completed_at: null,
+      wizard_skipped_at: null,
+      tour_completed_at: null,
+      tour_skipped_at: null,
+      checklist_dismissed: false,
+      focus_domains: ["MECE 商业案例拆解"],
+      should_show_wizard: true,
+      should_show_tour: false,
+      show_checklist: true,
+    },
+    workspace: {
+      id: 43,
+      slug: "u-legacy-fin",
+      name: "Legacy Fin Workspace",
+      industry_key: "finance_consulting",
+      default_practical_format: "case_proposal",
+      show_repo_connector: false,
+      target_role: "管理咨询顾问",
+      target_level: "senior_3_5",
+      is_demo: false,
+      has_existing_profile: false,
+    },
+    llm: {
+      configured: true,
+      source: "byok",
+      provider: "deepseek",
+      base_url: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      preset_id: "deepseek",
+      presets: [],
+    },
+    checklist: {
+      role_configured: true,
+      model_ready: true,
+      first_practice_done: false,
+      material_or_competency_checked: false,
+      completed_count: 2,
+      total_count: 4,
+    },
+  };
+
+  await withMockBrowser(
+    async (url, init = {}) => {
+      const path = String(url);
+      if (path.endsWith("/onboarding/state") && (init.method || "GET") === "GET") {
+        return Response.json(statePayload);
+      }
+      if (path.endsWith("/onboarding/state") && init.method === "PATCH") {
+        const body = JSON.parse(init.body);
+        if (body.action === "save_profile") savedPayloads.push(body);
+        return Response.json(statePayload);
+      }
+      return Response.json({});
+    },
+    async () => {
+      let tree;
+      act(() => {
+        tree = create(
+          h(MemoryRouter, { initialEntries: ["/onboarding"] }, h(OnboardingProvider, null, h(OnboardingWizard))),
+        );
+      });
+      await flush();
+
+      const cta1 = tree.root.findAllByType("button").find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
+      act(() => cta1.props.onClick());
+
+      const mcCard = tree.root.findByProps({ "data-testid": "cp-industry-management_consulting" });
+      assert.equal(mcCard.props["aria-checked"], true);
+
+      const cta2 = tree.root.findAllByType("button").find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
+      await act(async () => {
+        await cta2.props.onClick();
+      });
+      assert.equal(savedPayloads.length, 1);
+      assert.equal(savedPayloads[0].industry_key, "management_consulting");
       act(() => tree.unmount());
     },
   );

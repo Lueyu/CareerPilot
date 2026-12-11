@@ -1,16 +1,27 @@
-"""编码题沙箱执行与评测辅助层（R2）。"""
+"""编码题沙箱契约与 fail-closed 评测适配层（服务端不运行 Docker，统一委派配对设备执行）。"""
 from __future__ import annotations
 
-from typing import Any, Literal
+import inspect
+from typing import Any, Awaitable, Callable, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domains.assessment.exams.schemas import answer_format
-from app.platform.sandbox import (
-    CodeTestCase,
-    DockerWarmPool,
-    SandboxConfig,
-    SandboxExecRequest,
-    get_warm_pool,
-)
+
+
+class CodeTestCase(BaseModel):
+    """单个编程题 / 代码片段测试用例。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(default="case", min_length=1, max_length=120)
+    input_code: str = Field(default="", max_length=8_000)
+    stdin: str = Field(default="", max_length=8_000)
+    expected_stdout: str | None = Field(default=None, max_length=8_000)
+    assert_expr: str | None = Field(default=None, max_length=4_000)
+
+
+SandboxExecutor = Callable[[dict[str, Any]], Awaitable[Any] | Any]
 
 
 def _coerce_test_cases(raw_cases: Any) -> list[CodeTestCase]:
@@ -53,6 +64,19 @@ def extract_question_test_cases(eq: Any) -> list[CodeTestCase]:
     return _coerce_test_cases(raw_cases)
 
 
+def _field(obj: Any, key: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+async def _invoke_executor(executor: SandboxExecutor, payload: dict[str, Any]) -> Any:
+    out = executor(payload)
+    if inspect.isawaitable(out):
+        return await out
+    return out
+
+
 async def run_code_for_question(
     eq: Any,
     *,
@@ -61,31 +85,11 @@ async def run_code_for_question(
     stdin: str | None = None,
     test_cases: list[CodeTestCase] | None = None,
     timeout_seconds: float | None = None,
-    pool: DockerWarmPool | None = None,
-    config: SandboxConfig | None = None,
+    executor: SandboxExecutor | None = None,
 ) -> dict[str, Any]:
-    """为考试编码题在受控 Docker 沙箱中运行代码与测试用例。"""
+    """为考试编码题验证代码；服务端永不直接跑 Docker，未注入设备执行器时 fail-closed 返回 unavailable。"""
     if not is_coding_question(eq):
         raise ValueError("Question is not a coding question")
-
-    cfg = config or SandboxConfig.from_settings()
-    if pool is None and not cfg.enabled:
-        return {
-            "ok": False,
-            "status": "unavailable",
-            "sandbox_status": "unavailable",
-            "has_test_cases": False,
-            "exit_code": None,
-            "stdout": "",
-            "stderr": "Sandbox execution is disabled",
-            "duration_ms": 0.0,
-            "acquire_ms": 0.0,
-            "exec_mode": "cold",
-            "cleaned_up": True,
-            "passed_count": 0,
-            "total_count": 0,
-            "test_results": [],
-        }
 
     stored_cases = extract_question_test_cases(eq)
     if test_cases:
@@ -97,39 +101,60 @@ async def run_code_for_question(
     else:
         effective_cases = []
 
-    req = SandboxExecRequest(
-        purpose="coding_question",
-        language=language,
-        code=code,
-        test_cases=effective_cases,
-        timeout_seconds=timeout_seconds,
-        stdin=stdin,
-    )
-    active_pool = pool or get_warm_pool(cfg)
-    result = await active_pool.execute_warm(req)
+    if executor is None:
+        return {
+            "ok": False,
+            "status": "unavailable",
+            "sandbox_status": "unavailable",
+            "error_code": "DEVICE_REQUIRED",
+            "device_required": True,
+            "server_exec": False,
+            "has_test_cases": bool(effective_cases),
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "Server-side Docker sandbox is disabled; dispatch execution to a paired device.",
+            "duration_ms": 0.0,
+            "acquire_ms": 0.0,
+            "exec_mode": "device",
+            "cleaned_up": True,
+            "passed_count": 0,
+            "total_count": len(effective_cases),
+            "test_results": [],
+        }
 
-    if result.status == "unavailable":
+    req_payload = {
+        "purpose": "coding_question",
+        "language": language,
+        "code": code,
+        "test_cases": [tc.model_dump() for tc in effective_cases],
+        "timeout_seconds": timeout_seconds,
+        "stdin": stdin,
+        "network": False,
+    }
+    result = await _invoke_executor(executor, req_payload)
+    raw_status = str(_field(result, "status", "unavailable") or "unavailable")
+    if raw_status == "unavailable":
         status = "unavailable"
-    elif not effective_cases and result.status == "passed":
+    elif not effective_cases and raw_status == "passed":
         status = "no_test_cases"
     else:
-        status = result.status
+        status = raw_status
 
     return {
-        "ok": result.ok,
+        "ok": bool(_field(result, "ok", False)),
         "status": status,
-        "sandbox_status": result.status,
+        "sandbox_status": raw_status,
         "has_test_cases": bool(effective_cases),
-        "exit_code": result.exit_code,
-        "stdout": result.stdout,
-        "stderr": result.stderr,
-        "duration_ms": result.duration_ms,
-        "acquire_ms": result.acquire_ms,
-        "exec_mode": result.exec_mode,
-        "cleaned_up": result.cleaned_up,
-        "passed_count": result.passed_count,
-        "total_count": result.total_count,
-        "test_results": result.test_results,
+        "exit_code": _field(result, "exit_code"),
+        "stdout": str(_field(result, "stdout", "") or ""),
+        "stderr": str(_field(result, "stderr", "") or ""),
+        "duration_ms": float(_field(result, "duration_ms", 0.0) or 0.0),
+        "acquire_ms": float(_field(result, "acquire_ms", 0.0) or 0.0),
+        "exec_mode": str(_field(result, "exec_mode", "device") or "device"),
+        "cleaned_up": bool(_field(result, "cleaned_up", True)),
+        "passed_count": int(_field(result, "passed_count", 0) or 0),
+        "total_count": int(_field(result, "total_count", len(effective_cases)) or 0),
+        "test_results": list(_field(result, "test_results", []) or []),
     }
 
 
@@ -138,39 +163,46 @@ async def run_code_for_claim(
     *,
     code: str,
     timeout_seconds: float | None = None,
-    pool: DockerWarmPool | None = None,
-    config: SandboxConfig | None = None,
+    executor: SandboxExecutor | None = None,
 ) -> dict[str, Any] | None:
-    """为测评 Worker 异步判分生成只读沙箱执行证据；无测试用例或 Docker 不可达时返回 None（fail-open）。"""
+    """为测评 Worker 异步判分生成只读沙箱执行证据；未配置设备执行器时返回 None（fail-open 回退 Rubric 评分）。"""
     cases = _coerce_test_cases(claim_payload.get("test_cases") or [])
-    if not cases:
-        return None
-    cfg = config or SandboxConfig.from_settings()
-    if pool is None and not cfg.enabled:
+    if not cases or executor is None:
         return None
 
-    req = SandboxExecRequest(
-        purpose="coding_question",
-        language="python",
-        code=code,
-        test_cases=cases,
-        timeout_seconds=timeout_seconds,
-    )
-    active_pool = pool or get_warm_pool(cfg)
-    result = await active_pool.execute_warm(req)
-    if result.status == "unavailable":
+    req_payload = {
+        "purpose": "coding_question",
+        "language": "python",
+        "code": code,
+        "test_cases": [tc.model_dump() for tc in cases],
+        "timeout_seconds": timeout_seconds,
+        "network": False,
+    }
+    result = await _invoke_executor(executor, req_payload)
+    raw_status = str(_field(result, "status", "unavailable") or "unavailable")
+    if raw_status == "unavailable":
         return None
 
     return {
-        "ok": result.ok,
-        "status": result.status,
-        "passed_count": result.passed_count,
-        "total_count": result.total_count,
-        "duration_ms": result.duration_ms,
-        "acquire_ms": result.acquire_ms,
-        "exec_mode": result.exec_mode,
-        "exit_code": result.exit_code,
-        "cleaned_up": result.cleaned_up,
-        "test_results": result.test_results,
-        "stderr_excerpt": (result.stderr or "")[:500],
+        "ok": bool(_field(result, "ok", False)),
+        "status": raw_status,
+        "passed_count": int(_field(result, "passed_count", 0) or 0),
+        "total_count": int(_field(result, "total_count", len(cases)) or 0),
+        "duration_ms": float(_field(result, "duration_ms", 0.0) or 0.0),
+        "acquire_ms": float(_field(result, "acquire_ms", 0.0) or 0.0),
+        "exec_mode": str(_field(result, "exec_mode", "device") or "device"),
+        "exit_code": _field(result, "exit_code"),
+        "cleaned_up": bool(_field(result, "cleaned_up", True)),
+        "test_results": list(_field(result, "test_results", []) or []),
+        "stderr_excerpt": str(_field(result, "stderr", "") or "")[:500],
     }
+
+
+__all__ = [
+    "CodeTestCase",
+    "SandboxExecutor",
+    "extract_question_test_cases",
+    "is_coding_question",
+    "run_code_for_claim",
+    "run_code_for_question",
+]

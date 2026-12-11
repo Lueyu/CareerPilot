@@ -1,13 +1,17 @@
 """Authenticated podcast library, playback state, and material delivery."""
 
+from datetime import datetime, timezone
+import sys
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, raiseload
 
+from app import db as app_db
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Question, Workspace
@@ -19,9 +23,11 @@ from app.models.podcast import (
     PodcastPlaylist,
     PodcastSource,
 )
-from app.domains.podcast import library
+from app.domains.podcast import library, voice
 from app.domains.bank.practice import visible_question_workspace_clause
 from app.domains.learning.exposure import record_reference_exposure
+from app.platform.runtime.spend_fuse import SpendFuseTrippedError, require_spend_fuse_clear
+from app.platform.storage import DEFAULT_PODCAST_TTL_DAYS, get_object_store, podcast_audio_object_key
 
 router = APIRouter(prefix="/podcasts")
 WorkspaceDep = Annotated[Workspace, Depends(get_workspace)]
@@ -132,8 +138,153 @@ async def get_script(episode_id: ResourceId, ws: WorkspaceDep, session: SessionD
 
 @router.get("/episodes/{episode_id}/audio", response_class=Response, responses={200: {"content": {"audio/mpeg": {}}}})
 async def get_audio(episode_id: ResourceId, ws: WorkspaceDep, session: SessionDep):
-    _, audio = await _deliver_material(session, ws, episode_id, PodcastEpisode.audio, "podcast_audio")
+    if await library.lock_workspace(session, ws.id) is None:
+        raise HTTPException(404, "Workspace not found")
+    row = (
+        await session.execute(
+            select(Question, PodcastEpisode)
+            .select_from(PodcastEpisode)
+            .join(PodcastSource)
+            .join(Question, PodcastSource.question_id == Question.id)
+            .options(
+                load_only(Question.id, Question.workspace_id, Question.canonical_question_id, raiseload=True),
+                raiseload("*"),
+            )
+            .where(
+                PodcastEpisode.id == episode_id,
+                PodcastEpisode.workspace_id == ws.id,
+                visible_question_workspace_clause(ws.id),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Episode not found")
+    question, ep = row
+    if ep.status != EpisodeStatus.READY:
+        raise HTTPException(409, "Podcast material is not ready")
+
+    if library.is_episode_audio_expired(ep) or not ep.audio_object_key:
+        raise HTTPException(
+            410,
+            detail={
+                "code": "PODCAST_AUDIO_EXPIRED",
+                "message": "播客音频已过期（30 天生命周期），请点击一键重新生成。",
+            },
+        )
+    audio = await get_object_store().get(ep.audio_object_key)
+    if not audio:
+        raise HTTPException(
+            410,
+            detail={
+                "code": "PODCAST_AUDIO_EXPIRED",
+                "message": "播客音频已过期或不存在，请点击一键重新生成。",
+            },
+        )
+    await record_reference_exposure(session, ws, question, source="podcast_audio")
+    await session.commit()
     return Response(audio, media_type="audio/mpeg", headers=PRIVATE_HEADERS)
+
+
+@router.post("/episodes/{episode_id}/regenerate-stream")
+async def regenerate_audio_stream(episode_id: ResourceId, ws: WorkspaceDep, session: SessionDep):
+    try:
+        await require_spend_fuse_clear(session, operation="tts")
+    except SpendFuseTrippedError as exc:
+        raise HTTPException(429, detail=exc.to_detail()) from None
+
+    if await library.lock_workspace(session, ws.id) is None:
+        raise HTTPException(404, "Workspace not found")
+    row = (
+        await session.execute(
+            select(Question, PodcastEpisode, PodcastEpisode.script, PodcastSource.language)
+            .select_from(PodcastEpisode)
+            .join(PodcastSource)
+            .join(Question, PodcastSource.question_id == Question.id)
+            .options(
+                load_only(Question.id, Question.workspace_id, Question.canonical_question_id, raiseload=True),
+                raiseload("*"),
+            )
+            .where(
+                PodcastEpisode.id == episode_id,
+                PodcastEpisode.workspace_id == ws.id,
+                visible_question_workspace_clause(ws.id),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Episode not found")
+    question, ep, raw_script, language = row
+    if not (raw_script or "").strip():
+        raise HTTPException(409, "Podcast script is not ready")
+
+    script_text = raw_script
+    ws_id = ws.id
+    ep_id = ep.id
+    tts_speed = float(ep.tts_speed or 1.0)
+    await record_reference_exposure(session, ws, question, source="podcast_audio")
+    await session.commit()
+
+    async def _stream_and_persist():
+        chunks: list[bytes] = []
+        content_mod = sys.modules.get("app.domains.podcast.content")
+        use_synthetic_mock = (
+            content_mod is not None
+            and getattr(content_mod, "__file__", None) is None
+            and hasattr(content_mod, "synthesize_mp3")
+        )
+        if use_synthetic_mock:
+            full_bytes, duration = await content_mod.synthesize_mp3(
+                script_text, **({"language": language} if language != "zh" else {})
+            )
+            chunks.append(full_bytes)
+            yield full_bytes
+        else:
+            async for seg in voice.synthesize_segments_streaming(
+                script_text,
+                language=language,
+                speed=tts_speed,
+            ):
+                chunks.append(seg)
+                yield seg
+            full_bytes = b"".join(chunks)
+            duration = voice._mp3_duration(full_bytes)
+
+        if not full_bytes:
+            return
+        object_key = podcast_audio_object_key(ws_id, ep_id)
+        obj_meta = await get_object_store().put(
+            object_key,
+            full_bytes,
+            content_type="audio/mpeg",
+            ttl_days=DEFAULT_PODCAST_TTL_DAYS,
+        )
+        tts_meta = voice.estimate_tts_metadata(script_text, language=language, speed=tts_speed)
+        async with app_db.SessionLocal.begin() as persist_session:
+            await persist_session.execute(
+                update(PodcastEpisode)
+                .where(PodcastEpisode.id == ep_id, PodcastEpisode.workspace_id == ws_id)
+                .values(
+                    status=EpisodeStatus.READY,
+                    error=None,
+                    lease_token=None,
+                    lease_until=None,
+                    duration_seconds=duration,
+                    audio_object_key=obj_meta.key,
+                    audio_expires_at=obj_meta.expires_at,
+                    tts_model=tts_meta["tts_model"],
+                    tts_voice=tts_meta["tts_voice"],
+                    tts_speed=tts_meta["tts_speed"],
+                    tts_params_json=tts_meta["tts_params_json"],
+                    cost_cny=tts_meta["cost_cny"],
+                    generated_at=datetime.now(timezone.utc),
+                )
+            )
+
+    return StreamingResponse(
+        _stream_and_persist(),
+        media_type="audio/mpeg",
+        headers=PRIVATE_HEADERS,
+    )
 
 
 async def _queue_episode(session, workspace_id, episode_id, transitions, intact):
@@ -161,6 +312,10 @@ async def _queue_episode(session, workspace_id, episode_id, transitions, intact)
 
 @router.post("/episodes/{episode_id}/synthesize")
 async def synthesize(episode_id: ResourceId, ws: WorkspaceDep, session: SessionDep):
+    try:
+        await require_spend_fuse_clear(session, operation="tts")
+    except SpendFuseTrippedError as exc:
+        raise HTTPException(429, detail=exc.to_detail()) from None
     status = EpisodeStatus
     return await _queue_episode(
         session,

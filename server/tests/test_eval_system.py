@@ -1838,7 +1838,7 @@ def test_eval_seed_project_analysis_snapshot_and_backfill(eval_env, monkeypatch)
     from app.ai.harness.tools.registry import AgentToolContext
     from app.config import get_settings
     from app.domains.eval.seed import EVAL_SAMPLE_COMMIT_SHA, seed_eval_workspace
-    from app.domains.study.agent_tools.read_tools import ReadFileLinesArgs, _exec_read_file_lines
+    from app.entrypoints.mcp_evidence_server import ReadFileLinesArgs, _exec_read_file_lines
     from app.domains.study.project_evidence.matcher import collect_project_evidence
     from app.models import Project, ProjectAnalysis, Workspace
 

@@ -1,16 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   authApi,
+  FALLBACK_DOMAIN_PACKS,
+  fetchDomainPacksCatalog,
+  resolveActivePack,
+  type DomainPackItem,
   type IndustryCategoryItem,
   type LlmPresetItem,
+  type PackTrackItem,
   type SeniorityLevelItem,
   type StarterPackPayload,
 } from '../../api/auth';
+import { api } from '../../api/client';
 import { useLocale } from '../../i18n';
+import {
+  buildRedactedTextFile,
+  isPlainTextUploadFile,
+  serializeRedactionMap,
+} from '../../lib/privacyRedactor';
+import { WorkspaceSessionContext } from '../auth/AuthGate';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
+import { PrivacyRedactionModal } from '../kit/PrivacyRedactionModal';
 import { useOnboarding } from './OnboardingContext';
 
 const HONEST_PREVIEW: ReadonlyArray<GaugeDomain> = [
@@ -47,167 +60,55 @@ const FALLBACK_INDUSTRIES: IndustryCategoryItem[] = [
     ],
   },
   {
-    key: 'product_design',
-    zh_name: '产品 / 运营 / 设计',
-    en_name: 'Product, Growth & Design',
-    zh_desc: 'B/C 端产品经理、AI 产品、增长策略运营、UX/交互设计',
-    en_desc: 'Product Management, Growth Ops, Commercialization & UX Design',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: 'B端 / SaaS 产品经理', en: 'B2B / SaaS Product Manager' },
-      { zh: 'AI 产品经理', en: 'AI Product Manager' },
-      { zh: '增长与策略运营', en: 'Growth & Strategy Operations' },
-      { zh: 'UX / 交互设计师', en: 'UX / Interaction Designer' },
-    ],
-    focus_directions: [
-      { zh: '需求洞察与产品定义', en: 'User Insight & Product Definition' },
-      { zh: '指标体系与 A/B 实验', en: 'Metrics & A/B Experimentation' },
-      { zh: '商业模式与增长漏斗', en: 'Business Model & Growth Funnel' },
-      { zh: '业务场景拆解与竞品分析', en: 'Scenario Teardown & Competitive Analysis' },
-      { zh: '用户体验与信息架构', en: 'UX & Information Architecture' },
-      { zh: '跨团队推进与复盘归因', en: 'Cross-functional Execution & Retro' },
-    ],
-  },
-  {
-    key: 'finance_consulting',
-    zh_name: '金融 / 投行 / 咨询',
-    en_name: 'Finance, IB & Consulting',
-    zh_desc: '管理咨询、投行/PE/VC、行研券商、风控与量化分析',
-    en_desc: 'Management Consulting, Investment Banking, PE/VC, Research & Risk',
+    key: 'management_consulting',
+    zh_name: '管理咨询',
+    en_name: 'Management Consulting',
+    zh_desc: '战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报',
+    en_desc: 'Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis',
     default_practical_format: 'case_proposal',
     show_repo_connector: false,
     role_suggestions: [
       { zh: '管理咨询顾问', en: 'Management Consultant' },
-      { zh: '投行 / PE / VC 分析师', en: 'IB / PE / VC Analyst' },
-      { zh: '行业研究员（券商/买方）', en: 'Equity / Industry Researcher' },
-      { zh: '金融风控与策略分析师', en: 'Financial Risk & Strategy Analyst' },
+      { zh: '战略与商业分析顾问', en: 'Strategy & Business Analyst' },
+      { zh: '企业数字化转型顾问', en: 'Digital Transformation Consultant' },
+      { zh: '投行 / PE / 商业尽调分析师', en: 'IB / PE / Commercial DD Analyst' },
     ],
     focus_directions: [
       { zh: 'MECE 商业案例拆解', en: 'MECE Case Structuring' },
-      { zh: '财务三表与估值建模', en: 'Financial Statements & Valuation' },
       { zh: '市场规模测算 (Sizing)', en: 'Market Sizing & Estimation' },
+      { zh: '财务三表与估值建模', en: 'Financial Statements & Valuation' },
       { zh: '行业竞争格局与终局研判', en: 'Competitive Landscape & Moat' },
-      { zh: '投融资交易与尽职调查', en: 'Deal Structuring & Due Diligence' },
+      { zh: '商业尽调与增长诊断', en: 'Commercial DD & Growth Diagnosis' },
       { zh: '高管汇报与金字塔表达', en: 'Executive Synthesis & Pyramid Principle' },
     ],
   },
-  {
-    key: 'marketing_sales',
-    zh_name: '市场 / 销售 / 快消',
-    en_name: 'Marketing, Sales & FMCG',
-    zh_desc: '品牌市场、大客户销售 (KA/ToB)、快消管培、电商与内容营销',
-    en_desc: 'Brand Marketing, Enterprise KA Sales, FMCG MT & E-commerce',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '大客户销售经理 (ToB/KA)', en: 'Enterprise Account Executive' },
-      { zh: '品牌与整合营销经理', en: 'Brand & Integrated Marketing Manager' },
-      { zh: '快消管培生', en: 'FMCG Management Trainee' },
-      { zh: '电商经营与投放负责人', en: 'E-commerce & Performance Lead' },
-    ],
-    focus_directions: [
-      { zh: '品牌定位与新品 GTM 方案', en: 'Brand Positioning & Go-To-Market' },
-      { zh: '大客户商机推进 (SPIN/MEDDIC)', en: 'Enterprise Deal Execution (SPIN/MEDDIC)' },
-      { zh: '渠道盘点与销量增长拆解', en: 'Channel Strategy & Revenue Breakdown' },
-      { zh: '投放 ROI 测算与转化归因', en: 'Campaign ROI & Attribution' },
-      { zh: '商务谈判与客户异议处理', en: 'Negotiation & Objection Handling' },
-      { zh: '公关传播与危机应对', en: 'PR Strategy & Crisis Response' },
-    ],
-  },
-  {
-    key: 'public_education',
-    zh_name: '公考 / 事业编 / 教师',
-    en_name: 'Civil Service & Education',
-    zh_desc: '公务员/选调生结构化与申论、事业单位综合、高校与 K12 教招',
-    en_desc: 'Civil Service Structured Interview, Policy Writing & Teaching',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '公务员 / 选调生综合岗', en: 'Civil Service Officer' },
-      { zh: '事业单位综合管理岗', en: 'Public Institution Specialist' },
-      { zh: 'K12 / 高校学科教师', en: 'K12 / University Educator' },
-      { zh: '国央企行政与党建综合岗', en: 'SOE Policy & Administration' },
-    ],
-    focus_directions: [
-      { zh: '综合分析与政策理解', en: 'Policy Analysis & Synthesis' },
-      { zh: '申论对策与公文方案写作', en: 'Policy Proposal & Official Writing' },
-      { zh: '组织协调与活动统筹', en: 'Organization & Coordination' },
-      { zh: '应急处突与现场应变', en: 'Emergency Response & Contingency' },
-      { zh: '人际沟通与群众工作', en: 'Public Communication & Service' },
-      { zh: '教学设计与试讲答辩', en: 'Instructional Design & Demo Lesson' },
-    ],
-  },
-  {
-    key: 'healthcare_bio',
-    zh_name: '医疗 / 医药 / 生科',
-    en_name: 'Healthcare, Pharma & Biotech',
-    zh_desc: '临床研究 CRA/PM、医学事务 MSL、创新药械研发、临床与公卫',
-    en_desc: 'Clinical Research, Medical Affairs (MSL), Biotech R&D & Healthcare',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '临床研究监查员 / 项目经理 (CRA/CPM)', en: 'Clinical Research Associate / PM' },
-      { zh: '医学联络官 (MSL)', en: 'Medical Science Liaison (MSL)' },
-      { zh: '创新药 / 医疗器械研发', en: 'Biopharma / MedTech R&D' },
-      { zh: '医院临床医师 / 公共卫生', en: 'Clinical Physician / Public Health' },
-    ],
-    focus_directions: [
-      { zh: '临床试验设计与 GCP 合规', en: 'Clinical Trial Design & GCP Compliance' },
-      { zh: '疾病机制与循证医学文献解读', en: 'Disease Mechanism & EBM Literature' },
-      { zh: '学术传递与 KOL 专家协作', en: 'Scientific Exchange & KOL Engagement' },
-      { zh: '药物警戒与质量偏差处理 (CAPA)', en: 'Pharmacovigilance & CAPA' },
-      { zh: '真实世界研究与生物统计基础', en: 'Real-World Evidence & Biostatistics' },
-      { zh: '医患沟通与临床伦理决策', en: 'Patient Communication & Clinical Ethics' },
-    ],
-  },
-  {
-    key: 'hardware_supply',
-    zh_name: '硬件 / 制造 / 供应链',
-    en_name: 'Hardware, Mfg & Supply Chain',
-    zh_desc: '嵌入式硬件、新能源/车企系统、供应链计划采购、精益与质量',
-    en_desc: 'Embedded Hardware, EV/Auto Systems, Supply Chain & Quality Eng',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '供应链计划与采购经理', en: 'Supply Chain Planning & Procurement' },
-      { zh: '嵌入式 / 硬件研发工程师', en: 'Embedded / Hardware Engineer' },
-      { zh: '质量工程与精益制造 (QE/IE)', en: 'Quality & Industrial Engineer' },
-      { zh: '智能汽车 / 新能源系统工程师', en: 'Smart EV Systems Engineer' },
-    ],
-    focus_directions: [
-      { zh: '产销协同 (S&OP) 与库存周转优化', en: 'S&OP & Inventory Optimization' },
-      { zh: '良率爬坡与 8D 质量根因分析', en: 'Yield Ramp & 8D Root-Cause Analysis' },
-      { zh: 'BOM 成本控制与供应商寻源管理', en: 'BOM Costing & Supplier Management' },
-      { zh: '硬件电路原理与可靠性验证', en: 'Hardware Design & Reliability Validation' },
-      { zh: '车规 / 工业安全标准合规', en: 'Automotive / Industrial Safety Standards' },
-      { zh: '跨厂区交付排期与断供风险应对', en: 'Multi-plant Delivery & Supply Continuity' },
-    ],
-  },
-  {
-    key: 'corporate_functions',
-    zh_name: '职能 / 财会 / 法务 / 人力',
-    en_name: 'Finance, Legal, HR & PMO',
-    zh_desc: '财务 BP/审计税务、公司法务合规、HRBP/OD、项目管理 PMO',
-    en_desc: 'FP&A / Audit, Corporate Legal & Compliance, HRBP/OD & PMO',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '财务 BP / 经营分析专家', en: 'Finance BP / FP&A Specialist' },
-      { zh: '公司法务 / 数据合规顾问', en: 'Corporate Counsel / Compliance' },
-      { zh: 'HRBP / 组织发展专家 (OD)', en: 'HRBP / Organization Development' },
-      { zh: '战略项目管理专家 (PMO)', en: 'Strategic PMO Lead' },
-    ],
-    focus_directions: [
-      { zh: '业财融合与预算经营偏差分析', en: 'FP&A & Variance Analysis' },
-      { zh: '合同架构审查与合规风险防控', en: 'Contract Review & Compliance Risk' },
-      { zh: '组织诊断、人才盘点与绩效激励', en: 'Org Diagnosis, Talent Review & Comp' },
-      { zh: '内控审计闭环与流程治理', en: 'Internal Controls & Process Governance' },
-      { zh: '劳动用工合规与复杂员工关系', en: 'Labor Law & Employee Relations' },
-      { zh: '跨部门重点项目治理与干系人协同', en: 'Cross-org PMO & Stakeholder Alignment' },
-    ],
-  },
 ];
+
+const LEGACY_INDUSTRY_ALIASES: Record<string, string> = {
+  finance_consulting: 'management_consulting',
+  finance: 'management_consulting',
+  consulting: 'management_consulting',
+  product_design: 'management_consulting',
+  product: 'management_consulting',
+  marketing_sales: 'management_consulting',
+  public_education: 'management_consulting',
+  healthcare_bio: 'management_consulting',
+  medical: 'management_consulting',
+  hardware_supply: 'management_consulting',
+  corporate_functions: 'management_consulting',
+  law: 'management_consulting',
+  design: 'management_consulting',
+  general: 'tech_ai',
+};
+
+function normalizeIndustryKey(raw: string | null | undefined, available: IndustryCategoryItem[]): string {
+  const cleaned = (raw || '').trim().toLowerCase();
+  const mapped = LEGACY_INDUSTRY_ALIASES[cleaned] ?? cleaned;
+  if (available.some((ind) => ind.key === mapped)) {
+    return mapped;
+  }
+  return available[0]?.key ?? 'tech_ai';
+}
 
 const FALLBACK_SENIORITY: SeniorityLevelItem[] = [
   { id: 'intern_grad', zh: '实习 / 应届校招', en: 'Intern / New Grad', target_level: 2.5 },
@@ -236,16 +137,43 @@ const FORMAT_BADGE_LABELS: Record<string, { zh: string; en: string }> = {
   case_proposal: { zh: '案例推演 / 方案', en: 'Case & Proposal' },
 };
 
-export default function OnboardingWizard() {
+export function OnboardingWizard() {
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
-  const { state, refresh, saveProfile, completeWizard, skipWizard } = useOnboarding();
+  const session = useContext(WorkspaceSessionContext);
+  const {
+    state,
+    refresh,
+    saveProfile,
+    markExperienceImported,
+    initDevicePair,
+    skipDevicePair,
+    completeWizard,
+    skipWizard,
+  } = useOnboarding();
 
-  const industries = state?.industries?.length ? state.industries : FALLBACK_INDUSTRIES;
+  const rawIndustries = state?.industries?.length ? state.industries : FALLBACK_INDUSTRIES;
+  const supportedIndustries = rawIndustries.filter(
+    (ind) => ind.key === 'tech_ai' || ind.key === 'management_consulting',
+  );
+  const industries = supportedIndustries.length > 0 ? supportedIndustries : FALLBACK_INDUSTRIES;
   const seniorityLevels = state?.seniority_levels?.length ? state.seniority_levels : FALLBACK_SENIORITY;
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [packCatalog, setPackCatalog] = useState<DomainPackItem[]>(() => [...FALLBACK_DOMAIN_PACKS]);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>('ai_agent');
+  const [experienceDraft, setExperienceDraft] = useState('');
+  const [experienceSaved, setExperienceSaved] = useState(false);
+  const [experienceUploadStatus, setExperienceUploadStatus] = useState<string | null>(null);
+  const [uploadingExperienceFile, setUploadingExperienceFile] = useState(false);
+  const [pendingUploadFile, setPendingUploadFile] = useState<{
+    file: File;
+    previewText: string | null;
+    isBinaryDeck: boolean;
+  } | null>(null);
+  const obFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pairingLoading, setPairingLoading] = useState(false);
   const [industryKey, setIndustryKey] = useState<string>('tech_ai');
   const [targetRole, setTargetRole] = useState('AI Agent 应用开发工程师');
   const [targetLevel, setTargetLevel] = useState('senior_3_5');
@@ -259,9 +187,11 @@ export default function OnboardingWizard() {
   ]);
   const [customDirectionInput, setCustomDirectionInput] = useState('');
   const [savingStep2, setSavingStep2] = useState(false);
+  const profileTouchedRef = useRef(false);
+  const hydratedWorkspaceIdRef = useRef<number | null>(null);
 
   // Step 3 BYOK state
-  const presets = state?.llm.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
+  const presets = state?.llm?.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
   const [selectedPreset, setSelectedPreset] = useState<string>('deepseek');
   const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com/v1');
   const [modelName, setModelName] = useState('deepseek-chat');
@@ -278,45 +208,92 @@ export default function OnboardingWizard() {
   const [finishing, setFinishing] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+    void fetchDomainPacksCatalog().then((res) => {
+      if (mounted && res.packs.length > 0) {
+        setPackCatalog(res.packs);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!state) return;
-    if (state.workspace.industry_key) {
-      setIndustryKey(state.workspace.industry_key);
+    const wsId = state.workspace?.id ?? null;
+    if (wsId !== hydratedWorkspaceIdRef.current) {
+      const switchedWorkspace = hydratedWorkspaceIdRef.current !== null;
+      hydratedWorkspaceIdRef.current = wsId;
+      if (switchedWorkspace) {
+        profileTouchedRef.current = false;
+      }
     }
-    if (state.workspace.target_role) setTargetRole(state.workspace.target_role);
-    if (state.workspace.target_level) {
-      const lvl = state.workspace.target_level;
-      const mapped =
-        lvl === 'P5'
-          ? 'junior_1_3'
-          : lvl === 'P6'
-            ? 'senior_3_5'
-            : lvl === 'P7'
-              ? 'staff_5_plus'
-              : lvl === 'P8'
-                ? 'lead_mgmt'
-                : lvl;
-      setTargetLevel(mapped);
+    if (!profileTouchedRef.current) {
+      if (state.workspace?.industry_key) {
+        const norm = normalizeIndustryKey(state.workspace.industry_key, industries);
+        setIndustryKey(norm);
+        const matchedPack = resolveActivePack(packCatalog, {
+          packId: state.workspace.pack_id,
+          industryKey: norm,
+          showRepoConnector: state.workspace.show_repo_connector,
+        });
+        if (matchedPack.tracks.length > 0) {
+          setSelectedTrackId((prev) =>
+            matchedPack.tracks.some((t) => t.id === prev) ? prev : matchedPack.tracks[0].id,
+          );
+        }
+      }
+      if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
+      if (state.workspace?.target_level) {
+        const lvl = state.workspace.target_level;
+        const mapped =
+          lvl === 'P5'
+            ? 'junior_1_3'
+            : lvl === 'P6'
+              ? 'senior_3_5'
+              : lvl === 'P7'
+                ? 'staff_5_plus'
+                : lvl === 'P8'
+                  ? 'lead_mgmt'
+                  : lvl;
+        setTargetLevel(mapped);
+      }
+      if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
+      if (state.onboarding.jd_excerpt) {
+        setJdExcerpt(state.onboarding.jd_excerpt);
+        setShowJdBox(true);
+      }
+      if (state.onboarding.focus_domains.length > 0) {
+        setFocusDomains(state.onboarding.focus_domains);
+      }
     }
-    if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
-    if (state.onboarding.jd_excerpt) {
-      setJdExcerpt(state.onboarding.jd_excerpt);
-      setShowJdBox(true);
-    }
-    if (state.onboarding.focus_domains.length > 0) {
-      setFocusDomains(state.onboarding.focus_domains);
-    }
-    const matched = presets.find((p) => p.id === state.llm.preset_id) ?? presets[0];
+    const matched = presets.find((p) => p.id === state.llm?.preset_id) ?? presets[0];
     if (matched) {
       setSelectedPreset(matched.id);
-      setBaseUrl(state.llm.base_url || matched.base_url);
-      setModelName(state.llm.model || matched.default_model);
+      setBaseUrl(state.llm?.base_url || matched.base_url);
+      setModelName(state.llm?.model || matched.default_model);
     }
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeIndustry = industries.find((ind) => ind.key === industryKey) ?? industries[0];
+  const activePack = resolveActivePack(packCatalog, {
+    industryKey,
+    showRepoConnector: activeIndustry.show_repo_connector,
+  });
+  const repoScanEnabled = activePack.ui_capabilities.repo_scan !== false;
+  const pptxRedactionEnabled = Boolean(activePack.ui_capabilities.pptx_redaction);
+  const deviceAlreadyPaired = Boolean(state?.onboarding?.device_paired);
+  const showDeviceStep = repoScanEnabled && !deviceAlreadyPaired;
+  const totalSteps = showDeviceStep ? 5 : 4;
 
   function handleSelectIndustry(ind: IndustryCategoryItem) {
+    profileTouchedRef.current = true;
     setIndustryKey(ind.key);
+    const packForInd = resolveActivePack(packCatalog, { industryKey: ind.key });
+    if (packForInd.tracks.length > 0) {
+      setSelectedTrackId(packForInd.tracks[0].id);
+    }
     const defaultRole = english ? ind.role_suggestions[0]?.en : ind.role_suggestions[0]?.zh;
     if (defaultRole) setTargetRole(defaultRole);
     const defaultDirs = ind.focus_directions
@@ -325,7 +302,22 @@ export default function OnboardingWizard() {
     setFocusDomains(defaultDirs);
   }
 
+  function handleSelectTrack(track: PackTrackItem) {
+    profileTouchedRef.current = true;
+    setSelectedTrackId(track.id);
+    const roleLabel = english
+      ? track.en_name || track.name
+      : track.zh_name || track.name;
+    if (roleLabel) {
+      setTargetRole(roleLabel);
+    }
+    if (track.focus_directions && track.focus_directions.length > 0) {
+      setFocusDomains(track.focus_directions.slice(0, 4));
+    }
+  }
+
   function toggleDomain(label: string) {
+    profileTouchedRef.current = true;
     setFocusDomains((prev) =>
       prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label].slice(0, 8),
     );
@@ -334,6 +326,7 @@ export default function OnboardingWizard() {
   function handleAddCustomDirection() {
     const val = customDirectionInput.trim();
     if (!val) return;
+    profileTouchedRef.current = true;
     if (!focusDomains.includes(val) && focusDomains.length < 8) {
       setFocusDomains((prev) => [...prev, val]);
     }
@@ -360,7 +353,8 @@ export default function OnboardingWizard() {
           ? focusDomains
           : activeIndustry.focus_directions.slice(0, 3).map((d) => (english ? d.en : d.zh));
       await saveProfile({
-        industry_key: industryKey,
+        pack_id: activePack.id,
+        industry_key: normalizeIndustryKey(industryKey, industries),
         target_role: targetRole.trim() || fallbackRole,
         target_level: targetLevel || 'senior_3_5',
         custom_level_label: customLevelLabel.trim() || null,
@@ -413,7 +407,7 @@ export default function OnboardingWizard() {
     }
   }
 
-  const llmConfigured = Boolean(state?.llm.configured || (state?.llm as { ready?: boolean } | undefined)?.ready);
+  const llmConfigured = Boolean(state?.llm?.configured || (state?.llm as { ready?: boolean } | undefined)?.ready);
 
   async function triggerStarterPackGeneration(force = false) {
     setGeneratingPack(true);
@@ -446,32 +440,127 @@ export default function OnboardingWizard() {
     }
   }, [step, llmConfigured]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function uploadExperienceFile(
+    file: File,
+    redactionMapJson: string,
+    redactedText?: string,
+  ) {
+    setUploadingExperienceFile(true);
+    setExperienceUploadStatus(null);
+    try {
+      const payloadFile =
+        redactedText !== undefined && isPlainTextUploadFile(file)
+          ? buildRedactedTextFile(file, redactedText)
+          : file;
+      const form = new FormData();
+      form.append('file', payloadFile);
+      if (redactionMapJson && redactionMapJson !== '[]') {
+        form.append('redaction_map', redactionMapJson);
+      }
+      if (targetRole.trim()) {
+        form.append('role_hint', targetRole.trim());
+      }
+      await api.upload('/projects/scan-ephemeral-upload', form);
+      await markExperienceImported();
+      setExperienceSaved(true);
+      setExperienceUploadStatus(
+        text(
+          `已安全解析「${file.name}」（原文件零落盘）`,
+          `Redacted & parsed "${file.name}" in RAM`,
+        ),
+      );
+    } catch (err) {
+      setExperienceUploadStatus(
+        err instanceof Error
+          ? err.message
+          : text('文件解析失败，请检查格式后重试。', 'Upload failed; please retry.'),
+      );
+    } finally {
+      setUploadingExperienceFile(false);
+      if (obFileInputRef.current) obFileInputRef.current.value = '';
+    }
+  }
+
+  async function handleStep4FilePick(files: FileList | null) {
+    const file = files?.[0];
+    if (!file || uploadingExperienceFile) return;
+    if (pptxRedactionEnabled) {
+      if (isPlainTextUploadFile(file)) {
+        const rawText = await file.text();
+        setPendingUploadFile({ file, previewText: rawText, isBinaryDeck: false });
+      } else {
+        setPendingUploadFile({ file, previewText: null, isBinaryDeck: true });
+      }
+      return;
+    }
+    await uploadExperienceFile(file, serializeRedactionMap([]));
+  }
+
+  async function handleStep4Next(skipExperience = false) {
+    if (!skipExperience && experienceDraft.trim()) {
+      try {
+        await markExperienceImported();
+        setExperienceSaved(true);
+      } catch {
+        /* non-blocking */
+      }
+    }
+    if (!showDeviceStep) {
+      if (!repoScanEnabled) {
+        try {
+          await skipDevicePair();
+        } catch {
+          /* non-blocking */
+        }
+      }
+      await handleFinish('/chat/exam');
+      return;
+    }
+    setStep(5);
+    if (!state?.onboarding?.pairing_code) {
+      setPairingLoading(true);
+      try {
+        await initDevicePair();
+      } catch {
+        /* non-blocking */
+      } finally {
+        setPairingLoading(false);
+      }
+    }
+  }
+
+  async function handleRefreshPairingCode() {
+    setPairingLoading(true);
+    try {
+      await initDevicePair();
+    } finally {
+      setPairingLoading(false);
+    }
+  }
+
   async function handleFinish(destination?: string) {
     setFinishing(true);
     try {
-      await completeWizard();
-      if (destination) {
-        navigate(destination, { replace: true });
-      }
+      await completeWizard(destination);
     } finally {
       setFinishing(false);
     }
   }
 
   const llmSourceLabel =
-    state?.llm.source === 'shared'
+    state?.llm?.source === 'shared'
       ? text(
-          `来源：实例共享默认模型（${state.llm.model || state.llm.provider}）· 账号每日共享额度 ¥${state.llm.daily_limit_cny || '10.00'}`,
-          `Source: Shared default (${state.llm.model || state.llm.provider}) · Account daily budget ¥${state.llm.daily_limit_cny || '10.00'}`,
+          `来源：实例共享默认模型（${state.llm?.model || state.llm?.provider}）· 账号每日共享额度 ¥${state.llm?.daily_limit_cny || '10.00'}`,
+          `Source: Shared default (${state.llm?.model || state.llm?.provider}) · Account daily budget ¥${state.llm?.daily_limit_cny || '10.00'}`,
         )
-      : state?.llm.source === 'byok'
+      : state?.llm?.source === 'byok'
         ? text(
-            `来源：工作区专属 BYOK（${state.llm.model || state.llm.provider}）· Fernet 路径加密`,
-            `Source: Workspace BYOK (${state.llm.model || state.llm.provider}) · Fernet encrypted`,
+            `来源：工作区专属 BYOK（${state.llm?.model || state.llm?.provider}）· Fernet 路径加密`,
+            `Source: Workspace BYOK (${state.llm?.model || state.llm?.provider}) · Fernet encrypted`,
           )
         : text(
-            `来源：已有全局模型配置（${state?.llm.model || state?.llm.provider || 'ready'}）`,
-            `Source: Existing owner model (${state?.llm.model || state?.llm.provider || 'ready'})`,
+            `来源：已有全局模型配置（${state?.llm?.model || state?.llm?.provider || 'ready'}）`,
+            `Source: Existing owner model (${state?.llm?.model || state?.llm?.provider || 'ready'})`,
           );
 
   const candidateDirections = activeIndustry.focus_directions.map((d) =>
@@ -489,10 +578,11 @@ export default function OnboardingWizard() {
 
         <nav className="cp-ob-stepper" aria-label={text('新手向导步骤', 'Onboarding steps')}>
           {[
-            { n: 1 as const, zh: '认识闭环', en: 'Honest Loop' },
+            { n: 1 as const, zh: '账号与闭环', en: 'Account & Loop' },
             { n: 2 as const, zh: '行业与方向', en: 'Industry & Role' },
-            { n: 3 as const, zh: '模型就绪', en: 'Model Setup' },
-            { n: 4 as const, zh: '专属母题包', en: 'Starter Pack' },
+            { n: 3 as const, zh: '模型设置', en: 'Model Setup' },
+            { n: 4 as const, zh: '导入经历', en: 'Experience & Pack' },
+            ...(showDeviceStep ? [{ n: 5 as const, zh: '连接电脑', en: 'Connect PC' }] : []),
           ].map((item) => (
             <button
               key={item.n}
@@ -517,19 +607,37 @@ export default function OnboardingWizard() {
         {step === 1 && (
           <>
             <span className="cp-ob-step-tag">
-              {text('全行业实证向导 · Step 1 / 4', 'All-Industry Setup · Step 1 / 4')}
+              {text(`实证备战向导 · Step 1 / ${totalSteps}`, `Evidence-Driven Setup · Step 1 / ${totalSteps}`)}
             </span>
+            <div className="cp-ob-account-strip" data-testid="cp-ob-account-strip">
+              <span>
+                {session.account
+                  ? text(
+                      `当前账号：${session.account.display_name || session.account.username} · 隔离工作区 ${session.activeWorkspace}`,
+                      `Account: ${session.account.display_name || session.account.username} · Workspace ${session.activeWorkspace}`,
+                    )
+                  : session.requireAccount
+                    ? text(
+                        '云端账号已就绪检查 · Demo 工作区支持只读浏览，注册后可保存个人诊断档案与邀请码激活',
+                        'Cloud account check · Browse Demo read-only or register with optional invite code',
+                      )
+                    : text(
+                        `当前工作区：${session.activeWorkspace}（本地自部署无需注册，可直接继续）`,
+                        `Workspace: ${session.activeWorkspace} (self-hosted local mode)`,
+                      )}
+              </span>
+            </div>
             <div className="cp-ob-hero">
               <h1>
                 {text(
-                  '欢迎来到 InterviewBuddy，全行业面试实证进阶工作台',
-                  'Welcome to InterviewBuddy — Evidence-Driven Interview Mastery Across Industries',
+                  '欢迎来到 InterviewBuddy，面试实证进阶工作台',
+                  'Welcome to InterviewBuddy — Evidence-Driven Interview Mastery',
                 )}
               </h1>
               <p>
                 {text(
-                  '无论你备战技术研发、产品运营、金融咨询、公考教招还是医药职能，每一分能力坐标都建立在真实作答证据之上。',
-                  'Whether preparing for Tech, Product, Consulting, Civil Service, or Healthcare — every competency score is backed by verifiable answer evidence.',
+                  '无论是技术研发 / AI 还是管理咨询赛道，每一分能力坐标都建立在真实作答证据之上。',
+                  'Whether preparing for Tech & AI Engineering or Management Consulting — every competency score is backed by verifiable answer evidence.',
                 )}
               </p>
             </div>
@@ -604,6 +712,9 @@ export default function OnboardingWizard() {
         {step === 2 && (
           <section className="cp-ob-card" aria-label={text('选择行业、目标岗位与学习方向', 'Select industry, target role & learning directions')}>
             <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text(`Step 2 / ${totalSteps} · 行业与目标方向`, `Step 2 / ${totalSteps} · Track & Focus`)}
+              </span>
               <h2>{text('选择所属行业赛道、目标岗位与学习内容方向', 'Select your industry, target role & study directions')}</h2>
               <p>
                 {text(
@@ -614,7 +725,7 @@ export default function OnboardingWizard() {
             </div>
 
             <div className="cp-ob-section">
-              <span className="cp-ob-section-label">{text('1. 选择行业赛道（8 大全行业覆盖）', '1. Choose industry vertical (8 sectors)')}</span>
+              <span className="cp-ob-section-label">{text('1. 选择行业赛道', '1. Choose industry vertical')}</span>
               <div className="cp-ob-industry-grid" role="radiogroup" aria-label={text('行业赛道', 'Industry sector')}>
                 {industries.map((ind) => {
                   const active = ind.key === industryKey;
@@ -641,6 +752,31 @@ export default function OnboardingWizard() {
                   );
                 })}
               </div>
+              {activePack.tracks.length > 0 && (
+                <div className="cp-ob-track-row" role="radiogroup" aria-label={text('细分出口轨', 'Career Track')}>
+                  <span className="cp-ob-section-label">
+                    {text('选择细分出口轨 (Track)', 'Select exit track')}
+                  </span>
+                  <div className="cp-ob-chip-row">
+                    {activePack.tracks.map((track) => {
+                      const active = track.id === selectedTrackId;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-testid={`cp-track-${track.id}`}
+                          className={`cp-ob-chip${active ? ' is-active' : ''}`}
+                          onClick={() => handleSelectTrack(track)}
+                        >
+                          {english ? track.en_name || track.name : track.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="cp-ob-section">
@@ -654,7 +790,10 @@ export default function OnboardingWizard() {
                       key={preset.en}
                       type="button"
                       className={`cp-ob-chip${active ? ' is-active' : ''}`}
-                      onClick={() => setTargetRole(val)}
+                      onClick={() => {
+                        profileTouchedRef.current = true;
+                        setTargetRole(val);
+                      }}
                     >
                       {val}
                     </button>
@@ -666,8 +805,11 @@ export default function OnboardingWizard() {
                 aria-label={text('自定义目标岗位', 'Custom target role')}
                 className="cp-auth-input"
                 value={targetRole}
-                onChange={(e) => setTargetRole(e.target.value)}
-                placeholder={text('输入具体目标岗位，如：管理咨询顾问 / 商业化产品经理 / 选调生', 'e.g. Management Consultant / SaaS PM')}
+                onChange={(e) => {
+                  profileTouchedRef.current = true;
+                  setTargetRole(e.target.value);
+                }}
+                placeholder={text('输入具体目标岗位，如：AI Agent 工程师 / 后端架构师 / 管理咨询顾问', 'e.g. AI Agent Engineer / Management Consultant')}
               />
               <button
                 type="button"
@@ -702,7 +844,10 @@ export default function OnboardingWizard() {
                     role="radio"
                     aria-checked={targetLevel === lvl.id}
                     className={targetLevel === lvl.id ? 'is-active' : ''}
-                    onClick={() => setTargetLevel(lvl.id)}
+                    onClick={() => {
+                      profileTouchedRef.current = true;
+                      setTargetLevel(lvl.id);
+                    }}
                   >
                     {text(lvl.zh, lvl.en)}
                   </button>
@@ -715,7 +860,7 @@ export default function OnboardingWizard() {
                 className="cp-auth-input"
                 value={customLevelLabel}
                 onChange={(e) => setCustomLevelLabel(e.target.value)}
-                placeholder={text('可选：补充企业/体系职级名（如 P6 / VP / Senior Associate / 主任科员）', 'Optional custom level badge (e.g. L5 / VP / Associate)')}
+                placeholder={text('可选：补充企业/体系职级名（如 P6 / L5 / Senior Associate / Consultant）', 'Optional custom level badge (e.g. L5 / Senior Associate / Consultant)')}
               />
             </div>
 
@@ -770,7 +915,7 @@ export default function OnboardingWizard() {
                       handleAddCustomDirection();
                     }
                   }}
-                  placeholder={text('输入细分学习专题（如：SaaS 定价模型 / 申论大作文 / 供应链 S&OP）回车添加', 'Type a custom topic and press Enter')}
+                  placeholder={text('输入细分学习专题（如：Agent 架构 / 盈利诊断 Case / 分布式事务）回车添加', 'Type a custom topic and press Enter')}
                 />
                 <button
                   type="button"
@@ -787,9 +932,12 @@ export default function OnboardingWizard() {
         {step === 3 && (
           <section className="cp-ob-card" aria-label={text('AI 模型就绪配置', 'AI model readiness')}>
             <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text(`Step 3 / ${totalSteps} · 模型设置（可跳过）`, `Step 3 / ${totalSteps} · Model Setup (Skippable)`)}
+              </span>
               <h2>
                 {llmConfigured
-                  ? text('AI 模型已就绪，下一步为你实时生成专属母题包', 'AI model ready — next we generate your tailored starter pack')
+                  ? text('AI 模型已就绪，下一步导入经历与生成专属母题包', 'AI model ready — next import experience & generate starter pack')
                   : text('连接你的 AI 模型密钥，开启专属母题生成与实时面试官', 'Connect your AI model key to unlock live starter pack generation')}
               </h2>
               <p>
@@ -916,9 +1064,12 @@ export default function OnboardingWizard() {
         )}
 
         {step === 4 && (
-          <section className="cp-ob-card" data-testid="cp-starter-pack-step" aria-label={text('AI 实时生成专属母题包', 'Tailored AI starter pack')}>
+          <section className="cp-ob-card" data-testid="cp-starter-pack-step" aria-label={text('导入经历与专属母题包', 'Import experience & starter pack')}>
             <div className="cp-ob-card-head">
               <div className="cp-ob-pack-summary-pills">
+                <span className="cp-ob-step-tag">
+                  {text(`Step 4 / ${totalSteps} · 导入经历（可跳过）`, `Step 4 / ${totalSteps} · Import Experience (Skippable)`)}
+                </span>
                 <span className="cp-ob-step-tag">
                   {english ? activeIndustry.en_name : activeIndustry.zh_name}
                 </span>
@@ -995,6 +1146,68 @@ export default function OnboardingWizard() {
               </div>
             )}
 
+            <div className="cp-ob-exp-box">
+              <label className="cp-ob-section-label" htmlFor="cp-ob-exp-input">
+                {repoScanEnabled
+                  ? text('粘贴简历 / 项目经历摘要或代码仓库说明（可选）', 'Paste resume/project highlights or repo note (optional)')
+                  : text('粘贴 Case 经历摘要或上传 PPTX / PDF 报告（支持 NDA 脱敏）', 'Paste case highlights or upload PPTX / PDF deck (with NDA redaction)')}
+              </label>
+              <textarea
+                id="cp-ob-exp-input"
+                className="cp-auth-input"
+                rows={3}
+                value={experienceDraft}
+                onChange={(e) => setExperienceDraft(e.target.value)}
+                placeholder={
+                  repoScanEnabled
+                    ? text(
+                        '例如：主导 RAG 多路召回系统，PG halfvec 降内存 50%……（稍后也可在工作台上传 PDF 或绑定本地代码仓）',
+                        'e.g., Built multi-stage RAG retrieval pipeline with halfvec...',
+                      )
+                    : text(
+                        '例如：主导某头部零售客户渠道盈利诊断与定价策略（已隐去客户实名）……',
+                        'e.g., Led channel profitability & pricing turnaround for Client A...',
+                      )
+                }
+              />
+              <div className="cp-ob-upload-row">
+                <input
+                  ref={obFileInputRef}
+                  type="file"
+                  hidden
+                  data-testid="cp-ob-file-input"
+                  accept=".pptx,.pdf,.docx,.md,.markdown,.txt"
+                  onChange={(e) => void handleStep4FilePick(e.target.files)}
+                />
+                <button
+                  type="button"
+                  className="cp-auth-secondary-btn"
+                  data-testid="cp-ob-upload-material"
+                  disabled={uploadingExperienceFile}
+                  onClick={() => obFileInputRef.current?.click()}
+                >
+                  <Icon name="folder" size={14} />
+                  <span>
+                    {uploadingExperienceFile
+                      ? text('正在解析…', 'Parsing…')
+                      : pptxRedactionEnabled
+                        ? text('上传 PPTX / PDF（上传前脱敏）', 'Upload PPTX / PDF (NDA Redaction)')
+                        : text('上传简历 PDF / DOCX / MD', 'Upload Resume PDF / DOCX / MD')}
+                  </span>
+                </button>
+                {experienceUploadStatus && (
+                  <span className="cp-ob-exp-saved" role="status">
+                    {experienceUploadStatus}
+                  </span>
+                )}
+              </div>
+              {experienceSaved && !experienceUploadStatus && (
+                <span className="cp-ob-exp-saved">
+                  {text('已记录初始经历上下文', 'Experience note recorded')}
+                </span>
+              )}
+            </div>
+
             {!generatingPack && llmConfigured && (
               <div className="cp-ob-pack-actions">
                 <button
@@ -1005,18 +1218,47 @@ export default function OnboardingWizard() {
                   <Icon name="sparkles" size={14} />
                   <span>{text('按当前方向再生成一批', 'Generate another batch')}</span>
                 </button>
-                {starterPack?.items && starterPack.items.length > 0 && (
-                  <button
-                    type="button"
-                    className="cp-auth-secondary-btn"
-                    onClick={() => void handleFinish('/chat/exam')}
-                  >
-                    <Icon name="target" size={14} />
-                    <span>{text('立即前往考场实战 →', 'Start a practice exam now →')}</span>
-                  </button>
-                )}
               </div>
             )}
+          </section>
+        )}
+
+        {step === 5 && (
+          <section className="cp-ob-card" data-testid="cp-ob-device-step" aria-label={text('可选连接本地电脑', 'Optional local device pairing')}>
+            <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text('Step 5 / 5 · 可选连接电脑（可跳过）', 'Step 5 / 5 · Connect Computer (Optional)')}
+              </span>
+              <h2>{text('可选连接你的本地电脑（解锁真代码执行与私有目录索引）', 'Optionally connect your local computer')}</h2>
+              <p>
+                {text(
+                  '云端不直接运行用户不可信代码，也不上传整仓源码；在本地终端运行下方 CLI 命令并输入 6 位配对码即可双向授权。没有本地电脑现在也能直接开始答题诊断。',
+                  'Code runs only on your paired local machine. Run the CLI command below with the 6-digit pairing code, or skip straight to your first diagnosis.',
+                )}
+              </p>
+            </div>
+
+            <div className="cp-ob-pairing-box">
+              <div className="cp-ob-pairing-code-row">
+                <span className="cp-ob-section-label">{text('6 位一次性配对码', '6-digit pairing code')}</span>
+                <strong className="cp-ob-pairing-code" data-testid="cp-ob-pairing-code">
+                  {pairingLoading ? '......' : state?.onboarding?.pairing_code || '------'}
+                </strong>
+                <button
+                  type="button"
+                  className="cp-auth-secondary-btn"
+                  disabled={pairingLoading}
+                  onClick={() => void handleRefreshPairingCode()}
+                >
+                  {text('刷新配对码', 'Refresh code')}
+                </button>
+              </div>
+              <pre className="cp-ob-cli-cmd">
+                <code>
+                  {`pip install interviewbuddy-cli && interviewbuddy pair --code ${state?.onboarding?.pairing_code || '<6位配对码>'}`}
+                </code>
+              </pre>
+            </div>
           </section>
         )}
       </main>
@@ -1024,13 +1266,13 @@ export default function OnboardingWizard() {
       <footer className={`cp-ob-footer${step > 1 ? ' is-narrow' : ''}`}>
         {step === 1 ? (
           <span className="cp-ob-footer-hint">
-            {text('全程可跳过，随时可在 ⌘K 或设置页切换行业、重跑向导与生成新方向母题', 'Skippable anytime · Switch industries or regenerate starter packs anytime')}
+            {text('全程可跳过，随时可在 ⌘K 或设置页切换行业、重跑向导与连接设备', 'Skippable anytime · Switch industries or pair devices anytime')}
           </span>
         ) : (
           <button
             type="button"
             className="cp-auth-secondary-btn"
-            onClick={() => setStep((s) => (s === 4 ? 3 : s === 3 ? 2 : 1))}
+            onClick={() => setStep((s) => (s === 5 ? 4 : s === 4 ? 3 : s === 3 ? 2 : 1))}
           >
             {text('← 上一步', '← Back')}
           </button>
@@ -1057,30 +1299,94 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 className="cp-auth-secondary-btn"
-                disabled={finishing}
-                onClick={() => void handleFinish()}
+                onClick={() => setStep(4)}
               >
-                {text('跳过生成，直接进工作台', 'Skip pack & enter workspace')}
+                {text('跳过模型设置', 'Skip model setup')}
               </button>
               <button type="button" className="cp-ob-cta-btn" onClick={() => setStep(4)}>
-                {text('下一步：AI 生成专属母题包 →', 'Next: Generate AI starter pack →')}
+                {text('下一步：导入经历与专属母题 →', 'Next: Experience & starter pack →')}
               </button>
             </>
           )}
           {step === 4 && (
-            <button
-              type="button"
-              className="cp-ob-cta-btn"
-              disabled={finishing || generatingPack}
-              onClick={() => void handleFinish()}
-            >
-              {finishing
-                ? text('正在进入工作台…', 'Entering workspace…')
-                : text('完成向导，开启工作台导览 →', 'Finish & enter workspace →')}
-            </button>
+            <>
+              <button
+                type="button"
+                className="cp-auth-secondary-btn"
+                disabled={generatingPack || finishing}
+                onClick={() => void handleStep4Next(true)}
+              >
+                {showDeviceStep
+                  ? text('跳过导入，进入连接设备', 'Skip import →')
+                  : text('跳过导入，直接开启首次诊断', 'Skip & start diagnosis')}
+              </button>
+              <button
+                type="button"
+                className="cp-ob-cta-btn"
+                disabled={generatingPack || finishing}
+                onClick={() => void handleStep4Next(false)}
+              >
+                {showDeviceStep
+                  ? text('下一步：可选连接电脑 →', 'Next: Optional device setup →')
+                  : finishing
+                    ? text('正在进入首次诊断…', 'Launching diagnosis…')
+                    : text('完成并开启首次诊断 →', 'Finish & start diagnosis →')}
+              </button>
+            </>
+          )}
+          {step === 5 && (
+            <>
+              <button
+                type="button"
+                className="cp-auth-secondary-btn"
+                disabled={finishing}
+                onClick={() =>
+                  void (async () => {
+                    try {
+                      await skipDevicePair();
+                    } catch {
+                      /* non-blocking */
+                    }
+                    await handleFinish('/chat/exam');
+                  })()
+                }
+              >
+                {text('跳过连接，直接开启首次诊断', 'Skip & launch first diagnosis')}
+              </button>
+              <button
+                type="button"
+                className="cp-ob-cta-btn"
+                disabled={finishing}
+                onClick={() => void handleFinish('/chat/exam')}
+              >
+                {finishing
+                  ? text('正在进入首次诊断…', 'Launching diagnosis…')
+                  : text('完成并开启首次诊断 →', 'Finish & start diagnosis →')}
+              </button>
+            </>
           )}
         </div>
       </footer>
+
+      <PrivacyRedactionModal
+        open={Boolean(pendingUploadFile)}
+        fileName={pendingUploadFile?.file.name ?? ''}
+        previewText={pendingUploadFile?.previewText ?? null}
+        isBinaryDeck={Boolean(pendingUploadFile?.isBinaryDeck)}
+        onCancel={() => {
+          setPendingUploadFile(null);
+          if (obFileInputRef.current) obFileInputRef.current.value = '';
+        }}
+        onConfirm={({ redactionMapJson, redactedText }) => {
+          const target = pendingUploadFile;
+          setPendingUploadFile(null);
+          if (target) {
+            void uploadExperienceFile(target.file, redactionMapJson, redactedText);
+          }
+        }}
+      />
     </div>
   );
 }
+
+export default OnboardingWizard;

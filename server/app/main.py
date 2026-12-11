@@ -23,10 +23,12 @@ from app.api.v1 import (
     auth,
     bank,
     benchmark,
+    captures,
     career_assets,
     config_actions,
     curation,
     dashboard,
+    devices,
     evolution,
     exams,
     feedback,
@@ -42,18 +44,24 @@ from app.api.v1 import (
     onboarding,
     ops,
     ops_eval,
+    packs,
     podcasts,
     profile,
     project_analysis,
     project_autopilot,
+    project_cards,
     project_dossier,
     project_resume,
     projects,
     public_content,
     question_generation,
     retest_mappings,
+    runtime,
     sandbox,
     settings,
+    debrief,
+    dreaming,
+    mcp_http,
     study_chat,
     study_notes,
     study_practice,
@@ -61,7 +69,10 @@ from app.api.v1 import (
     telemetry,
     tool_invocations,
     trajectories,
+    twin,
+    voice_mock,
 )
+from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.ai.rsi.overrides import refresh_active_tier1_experiments, run_tier1_override_refresher
@@ -74,9 +85,12 @@ from app.ai.rag.knowledge_indexer import (
 from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
 from app.domains.assessment.live_tasks import recover_interrupted as recover_live_exam_tasks
 from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
+from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
 from app.domains.study.chat import shutdown_active_generations
+from app.platform.runtime import ensure_oss_local_bootstrap
+from app.platform.runtime.capabilities import set_device_lookup_hook
 from app.platform.runtime.readiness import readiness_response
 from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
 from app.platform.security.outbound import close_model_clients
@@ -107,6 +121,8 @@ async def lifespan(app: FastAPI):
     rsi_override_refresher = None
     rag_warmup_task = None
     try:
+        ensure_plugins_bootstrapped()
+        set_device_lookup_hook(lookup_workspace_devices)
         get_settings().require_secure_personal_startup()
         # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
         async with engine.begin() as conn:
@@ -117,6 +133,7 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
         try:
+            await ensure_oss_local_bootstrap()
             await require_normal()
         except RecoveryBlocked:
             pass  # Health remains available, but no recovered work is resumed.
@@ -152,13 +169,6 @@ async def lifespan(app: FastAPI):
                     pass
 
             rag_warmup_task = asyncio.create_task(_warm_library_indexes())
-        if get_settings().sandbox_enabled:
-            try:
-                from app.platform.sandbox import SandboxConfig, get_warm_pool
-
-                await get_warm_pool(SandboxConfig.from_settings(get_settings())).start()
-            except Exception:
-                pass
         yield
     finally:
         for bg_task in (podcast_worker, rsi_override_refresher, rag_warmup_task):
@@ -166,15 +176,11 @@ async def lifespan(app: FastAPI):
                 bg_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await bg_task
-        if get_settings().sandbox_enabled:
-            with suppress(Exception):
-                from app.platform.sandbox import shutdown_warm_pool
-
-                await shutdown_warm_pool()
         await asyncio.gather(
             shutdown_live_exam_tasks(),
             shutdown_active_generations(),
             shutdown_knowledge_tasks(),
+            mcp_http.shutdown_mcp_http_managers(),
             bank.shutdown_import_tasks(),
             question_generation.shutdown_generation_tasks(),
             return_exceptions=True,
@@ -231,6 +237,7 @@ app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(question_generation.router, prefix="/api/v1")
 app.include_router(project_analysis.router, prefix="/api/v1")
 app.include_router(project_autopilot.router, prefix="/api/v1")
+app.include_router(project_cards.router, prefix="/api/v1")
 app.include_router(project_dossier.router, prefix="/api/v1")
 app.include_router(project_resume.router, prefix="/api/v1")
 app.include_router(assessment_feedback.router, prefix="/api/v1")
@@ -249,7 +256,17 @@ app.include_router(ops_eval.router, prefix="/api/v1")
 app.include_router(feedback_snapshot.router, prefix="/api/v1")
 app.include_router(trajectories.router, prefix="/api/v1")
 app.include_router(sandbox.router, prefix="/api/v1")
+app.include_router(runtime.router, prefix="/api/v1")
+app.include_router(devices.router, prefix="/api/v1")
+app.include_router(packs.router, prefix="/api/v1")
+app.include_router(captures.router, prefix="/api/v1")
+app.include_router(twin.router, prefix="/api/v1")
+app.include_router(dreaming.router, prefix="/api/v1")
+app.include_router(voice_mock.router, prefix="/api/v1")
+app.include_router(debrief.router, prefix="/api/v1")
+app.include_router(mcp_http.router)
 app.include_router(metrics_api.router)
+set_device_lookup_hook(lookup_workspace_devices)
 
 
 @app.get("/healthz")

@@ -44,7 +44,7 @@ def seed_factory(monkeypatch, *, second_queued=True):
         # The seed helper stubs the origin exam. Queue practice submissions with
         # the same stored configuration the separate API and worker will read.
         from app.domains.assessment import jobs as assessment_jobs
-        from app.domains.project.autopilot import config as project_autopilot_config
+        from app.domains.project import runtime_cfg as project_autopilot_config
         monkeypatch.setattr(assessment_jobs, 'runtime_config', project_autopilot_config.runtime_config)
         path=await prepare_path(session,workspace,task.id)
         activities=[await session.get(LearningActivity,row['id']) for row in path['activities'][:2]]

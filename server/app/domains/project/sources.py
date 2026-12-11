@@ -9,9 +9,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from pathlib import Path, PurePosixPath
 import re
+import sys
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from urllib.parse import quote
 
 import httpx
@@ -20,70 +21,28 @@ from app.platform.repos import gitcode_read as gitcode_repo
 from app.platform.repos import github_read as github_repo
 from app.platform.repos.transport import stream_repo
 
+
+def _ensure_codekit() -> None:
+    try:
+        import codekit  # noqa: F401
+    except ImportError:
+        pkg_dir = Path(__file__).resolve().parents[4] / "packages" / "codekit"
+        if pkg_dir.is_dir() and str(pkg_dir) not in sys.path:
+            sys.path.insert(0, str(pkg_dir))
+
+
+_ensure_codekit()
+from codekit.sources import (  # noqa: E402
+    EphemeralUploadProvider,
+    extract_generic_skeleton,
+    extract_python_skeleton,
+    is_safe_source_path,
+    redact_source,
+    redact_value,
+)
+
 MAX_DOWNLOAD_BYTES = 768_000
 MAX_TREE_FILES = 4000
-_TEXT_EXTENSIONS = {
-    ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".java",
-    ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php",
-    ".swift", ".kt", ".kts", ".scala", ".sh", ".ps1", ".sql", ".proto",
-    ".graphql", ".vue", ".svelte", ".html", ".css", ".scss", ".md", ".rst",
-    ".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".xml", ".gradle",
-}
-_SKIP_PARTS = {
-    ".git", ".venv", "venv", "node_modules", "vendor", "dist", "build", ".next",
-    "__pycache__", ".idea", ".vscode", ".ssh", ".aws", ".azure", "credentials",
-    "secrets", "personal", "attachments", "exports", "backups", "data", "datasets",
-    "logs", ".tmp", ".codex", ".agents",
-}
-_SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock",
-               "id_rsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc"}
-_SECRET_NAME = re.compile(r"(^|[._-])(secrets?|credentials?|tokens?|passwords?)([._-]|$)", re.I)
-
-
-def is_safe_source_path(path: str) -> bool:
-    if not isinstance(path, str) or not path or len(path) > 512 or path.endswith("/"):
-        return False
-    if "\\" in path or any(ord(c) < 32 for c in path) or ":" in path or path.startswith("/"):
-        return False
-    parts = path.split("/")
-    if any(p in ("", ".", "..") or p.casefold() in _SKIP_PARTS for p in parts):
-        return False
-    name = parts[-1].casefold()
-    if name.startswith(".env") or name in _SKIP_NAMES or _SECRET_NAME.search(name):
-        return False
-    return PurePosixPath(name).suffix in _TEXT_EXTENSIONS or name in {"readme", "dockerfile", "makefile", "cmakelists.txt", "containerfile"}
-
-
-def _redacted_lines(match: re.Match) -> str:
-    return "[REDACTED]" + "\n" * match.group(0).count("\n")
-
-
-def redact_source(text: str) -> str:
-    """Best-effort credential filtering that preserves source line numbering."""
-    text = re.sub(r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
-                  _redacted_lines, text, flags=re.S)
-    text = re.sub(r"(?i)\b(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{16,}|AKIA[A-Z0-9]{16})\b", "[REDACTED]", text)
-    text = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^\s/'\"]+:[^\s/@'\"]+@", r"\1[REDACTED]@", text)
-    # Includes common config assignments and JSON/YAML header values. Preserve
-    # the key and line, but not the value. Calls to getenv remain understandable
-    # elsewhere in the source; no secret value is needed for architecture review.
-    text = re.sub(
-        r'''(?im)(["']?(?:[\w-]*(?:api[_-]?key|access[_-]?key|client[_-]?secret|secret[_-]?key|password|passwd|token|authorization)[\w-]*)["']?\s*(?::[^=\n]{0,30})?\s*[:=]\s*)([^\n]+)''',
-        lambda m: m.group(1) + '"[REDACTED]"', text,
-    )
-    return text
-
-
-def redact_value(value):
-    """Sanitize string values without running source regexes over JSON syntax."""
-    if isinstance(value, str):
-        return redact_source(value)
-    if isinstance(value, list):
-        return [redact_value(item) for item in value]
-    if isinstance(value, dict):
-        return {key: "[REDACTED]" if re.search(r"(?i)(api[_-]?key|access[_-]?key|client[_-]?secret|secret[_-]?key|password|passwd|token|authorization)", str(key))
-                else redact_value(item) for key, item in value.items()}
-    return value
 
 
 @dataclass

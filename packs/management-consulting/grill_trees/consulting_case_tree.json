@@ -1,0 +1,54 @@
+{
+  "id": "consulting_case_tree",
+  "label_zh": "管理咨询 · Case 四阶追问树",
+  "label_en": "Management Consulting · 4-Stage Case Tree",
+  "stages": [
+    {
+      "id": "clarify",
+      "label_zh": "1. 问题澄清",
+      "label_en": "1. Clarify",
+      "hint_zh": "锁定商业目标、时间窗口、地域/客群范围与核心口径约束",
+      "hint_en": "Align commercial objective, timeline, scope, and metric definitions",
+      "probes": [
+        "目标指标是利润率提升还是绝对利润增长？客户可接受的回本周期与预算上限是多少？",
+        "下滑/增长异常是全渠道普遍现象，还是集中在特定区域、客群或产品线？"
+      ]
+    },
+    {
+      "id": "issue_tree",
+      "label_zh": "2. 假设树拆解",
+      "label_en": "2. Issue Tree",
+      "hint_zh": "构建 MECE 问题树或北极星指标树，声明先验证哪条分支的假设与依据",
+      "hint_en": "Build a custom MECE / North Star tree and state hypothesis priority",
+      "probes": [
+        "这几个分支是否互斥穷举？如果让你先查第一条分支，你的初始商业假设是什么？",
+        "请用公式树而非名词清单展开：价格、销量、产品组合与成本结构分别怎么影响最终结果？"
+      ]
+    },
+    {
+      "id": "quant_exhibit",
+      "label_zh": "3. 定量与 Exhibit",
+      "label_en": "3. Quant & Exhibit",
+      "hint_zh": "读表抓拐点、先列算式再代入数值、校验单位与盈亏平衡边界",
+      "hint_en": "Read exhibit anomalies, state equations before numbers, sanity-check units",
+      "probes": [
+        "请先写出计算公式并核对单位量级，再代入数据给出结果和商业敏感性范围。",
+        "这个数值背后有什么反常识的经营信号？如果关键假设恶化 20%，结论会翻转吗？"
+      ]
+    },
+    {
+      "id": "synthesis",
+      "label_zh": "4. 金字塔收口",
+      "label_en": "4. Synthesis",
+      "hint_zh": "30 秒电梯汇报：结论先行 → 2-3 条量化论据 → 核心风险与 90 天下一步",
+      "hint_en": "30s Pyramid synthesis: recommendation first, quantified pillars, risks & next steps",
+      "probes": [
+        "假设客户 CEO 现在走进会议室只有 30 秒，请用结论先行的金字塔结构直接拍板建议。",
+        "这套方案最容易在哪里翻车？你建议第一周先验证哪两个低成本试点动作？"
+      ]
+    }
+  ],
+  "rubric_zh": "【管理咨询 Case 四阶考纲】\n严格沿「1. 问题澄清 → 2. MECE 假设树拆解 → 3. 定量推演与 Exhibit 解读 → 4. 金字塔收口汇报」推进：\n- 拒绝未澄清就套通用模板；\n- 用户卡壳时先调用 render_visual（mindmap/table/chart）搭出树形或算式骨架讲透第一性原理，再换条件场景当场复测；\n- 严厉核对数量级、单位与分子/分母混淆陷阱。",
+  "rubric_en": "[Consulting Case 4-Stage Tree]\nProbe across Clarify -> MECE Issue Tree -> Quant & Exhibit -> Pyramid Synthesis. When stalled, render visual framework first, then retest on a fresh scenario twist.",
+  "target": "case"
+}

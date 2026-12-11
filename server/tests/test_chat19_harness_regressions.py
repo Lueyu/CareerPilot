@@ -33,10 +33,10 @@ from app.ai.llm.stream import ChatCompletionStream, DsmlStreamFilter, strip_dsml
 from app.ai.memory.long_term.budget_assembler import build_layered_memory_context, build_memory_context
 from app.api.v1 import study_chat as chat_api
 from app.config import get_settings
-from app.domains.project.autopilot import sources as autopilot_sources
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit.autopilot import sources as autopilot_sources
 from app.domains.study import chat as chat_worker
 from app.domains.study.blocks import block_prompt, extract_blocks
-from app.domains.study.chat.capacity import select_turn_tool_flags
 from app.domains.study.chat.tool_fit import attach_prompt_debug
 from app.domains.study.import_extract import _fast_extraction_cfg, parse_llm_extracted_questions
 from app.domains.study.import_staging import parse_and_stage_chat_materials
@@ -333,10 +333,7 @@ async def test_m2_react_keeps_tool_choice_auto_counts_visual_calls_and_sanitizes
 ):
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     calls_seen: list[dict] = []
-    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "评测怎么做的？")
-    tools = get_study_chat_native_tools(
-        **{k: v for k, v in flags.items() if k.startswith("include_")}
-    )
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
 
     async def fake_llm_caller(messages, passed_tools, tool_choice, round_no):
         calls_seen.append(
@@ -403,10 +400,7 @@ async def test_m2_react_dsml_only_followup_never_revives_initial_dsml_and_caps_v
     monkeypatch, db_session, test_workspace
 ):
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
-    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "讲解")
-    tools = get_study_chat_native_tools(
-        **{k: v for k, v in flags.items() if k.startswith("include_")}
-    )
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
     round_calls = 0
 
     async def fake_llm_caller(messages, passed_tools, tool_choice, round_no):
@@ -633,101 +627,37 @@ async def test_m2_study_chat_deduplicates_duplicate_diagrams_and_recovers_from_d
 # ---------------------------------------------------------------------------
 
 def test_m3_tool_registry_categorization_intent_gating_and_prompt_alignment():
-    # include_proposal_tools=False MUST NOT drop import, autonomous memory, or folder tools
-    tools = get_study_chat_native_tools(
-        include_proposal_tools=False,
-        include_project_tools=False,
-        include_visual_tools=True,
-        include_import_tools=True,
-        include_folder_tools=True,
-    )
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
     names = [t["function"]["name"] for t in tools]
-    assert "advance_import_question" in names
-    assert "get_session_import_checklist" in names
-    assert "memory_save" in names
-    assert "memory_update" in names
-    assert "memory_forget" in names
-    assert "list_authorized_folder" in names
-    assert "propose_study_note" not in names
-    assert "search_code" not in names
-    assert "read_file_lines" not in names
+    assert {
+        "describe_capabilities",
+        "get_settings",
+        "propose_settings_patch",
+        "query_resources",
+        "get_resource",
+        "propose_resource_change",
+        "run_workflow",
+        "load_skill",
+        "render_visual",
+        "ui_navigate",
+        "search_knowledge",
+    } == set(names)
+    assert not any(n.startswith("code_") for n in names)
+    assert len(tools) == 11
 
-    # Conceptual turn without bound project, import, or exam must prune aggressively (< 18 tools, < 8k tokens)
-    flags = select_turn_tool_flags(
-        {
-            "action": "explain",
-            "mode": "free",
-            "project_id": None,
-            "nl_bound_project_id": None,
-            "has_authorized_folder": False,
-            "has_import_staging": False,
-            "exam_id": None,
-        },
-        question="什么是 Transformer 的注意力缩放因子 sqrt(d_k)？",
-    )
-    assert flags["include_project_tools"] is False
-    assert flags.get("include_import_tools") is False
-
-    tool_kwargs = {k: v for k, v in flags.items() if k.startswith("include_")}
-    pruned_tools = get_study_chat_native_tools(**tool_kwargs)
-    assert len(pruned_tools) < 18
     tool_tokens = DEFAULT_TOKEN_COUNTER.count_messages(
-        [], tools=pruned_tools, provider="deepseek", model="deepseek-chat"
+        [], tools=tools, provider="deepseek", model="deepseek-chat"
     ).tokens
     assert tool_tokens < 8000
 
-    # Deterministic static ordering -> identical SHA256 across calls
-    sha1 = hashlib.sha256(json.dumps(pruned_tools, sort_keys=False).encode("utf-8")).hexdigest()
-    pruned_tools_2 = get_study_chat_native_tools(**tool_kwargs)
-    sha2 = hashlib.sha256(json.dumps(pruned_tools_2, sort_keys=False).encode("utf-8")).hexdigest()
+    sha1 = hashlib.sha256(json.dumps(tools, sort_keys=False).encode("utf-8")).hexdigest()
+    tools_2 = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
+    sha2 = hashlib.sha256(json.dumps(tools_2, sort_keys=False).encode("utf-8")).hexdigest()
     assert sha1 == sha2
 
-    # agent_tools_prompt without project tools must not advertise search_code / read_file_lines
     sys_prompt = agent_tools_prompt("zh-CN", include_project_tools=False)
-    assert "`search_code`" not in sys_prompt
-    assert "`read_file_lines`" not in sys_prompt
-
-
-def test_eval_a2_memory_tool_gating_tight_cues_no_write_exclusion_and_proposal_decoupling():
-    # SC-PSIM-17#t3: casual "我是..." in read-only resume review must NOT expose memory write tools
-    resume_flags = select_turn_tool_flags(
-        {"action": "project", "mode": "project"},
-        "我是简历上写了个日均10万QPS的网关，面试官会怎么追问？",
-    )
-    assert resume_flags["include_memory_tools"] is False
-
-    # SC-PSIM-40#t2: explicit no-write directive forces include_memory_tools=False (even with grill or memory cue)
-    no_write_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free"},
-        "别建任务，也别写库，先聊思路",
-    )
-    assert no_write_flags["include_memory_tools"] is False
-
-    no_write_override_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free", "coach": {"active_skills": ["grill"]}},
-        "记住今天先别保存也不要写库，只讨论方案",
-    )
-    assert no_write_override_flags["include_memory_tools"] is False
-
-    # Explicit forget command overrides no-write guard so user can still delete/forget memories
-    forget_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free"},
-        "别保存新内容，先把之前的旧偏好删除记忆",
-    )
-    assert forget_flags["include_memory_tools"] is True
-
-    # Decoupled from include_proposal_tools: practice/critique/note cues alone do NOT enable autonomous memory writes
-    proposal_only_flags = select_turn_tool_flags(
-        {"action": "critique", "mode": "free"},
-        "帮我出3道分布式锁练习题",
-    )
-    assert proposal_only_flags["include_proposal_tools"] is True
-    assert proposal_only_flags["include_memory_tools"] is False
-
-    # Explicit memory commands still enable memory tools
-    for prompt in ("记住我的偏好", "我叫猎宇，以后请直接给结论", "Remember my goal and call me Alex"):
-        mem_flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, prompt)
-        assert mem_flags["include_memory_tools"] is True, f"Expected memory tools for: {prompt}"
+    assert "`code_search_text`" not in sys_prompt
+    assert "`code_read_slices`" not in sys_prompt
 
 
 def test_m3_attach_prompt_debug_records_honest_prompt_assembly_snapshot():
@@ -1345,12 +1275,10 @@ async def test_m5_windows_winerror_10054_exception_handler_suppresses_benign_dis
 async def test_gate2_react_blocks_pruned_tool_call_execution(monkeypatch, db_session, test_workspace):
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     tools = get_study_chat_native_tools(
-        include_proposal_tools=False,
         include_project_tools=False,
-        include_visual_tools=True,
-        include_import_tools=False,
+        include_web_search_tools=False,
     )
-    assert all(t["function"]["name"] != "search_code" for t in tools)
+    assert all(t["function"]["name"] != "code_search_text" for t in tools)
 
     async def fake_caller(messages, passed_tools, tool_choice, round_no):
         return LLMCallResult(ok=True, content="未绑定项目时不执行源码检索。", tool_calls=(), finish_reason="stop")
@@ -1359,7 +1287,7 @@ async def test_gate2_react_blocks_pruned_tool_call_execution(monkeypatch, db_ses
         ok=True,
         content="",
         tool_calls=(
-            ToolCallItem(id="tc_pruned_1", name="search_code", arguments='{"query":"orchestrator"}'),
+            ToolCallItem(id="tc_pruned_1", name="code_search_text", arguments='{"query":"orchestrator"}'),
         ),
         finish_reason="tool_calls",
     )
@@ -1378,7 +1306,7 @@ async def test_gate2_react_blocks_pruned_tool_call_execution(monkeypatch, db_ses
         include_proposal_tools=False,
     )
     assert any(
-        s.tool_name == "search_code" and s.status == "error" and s.error_code == "unknown_or_forbidden_tool"
+        s.tool_name == "code_search_text" and s.status == "error" and s.error_code == "unknown_or_forbidden_tool"
         for s in outcome.steps
     )
     assert "未绑定项目" in outcome.final_text
@@ -1629,19 +1557,18 @@ async def test_eval_m2_non_visual_dedup_repeat_cap_and_visual_retry_exhaustion()
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(ToolCallItem(id="tc_dup_2", name="get_user_memory", arguments='{"query": "prefs"}'),),
+                tool_calls=(ToolCallItem(id="tc_dup_2", name="search_knowledge", arguments='{"query": "prefs"}'),),
             )
         return LLMCallResult(ok=True, content="已基于缓存观测直接总结。", finish_reason="stop")
 
-    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "记住我的偏好")
-    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
 
     outcome_dedup = await run_bounded_react_loop(
         initial_result=LLMCallResult(
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id="tc_dup_1", name="get_user_memory", arguments='{"query":"prefs"}'),),
+            tool_calls=(ToolCallItem(id="tc_dup_1", name="search_knowledge", arguments='{"query":"prefs"}'),),
         ),
         base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "prefs"}],
         tools=tools,
@@ -1926,9 +1853,8 @@ async def test_eval_m2_run_stream_attempt_active_grace_and_silent_hang(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_eval_m2_clarification_gate_disables_visual_tools_and_blocks(monkeypatch):
-    from app.domains.study.chat import orchestrator as orch
-    from app.domains.study.chat.prompt_composer import _compose_request
+async def test_eval_m2_router_never_disables_tools_and_keeps_system_prefix_stable(monkeypatch):
+    from app.domains.study.chat.prompt_composer import _compose_request, resolve_turn_tool_gating
 
     hd = SimpleNamespace(
         needs_clarification=True,
@@ -1937,8 +1863,9 @@ async def test_eval_m2_clarification_gate_disables_visual_tools_and_blocks(monke
         role="coach",
         action="explain",
         panel_intent=None,
+        matched_rule_id="default_concept_explain",
     )
-    row = SimpleNamespace(id=77, workspace_id=1, context={"topic": "Clarification Test"}, active_mode="free")
+    row = SimpleNamespace(id=77, workspace_id=1, context={"topic": "Non-blocking Router"}, active_mode="free")
     reply = SimpleNamespace(id=101, project_id=None, action="explain", sources=[])
     user_msg = SimpleNamespace(id=100, role="user", content="帮我看看那个东西为什么不对劲", project_id=None)
     turn = {
@@ -1959,94 +1886,30 @@ async def test_eval_m2_clarification_gate_disables_visual_tools_and_blocks(monke
     trace = {"latency": {}, "calls": []}
     _compose_request(turn, trace, "zh-CN")
 
-    assert turn["tool_flags"]["include_visual_tools"] is False
-    assert turn["proactive_diagram"] is False
-    assert "render_analogy_card" not in turn["instruction"]
-    gate_dir = (turn["request_data"].get("turn_directives") or {}).get("clarification_gate", "")
-    assert "do NOT render visual cards or diagrams" in gate_dir
+    clar_active, _is_grill, allow_tools = resolve_turn_tool_gating(turn, turn["question"])
+    assert clar_active is False
+    assert allow_tools is True
+    assert "clarification_gate" not in (turn["request_data"].get("turn_directives") or {})
 
-    captured_calls: list[dict] = []
-
-    async def _fake_run_stream_attempt(
-        adapter, cfg, model, messages, allowance, call, remaining, first_content_timeout, **kwargs
-    ):
-        captured_calls.append(
-            {
-                "tools": kwargs.get("tools"),
-                "tool_choice": kwargs.get("tool_choice"),
-                "outer_deadline": kwargs.get("outer_deadline"),
-            }
-        )
-        # Even if model emits unsolicited study-blocks fence, clarification gate must suppress blocks
-        content = (
-            "请问你具体想排查哪一部分？是项目源码实现，还是分布式系统的某个概念？\n"
-            "```study-blocks\n"
-            + json.dumps([_sample_diagram_dict("不应渲染")], ensure_ascii=False)
-            + "\n```"
-        )
-        return LLMCallResult(ok=True, content=content, finish_reason="stop", usage={"completion_tokens": 30}), []
-
-    async def _fake_resolve_cfg(_pkg_mod, _turn, _deadline):
-        return {"provider": "deepseek", "model": "deepseek-chat", "api_key": "sk-test"}
-
-    pkg = orch._pkg()
-    monkeypatch.setattr(pkg, "resolve_turn_llm_config", _fake_resolve_cfg)
-    monkeypatch.setattr(pkg, "AgentAdapter", lambda: SimpleNamespace(active=True))
-    monkeypatch.setattr(orch, "run_stream_attempt", _fake_run_stream_attempt)
-    profile = SimpleNamespace(
-        tier="flash",
-        identity="deepseek:deepseek-chat",
-        capabilities={"text", "stream"},
-        config={"provider": "deepseek", "model": "deepseek-chat", "api_key": "sk-test"},
-        context=32000,
-        output_tokens=4096,
+    hd_high = SimpleNamespace(
+        needs_clarification=False,
+        confidence=0.88,
+        clarification_options=(),
+        role="interviewer",
+        action="interview",
+        panel_intent="mock",
+        matched_rule_id="intent_mock",
     )
-    monkeypatch.setattr(orch, "tutoring_profiles", lambda *a, **kw: ([profile], {}))
-
-    saved_terminal: list[dict] = []
-
-    async def _save(stage, **vals):
-        if vals.get("status") == "completed":
-            saved_terminal.append(vals)
-
-    async def _fail(kind, msg, error_detail=None):
-        raise AssertionError(f"Unexpected fail: {kind}: {msg}")
-
-    deadline = time.monotonic() + 60.0
-    await orch._generate(turn, get_settings(), deadline=deadline, trace=trace, save=_save, fail=_fail, language="zh-CN")
-
-    assert len(captured_calls) == 1
-    assert captured_calls[0]["tools"] is None
-    assert captured_calls[0]["tool_choice"] is None
-    assert captured_calls[0]["outer_deadline"] == deadline
-    assert not turn["coach"].get("blocks")
-    assert saved_terminal and "study-blocks" not in saved_terminal[0]["content"]
-
-    # When action="diagram" and needs_clarification=True, artifact MUST be None (never force invalid_artifact)
-    diag_turn = {
-        "action": "diagram",
-        "question": "帮我画个那个东西的图",
-        "history": [SimpleNamespace(id=102, role="user", content="帮我画个那个东西的图", project_id=None)],
-        "project_id": None,
-        "sources": [],
-        "coach": {},
-        "reply": SimpleNamespace(id=103, project_id=None, action="diagram", sources=[]),
-        "row": row,
-        "prior": [],
-        "hybrid_decision": hd,
-        "submitted_at": time.monotonic(),
-        "message_id": 103,
-        "attempt": 1,
-    }
-    _compose_request(diag_turn, {"latency": {}, "calls": []}, "zh-CN")
-    assert diag_turn["artifact"] is None
-    assert diag_turn["tool_flags"]["include_visual_tools"] is False
+    turn["hybrid_decision"] = hd_high
+    prefix_before = turn["instruction"]
+    _compose_request(turn, trace, "zh-CN")
+    assert turn["instruction"] == prefix_before
+    assert "Non-blocking router hint" in (turn["request_data"].get("turn_directives") or {}).get("router_hint", "")
 
 
 @pytest.mark.asyncio
 async def test_eval_m2_multi_round_visual_prose_preserved_on_continuation_and_round1_failure():
-    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "讲清楚幂等重试")
-    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
     valid_diag = {k: v for k, v in _sample_diagram_dict("幂等重试流程").items() if k != "type"}
     round0_prose = "## 一、核心原理\n\n请求携带唯一幂等键，服务端先查重再执行状态变更。"
 
@@ -2111,8 +1974,7 @@ async def test_eval_m2_tool_calls_wire_arg_sanitization_and_transient_reasoning_
         seen_assistant_wires.extend(m for m in msgs if m.get("role") == "assistant")
         return LLMCallResult(ok=True, content="降级纯文本回复。", finish_reason="stop")
 
-    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "解释架构")
-    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+    tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
 
     initial_meta = {"_transient_reasoning_content": "先分析 tool_calls 参数结构"}
     outcome = await run_bounded_react_loop(
@@ -2180,26 +2042,3 @@ async def test_eval_m2_tool_calls_wire_arg_sanitization_and_transient_reasoning_
     assert res.finish_reason == "tool_calls"
     assert res.meta.get("_transient_reasoning_content") == "流式推理内容"
 
-
-def test_eval_p32_p33_explicit_long_term_goal_override_unlocks_memory_tools() -> None:
-    """SC-PSIM-32#t1 / SC-PSIM-33#t1: explicit long-term goal/preference overwrite cues unlock memory tools."""
-    from app.domains.study.chat.capacity import select_turn_tool_flags
-
-    p32_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free"},
-        "先别按我之前那个 Java 后端来了，我现在想主攻 Python AI Agent 工程，这个长期目标你改一下，后面都按这个来。",
-    )
-    assert p32_flags["include_memory_tools"] is True
-
-    p33_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free"},
-        "先改一下我的长期目标：我不面纯 Java 业务后端了，现在主攻 Python AI Agent 工程。把之前记的那套旧偏好覆盖掉。",
-    )
-    assert p33_flags["include_memory_tools"] is True
-
-    # Negative-write guard still wins when user explicitly forbids persistence
-    no_write_flags = select_turn_tool_flags(
-        {"action": "explain", "mode": "free"},
-        "先别保存，别写库，我只是随便聊聊长期目标。",
-    )
-    assert no_write_flags["include_memory_tools"] is False

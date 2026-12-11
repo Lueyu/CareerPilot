@@ -79,12 +79,13 @@ async def _fetch_github_bundle(
             rdesc = str(r.get("description") or "").strip()
             rlang = str(r.get("language") or "").strip()
             lines.append(f"- {rname} ({rlang}): {rdesc}" if rlang else f"- {rname}: {rdesc}")
-            repo_summaries.append({"full_name": rname, "url": r.get("html_url"), "language": rlang, "description": rdesc[:200], "stars": r.get("stargazers_count", 0)})
+            repo_summaries.append({"full_name": rname, "url": r.get("html_url"), "html_url": r.get("html_url"), "language": rlang, "description": rdesc[:200], "stars": r.get("stargazers_count", 0)})
+        top_repos = repo_summaries[:3]
         return {
             "fetch_status": "live", "fetch_mode": "live", "text": "\n".join(lines),
             "file_tree": [], "stack_hints": [r["language"] for r in repo_summaries if r.get("language")],
             "name_hint": user_data.get("name") or f"{owner} GitHub", "default_branch": "",
-            "extra_meta": {"github_profile_repos": repo_summaries},
+            "extra_meta": {"github_profile_repos": repo_summaries, "top_repos": top_repos},
             "fetch_warning": "", "platform_guidance": "", "fallback_actions": [], "needs_manual_supplement": False,
         }
 
@@ -168,7 +169,35 @@ async def _fetch_gitee_bundle(parsed: dict[str, Any], *, transport: httpx.AsyncB
 
     owner, repo, branch = parsed["owner"], parsed["repo"], parsed["branch"]
     if not (owner and repo):
-        return await _si._fetch_webpage_bundle(parsed, transport=transport)
+        if parsed.get("category") == "code_profile" and owner:
+            repos_out = await _si.safe_fetch_external_url(
+                f"https://gitee.com/api/v5/users/{quote(owner, safe='')}/repos?sort=updated&per_page=3",
+                headers={"Accept": "application/json"},
+                transport=transport,
+            )
+            if not repos_out.ok:
+                return _si._failed_bundle(parsed, "fetch_failed", f"Gitee 用户主页拉取失败（HTTP {repos_out.status_code or repos_out.error_kind}）")
+            repo_list = json.loads(repos_out.body or "[]")
+            repo_summaries = [
+                {
+                    "full_name": str(r.get("full_name") or r.get("name") or ""),
+                    "url": r.get("html_url"),
+                    "html_url": r.get("html_url"),
+                    "language": str(r.get("language") or ""),
+                    "description": str(r.get("description") or "")[:200],
+                    "stars": r.get("stargazers_count", 0),
+                }
+                for r in repo_list[:3] if isinstance(r, dict)
+            ]
+            return {
+                "fetch_status": "live", "fetch_mode": "live",
+                "text": "\n".join(f"- {r['full_name']}: {r['description']}" for r in repo_summaries) or f"# {owner} Gitee",
+                "file_tree": [], "stack_hints": [r["language"] for r in repo_summaries if r.get("language")],
+                "name_hint": f"{owner} Gitee", "default_branch": "",
+                "extra_meta": {"top_repos": repo_summaries},
+                "fetch_warning": "", "platform_guidance": "", "fallback_actions": [], "needs_manual_supplement": False,
+            }
+        return _si._failed_bundle(parsed, "fetch_failed", "Gitee 链接缺少完整的 owner/repo 信息。")
     base = f"https://gitee.com/api/v5/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
     meta_out = await _si.safe_fetch_external_url(base, headers={"Accept": "application/json"}, transport=transport)
     if not meta_out.ok:
@@ -205,7 +234,35 @@ async def _fetch_gitlab_bundle(parsed: dict[str, Any], *, transport: httpx.Async
 
     owner, repo, branch = parsed["owner"], parsed["repo"], parsed["branch"]
     if not (owner and repo):
-        return await _si._fetch_webpage_bundle(parsed, transport=transport)
+        if parsed.get("category") == "code_profile" and owner:
+            repos_out = await _si.safe_fetch_external_url(
+                f"https://gitee.com/api/v5/users/{quote(owner, safe='')}/repos?sort=updated&per_page=3",
+                headers={"Accept": "application/json"},
+                transport=transport,
+            )
+            if not repos_out.ok:
+                return _si._failed_bundle(parsed, "fetch_failed", f"Gitee 用户主页拉取失败（HTTP {repos_out.status_code or repos_out.error_kind}）")
+            repo_list = json.loads(repos_out.body or "[]")
+            repo_summaries = [
+                {
+                    "full_name": str(r.get("full_name") or r.get("name") or ""),
+                    "url": r.get("html_url"),
+                    "html_url": r.get("html_url"),
+                    "language": str(r.get("language") or ""),
+                    "description": str(r.get("description") or "")[:200],
+                    "stars": r.get("stargazers_count", 0),
+                }
+                for r in repo_list[:3] if isinstance(r, dict)
+            ]
+            return {
+                "fetch_status": "live", "fetch_mode": "live",
+                "text": "\n".join(f"- {r['full_name']}: {r['description']}" for r in repo_summaries) or f"# {owner} Gitee",
+                "file_tree": [], "stack_hints": [r["language"] for r in repo_summaries if r.get("language")],
+                "name_hint": f"{owner} Gitee", "default_branch": "",
+                "extra_meta": {"top_repos": repo_summaries},
+                "fetch_warning": "", "platform_guidance": "", "fallback_actions": [], "needs_manual_supplement": False,
+            }
+        return _si._failed_bundle(parsed, "fetch_failed", "Gitee 链接缺少完整的 owner/repo 信息。")
     proj_path = quote(f"{owner}/{repo}", safe="")
     base = f"https://gitlab.com/api/v4/projects/{proj_path}"
     meta_out = await _si.safe_fetch_external_url(base, headers={"Accept": "application/json"}, transport=transport)
@@ -241,7 +298,35 @@ async def _fetch_gitcode_bundle(parsed: dict[str, Any], *, transport: httpx.Asyn
 
     owner, repo, branch = parsed["owner"], parsed["repo"], parsed["branch"]
     if not (owner and repo):
-        return await _si._fetch_webpage_bundle(parsed, transport=transport)
+        if parsed.get("category") == "code_profile" and owner:
+            repos_out = await _si.safe_fetch_external_url(
+                f"https://gitee.com/api/v5/users/{quote(owner, safe='')}/repos?sort=updated&per_page=3",
+                headers={"Accept": "application/json"},
+                transport=transport,
+            )
+            if not repos_out.ok:
+                return _si._failed_bundle(parsed, "fetch_failed", f"Gitee 用户主页拉取失败（HTTP {repos_out.status_code or repos_out.error_kind}）")
+            repo_list = json.loads(repos_out.body or "[]")
+            repo_summaries = [
+                {
+                    "full_name": str(r.get("full_name") or r.get("name") or ""),
+                    "url": r.get("html_url"),
+                    "html_url": r.get("html_url"),
+                    "language": str(r.get("language") or ""),
+                    "description": str(r.get("description") or "")[:200],
+                    "stars": r.get("stargazers_count", 0),
+                }
+                for r in repo_list[:3] if isinstance(r, dict)
+            ]
+            return {
+                "fetch_status": "live", "fetch_mode": "live",
+                "text": "\n".join(f"- {r['full_name']}: {r['description']}" for r in repo_summaries) or f"# {owner} Gitee",
+                "file_tree": [], "stack_hints": [r["language"] for r in repo_summaries if r.get("language")],
+                "name_hint": f"{owner} Gitee", "default_branch": "",
+                "extra_meta": {"top_repos": repo_summaries},
+                "fetch_warning": "", "platform_guidance": "", "fallback_actions": [], "needs_manual_supplement": False,
+            }
+        return _si._failed_bundle(parsed, "fetch_failed", "Gitee 链接缺少完整的 owner/repo 信息。")
     token = await _si._resolve_gitcode_token()
     gc_headers = {"Accept": "application/json"}
     if token:

@@ -2,26 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { StaticRouter } from 'react-router-dom/server.js';
-import { AppStateProvider } from '../src/components/AppState.tsx';
 import * as client from '../src/api/client.ts';
-import Dashboard from '../src/pages/Dashboard.tsx';
-import Profile from '../src/pages/Profile.tsx';
-import ProfileDetail from '../src/pages/ProfileDetail.tsx';
-import ExamCenter from '../src/pages/ExamCenter.tsx';
-import DiagnosisReport from '../src/pages/DiagnosisReport.tsx';
-import Learning from '../src/pages/Learning.tsx';
-import LearningTask from '../src/pages/LearningTask.tsx';
-
-const render = (Page, path = '/') => renderToStaticMarkup(React.createElement(StaticRouter, { location: path },
-  React.createElement(AppStateProvider, null, React.createElement(Page))));
-
-for (const [name, Page] of Object.entries({ Dashboard, Profile, ProfileDetail, ExamCenter, DiagnosisReport, Learning, LearningTask })) {
-  test(`${name} never substitutes demo evidence while real data is unavailable`, () => {
-    const html = render(Page);
-    assert.doesNotMatch(html, /DEMO|EV-041|2\.7\/5|所有已评估能力都达到|无重大缺口|让工具安全地重试|显式状态/);
-  });
-}
 
 test('API requests default to the personal workspace', async () => {
   const saved = globalThis.fetch;

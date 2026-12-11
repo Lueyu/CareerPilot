@@ -1,50 +1,22 @@
 """伴学单次流式生成尝试（SSE 实时推送 + 脏草稿异步落库）与有界 ReAct 多轮续写执行器。"""
 from __future__ import annotations
-import sys
+
 import asyncio
-import json
-import logging
 import re
+import sys
 import time
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, func, literal, select, update
-from sqlalchemy.dialects.postgresql import JSONB, array
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-
-from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
-from app.db import SessionLocal
-from app.platform.i18n.generation import generation_message, saved_language
-from app.platform.i18n.core import Locale, using_language
-from app.platform.i18n.core import message as localized_message
-from app.models.jd import JdSource
-from app.models.study_chat import StudyMessage, StudySession
-from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
-from app.platform.errors import build_error_object, classify_llm_error
-from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
-from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
-from app.ai.llm.stream import DsmlStreamFilter, strip_dsml_markup
-from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
-from app.platform.security.outbound import OutboundPolicyError
-from app.ai.llm.billing import BillingScope, BudgetPolicyError
-from app.domains.study.chat.capacity import generation_event, interrupted_coach
-from app.domains.study.routing_policy import (
-    POLICY_VERSION,
-    STREAM_CAPABILITIES,
-    transient_failure,
-    tutoring_intent,
-    tutoring_profiles,
-)
+from sqlalchemy import func, select
 
 from app.ai.harness.loop import BoundedReActBudget, run_bounded_react_loop
 from app.ai.harness.tools import AgentToolContext
-from app.domains.study.chat.channels import (
-    STREAM_LIVE_PUSH_SECONDS,
-    _messages_tokens,
-)
+from app.ai.llm.adapter import LLMCallResult, is_context_length_result
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.ai.llm.stream import DsmlStreamFilter, strip_dsml_markup
+from app.ai.memory.short_term import compact_react_messages_for_retry
+from app.config import MAX_STUDY_TIMEOUT_SECONDS
+from app.domains.study.chat.channels import STREAM_LIVE_PUSH_SECONDS, _messages_tokens
+from app.models.study_chat import StudyMessage
 
 def _pkg():
     return sys.modules[__package__]
@@ -345,15 +317,24 @@ async def execute_study_react_turn(
     p_meta = (turn.get("coach") or {}).get("_principal") if isinstance(turn.get("coach"), dict) else None
     p_dict = p_meta if isinstance(p_meta, dict) else {}
     tool_ctx = AgentToolContext(
-        workspace_id=turn["row"].workspace_id,
-        session_id=turn["row"].id,
-        message_id=message_id,
+        workspace_id=turn["row"].workspace_id, session_id=turn["row"].id, message_id=message_id,
         project_id=turn.get("project_id"),
+        pack_id=turn.get("pack_id"),
+        pack_contract=turn.get("pack_contract"),
         skill_ids=tuple(int(x) for x in raw_skill_ids if isinstance(x, int) and not isinstance(x, bool)),
         is_owner=bool(p_dict.get("is_owner", turn.get("is_owner_ws", False))),
         account_id=p_dict.get("account_id") if isinstance(p_dict.get("account_id"), int) else None,
         account_tier=str(p_dict.get("account_tier") or "standard"),
         auth_method=str(p_dict.get("auth_method") or "pat"),
+        channel="web", is_demo=bool(turn.get("is_demo")),
+        session_write_mode="readonly" if turn.get("session_write_mode") == "readonly" else "normal",
+        spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
+        paired_devices=tuple(turn.get("paired_devices") or ()),
+        online_devices=tuple(turn["online_devices"]) if turn.get("online_devices") is not None else None,
+        device_capabilities=frozenset(turn.get("device_capabilities") or ()),
+        settings_values=dict(turn.get("settings_values") or {}),
+        has_ephemeral_code_upload=bool(turn.get("has_ephemeral_code_upload")),
+        web_search_enabled=bool(turn.get("web_search_enabled")),
     )
 
     async def _react_llm_caller(react_messages, react_tools, react_tool_choice, round_no):
@@ -438,7 +419,7 @@ async def execute_study_react_turn(
                 live_content_state[0] = "\n\n".join([*prior_visual_stream, vis_fu_content])
             else:
                 live_content_state[0] = vis_fu_content
-            if fu_result.tool_calls and all(tc.name.startswith("render_") for tc in fu_result.tool_calls):
+            if fu_result.tool_calls and all(tc.name == "render_visual" or tc.name.startswith("render_") for tc in fu_result.tool_calls):
                 if vis_fu_content.strip():
                     prior_visual_stream.append(vis_fu_content.strip())
         if fu_result.ok and (bool(clean_fu_content.strip()) or bool(fu_result.tool_calls)):
@@ -472,7 +453,7 @@ async def execute_study_react_turn(
 
     live_tool_steps: list[dict] = []
     live_content_state = [_visible_stream_text(strip_dsml_markup(result.content or "")[0])]
-    has_visual_initial = bool(result.tool_calls) and all(tc.name.startswith("render_") for tc in result.tool_calls)
+    has_visual_initial = bool(result.tool_calls) and all(tc.name == "render_visual" or tc.name.startswith("render_") for tc in result.tool_calls)
     prior_visual_stream = [live_content_state[0].strip()] if (has_visual_initial and live_content_state[0].strip()) else []
 
     def _publish_tool_step(step_rec) -> None:

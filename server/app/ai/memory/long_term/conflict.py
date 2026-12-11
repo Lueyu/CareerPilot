@@ -371,8 +371,12 @@ async def persist_extracted_candidates(
         ).all()
     )
 
-    embedder = get_embedding_provider()
-    cand_vectors = await embedder.embed_documents([c["content"] for c in filtered])
+    embedder: Any = None
+    try:
+        embedder = get_embedding_provider()
+        cand_vectors: list[list[float] | None] = await embedder.embed_documents([c["content"] for c in filtered])
+    except Exception:
+        cand_vectors = [None for _ in filtered]
 
     created: list[MemoryItem] = []
     for idx, cand in enumerate(filtered):
@@ -481,12 +485,12 @@ async def persist_extracted_candidates(
             meta=meta,
             freshness="CURRENT",
             revision=1,
-            embedding_model=embedder.model_id,
+            embedding_model=embedder.model_id if (embedder is not None and cand_vec is not None) else None,
             embedding_json=cand_vec,
         )
         session.add(row)
         await session.flush()
-        if row.id is not None and embedder.dim == 512:
+        if row.id is not None and embedder is not None and cand_vec is not None and embedder.dim == 512:
             await persist_memory_vector_512(session, row.id, cand_vec)
         pending_items.append(row)
         created.append(row)

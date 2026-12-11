@@ -18,6 +18,7 @@ from app.models.workspace import Workspace
 from app.domains.project.ephemeral_scanner import (
     enrich_dossier_with_llm,
     extract_text_from_upload_bytes,
+    parse_redaction_map_json,
     scan_ephemeral_upload_bytes,
     scan_external_project_url,
 )
@@ -211,14 +212,15 @@ async def create_project(
     await session.flush()
     run = None
     if provider != 'manual':
-        from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config
+        from app.domains.project.runtime_cfg import CONSENT_VERSION, has_paired_device, model_fingerprint, runtime_config
         from app.domains.project.jobs import enqueue
         from app.domains.project.scheduler import versions
-        config, _, settings = await runtime_config(session, ws.id, require_consent=False)
-        if settings['enabled'] and settings['consent_version'] == CONSENT_VERSION:
-            pipeline, prompt = versions()
-            run = await enqueue(session, p, uuid4().hex, budget=settings['budget'],
-                model_config_fingerprint=model_fingerprint(config),pipeline_version=pipeline,prompt_bundle_version=prompt)
+        if await has_paired_device(session, ws.id):
+            config, _, settings = await runtime_config(session, ws.id, require_consent=False)
+            if settings['enabled'] and settings['consent_version'] == CONSENT_VERSION:
+                pipeline, prompt = versions()
+                run = await enqueue(session, p, uuid4().hex, budget=settings['budget'],
+                    model_config_fingerprint=model_fingerprint(config),pipeline_version=pipeline,prompt_bundle_version=prompt)
     await session.commit()
     return {**_project_view(p), 'run_id':run.id if run else None, 'run_status':run.status if run else None}
 
@@ -363,9 +365,15 @@ async def scan_ephemeral_upload(
     project_id: int | None = Form(default=None),
     source_platform: str | None = Form(default=None),
     split_multiple: bool = Form(default=True),
+    redaction_map: str | None = Form(default=None),
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
+    try:
+        redaction_rules = parse_redaction_map_json(redaction_map)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     raw_buf: bytearray | None = None
     excerpt_for_llm = ""
     raw_extracted_text = ""
@@ -377,12 +385,14 @@ async def scan_ephemeral_upload(
         raw_extracted_text, _tree, file_kind = extract_text_from_upload_bytes(
             file.filename or "upload.txt",
             bytes(raw_buf),
+            redaction_rules=redaction_rules,
         )
         dossier = scan_ephemeral_upload_bytes(
             file.filename or "upload.txt",
             bytes(raw_buf),
             role_hint=role_hint or ws.target_role,
             workspace_id=ws.id,
+            redaction_rules=redaction_rules,
         )
         excerpt_for_llm = "\n".join(
             [
@@ -605,7 +615,11 @@ async def resync_project(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
+    from app.domains.project.runtime_cfg import DEVICE_REQUIRED_DETAIL, has_paired_device
+
     p = await _get_project(session, ws, project_id)
+    if not await has_paired_device(session, ws.id):
+        raise HTTPException(status_code=403, detail=DEVICE_REQUIRED_DETAIL)
     source_url = (p.repo_url or (p.meta or {}).get("source_url") or "").strip()
     if not source_url:
         raise HTTPException(status_code=422, detail="该项目未绑定在线链接，无法执行同步")

@@ -246,15 +246,15 @@ test("Blank /chat hides MockInterviewGuide by default and reveals it via Compose
     assert.equal(view.root.findAllByProps({ "data-testid": "empty-hero-core-skills" }).length, 1, "Blank /chat should render 2x2 core skills");
     assert.equal(view.root.findAllByType("textarea").length, 1, "Blank /chat should render exactly one textarea");
 
-    // Click 2x2 hero bar "/mock" -> mounts /mock skill pill with quick params in Composer
-    const mockBar = view.root.findByProps({ "data-testid": "hero-skill-mock" });
-    assert.ok(mockBar, "Expected /mock core skill bar in hero");
+    // Click 2x2 hero bar "/grill" -> mounts /grill skill pill with quick params in Composer
+    const grillBar = view.root.findByProps({ "data-testid": "hero-skill-grill" });
+    assert.ok(grillBar, "Expected /grill core skill bar in hero");
     await act(async () => {
-      mockBar.props.onClick();
+      grillBar.props.onClick();
     });
-    assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /模拟面试/);
-    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-pressure" }).length, 1);
-    assert.equal(view.root.findAllByType("textarea").length, 1, "Mounting /mock skill must keep only one textarea");
+    assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /极限追问拷打|Grill/);
+    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-mode" }).length, 1);
+    assert.equal(view.root.findAllByType("textarea").length, 1, "Mounting /grill skill must keep only one textarea");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -325,13 +325,13 @@ test("Composer v5 separates [+ Add Context] and [/ 技能] 11-Skill bar launcher
     assert.equal(view.root.findAllByProps({ "data-testid": "composer-add-context-popover" }).length, 1);
     assert.equal(view.root.findAllByProps({ "data-testid": "add-context-multimodal-bar" }).length, 1);
 
-    // Click [/ 技能] -> swaps to 11-Skill single-column horizontal bar popover with ZERO .ia-minimal-secondary-row
+    // Click [/ 技能] -> swaps to Core 5 (+ pack skills if loaded) single-column horizontal bar popover with ZERO .ia-minimal-secondary-row
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "composer-add-context-popover" }).length, 0);
     const skillPopover = view.root.findByProps({ "data-testid": "composer-trigger-popover" });
-    assert.equal(skillPopover.findAllByProps({ role: "option" }).length, 11, "Skill launcher must display all 11 built-in skills");
+    assert.equal(skillPopover.findAllByProps({ role: "option" }).length, 5, "Skill launcher must display Core 5 built-in skills");
     assert.equal(findAllByClass(skillPopover, "ia-minimal-secondary-row").length, 0, "Zero bottom secondary clutter row");
 
     // Pick /exam -> mounts active skill pill + quick params, and exam form button toggles inline Exam Config
@@ -340,7 +340,7 @@ test("Composer v5 separates [+ Add Context] and [/ 技能] 11-Skill bar launcher
       view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
     });
     assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /AI 实时出卷/);
-    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-question_count" }).length, 1);
+    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-count" }).length, 1);
 
     await act(async () => {
       view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
@@ -680,7 +680,7 @@ test("Composer slash menu supports ArrowDown/ArrowUp/Enter/Escape keyboard navig
       inputEl().props.onChange({ target: { value: "/" } });
     });
     const entries = () => view.root.findAll((n) => n.type === "button" && n.props["aria-selected"] !== undefined);
-    assert.ok(entries().length >= 6, "Slash palette should render keyboard-navigable entries with aria-selected");
+    assert.ok(entries().length >= 5, "Slash palette should render keyboard-navigable entries with aria-selected");
     assert.equal(entries()[0].props["aria-selected"], true);
 
     // ArrowDown moves selection to second entry, ArrowUp returns to first

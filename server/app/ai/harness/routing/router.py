@@ -95,14 +95,15 @@ def clear_route_decision_cache() -> None:
     _ROUTE_DECISION_CACHE.clear()
 
 
-def _is_http_embedding_provider() -> bool:
+def _semantic_prototype_mode() -> str:
+    """Return active semantic prototype backend: `'http'`, `'onnx'`, or `'disabled'`."""
     try:
         from app.ai.rag.providers import get_embedding_provider
 
         provider = get_embedding_provider()
         cls_name = type(provider).__name__.lower()
         if "onnx" in cls_name or "fastembed" in cls_name:
-            return False
+            return "onnx"
         if (
             "http" in cls_name
             or "openai" in cls_name
@@ -110,9 +111,18 @@ def _is_http_embedding_provider() -> bool:
             or "remote" in cls_name
             or bool(getattr(provider, "base_url", None))
         ):
-            return True
+            return "http"
+        return "http"
     except Exception:
-        pass
+        return "disabled"
+
+
+def _is_http_embedding_provider() -> bool:
+    mode = _semantic_prototype_mode()
+    if mode == "http":
+        return True
+    if mode == "onnx":
+        return False
     kind = os.environ.get("RAG_EMBEDDING_PROVIDER", "").strip().lower()
     return kind in {"http", "siliconflow"}
 
@@ -240,20 +250,29 @@ async def route_hybrid_intent(
 
     # Tier 2a: Check bounded TTL+LRU cache & invoke live lightweight Flash LLM.
     # - Explicit `flash_llm_config` always invokes live Flash (benchmarks & direct callers).
-    # - Lazy `flash_config_loader` (production study_chat) gates on the local ONNX prototype
-    #   gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78) so ordinary concept/applied Q&A
-    #   (including English prompts whose bge-small-zh baseline sits in 0.28..0.53) incur 0 extra LLM calls.
+    # - When semantic prototypes are active (remote SiliconFlow or opted-in local ONNX), gate
+    #   lazy `flash_config_loader` on the gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78)
+    #   so ordinary Q&A incurs 0 extra LLM calls while remote scoring errors escalate to Flash.
+    # - When no embedding provider is configured (`proto_mode == "disabled"`), lazy
+    #   `flash_config_loader` stays at 0 extra LLM calls (Tier-1 rules + honest deterministic
+    #   fallback) so ordinary chat turns never double latency/cost or hijack selected models.
+    proto_mode = _semantic_prototype_mode()
     ranked_pre: list[tuple[tuple[str, str, str | None], float]] | None = None
     should_try_llm = flash_llm_config is not None
     if not should_try_llm and flash_config_loader is not None:
-        try:
-            ranked_pre = await _score_semantic_prototypes_async(clean_q)
-            top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
-            should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
-        except Exception as exc:
-            logger.warning("intent_router semantic prototype pre-scoring failed (%s)", type(exc).__name__)
+        if proto_mode == "disabled":
             ranked_pre = []
-            should_try_llm = True
+            should_try_llm = False
+        else:
+            try:
+                ranked_pre = await _score_semantic_prototypes_async(clean_q)
+                top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
+                should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
+            except Exception as exc:
+                logger.warning("intent_router semantic prototype pre-scoring failed (%s)", type(exc).__name__)
+                ranked_pre = []
+                proto_mode = "disabled"
+                should_try_llm = True
 
     cache_key = _normalize_cache_key(clean_q, locked_role)
     if should_try_llm:
@@ -378,16 +397,32 @@ async def route_hybrid_intent(
             except Exception as exc:
                 logger.warning("intent_router flash_llm degraded to semantic prototype fallback (%s)", type(exc).__name__)
 
-    # Tier 2b: Honest Semantic Prototype Fallback (HTTP embedding provider or offline local ONNX)
-    is_http_proto = _is_http_embedding_provider()
-    proto_source_label = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
-    proto_match_tier = "http_prototype_match" if is_http_proto else "onnx_prototype_fallback"
-    proto_match_mode = "http_prototype_match" if is_http_proto else "offline_onnx_fallback"
-    proto_fallback_tier = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
-    proto_fallback_mode = "http_prototype_fallback" if is_http_proto else "offline_onnx_fallback"
-    proto_desc = "HTTP semantic prototype" if is_http_proto else "offline local ONNX"
+    # Tier 2b: Honest Semantic Prototype Fallback (HTTP embedding provider, opt-in local ONNX, or deterministic fallback)
+    if proto_mode == "http":
+        proto_source_label = "http_prototype_fallback"
+        proto_match_tier = "http_prototype_match"
+        proto_match_mode = "http_prototype_match"
+        proto_fallback_tier = "http_prototype_fallback"
+        proto_fallback_mode = "http_prototype_fallback"
+        proto_desc = "HTTP semantic prototype"
+    elif proto_mode == "onnx":
+        proto_source_label = "onnx_prototype_fallback"
+        proto_match_tier = "onnx_prototype_fallback"
+        proto_match_mode = "offline_onnx_fallback"
+        proto_fallback_tier = "onnx_prototype_fallback"
+        proto_fallback_mode = "offline_onnx_fallback"
+        proto_desc = "offline local ONNX"
+    else:
+        proto_source_label = "rule_default_fallback"
+        proto_match_tier = "rule_default_fallback"
+        proto_match_mode = "deterministic_fallback"
+        proto_fallback_tier = "rule_default_fallback"
+        proto_fallback_mode = "deterministic_fallback"
+        proto_desc = "rule default (no embedding provider)"
 
-    if ranked_pre is not None:
+    if proto_mode == "disabled":
+        ranked = []
+    elif ranked_pre is not None:
         ranked = ranked_pre
     else:
         try:
@@ -395,6 +430,8 @@ async def route_hybrid_intent(
         except Exception as exc:
             logger.warning("intent_router semantic prototype scoring failed (%s)", type(exc).__name__)
             ranked = []
+            proto_fallback_tier = "rule_default_fallback"
+            proto_fallback_mode = "deterministic_fallback"
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
@@ -482,4 +519,18 @@ def align_decision_with_effective_turn(
     if decision.role == effective_role and decision.action == effective_action:
         return decision
     return replace(decision, role=effective_role, action=effective_action)
+
+
+def format_router_tail_hint(decision: HybridRouteDecision | None) -> str | None:
+    """Return a compact, non-blocking prompt-tail intent hint (never gates tools or blocks replies)."""
+    if decision is None or decision.needs_clarification or decision.confidence < 0.72:
+        return None
+    if decision.matched_rule_id == "default_concept_explain" and not decision.panel_intent:
+        return None
+    panel_part = f", panel_intent={decision.panel_intent}" if decision.panel_intent else ""
+    return (
+        f"[Non-blocking router hint: role={decision.role}, action={decision.action}"
+        f"{panel_part} — all generic session tools remain available.]"
+    )
+
 

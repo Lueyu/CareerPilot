@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>InterviewBuddy Capture</title>
+    <style>
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0f172a;
+        color: #f8fafc;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 0 6px;
+      }
+      .muted {
+        font-size: 12px;
+        color: #94a3b8;
+        margin: 0 0 12px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 10px;
+      }
+      label {
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      input {
+        padding: 7px 9px;
+        border-radius: 6px;
+        border: 1px solid #334155;
+        background: #1e293b;
+        color: #f8fafc;
+        font-size: 13px;
+      }
+      button {
+        width: 100%;
+        padding: 8px 12px;
+        border-radius: 7px;
+        border: 0;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #2563eb;
+        color: #ffffff;
+        margin-top: 4px;
+      }
+      button.ghost {
+        background: #1e293b;
+        color: #cbd5e1;
+        border: 1px solid #334155;
+        margin-top: 8px;
+      }
+      .status {
+        margin-top: 10px;
+        font-size: 12px;
+        line-height: 1.4;
+        color: #93c5fd;
+      }
+      .error {
+        margin-top: 10px;
+        font-size: 12px;
+        color: #fca5a5;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>InterviewBuddy Capture</h1>
+    <p id="status-badge" class="muted">正在检测配对状态…</p>
+
+    <section id="pair-section">
+      <div class="field">
+        <label for="api-origin">服务地址</label>
+        <input id="api-origin" type="url" value="http://localhost:8000" placeholder="http://localhost:8000" />
+      </div>
+      <div class="field">
+        <label for="pair-code">6 位配对码</label>
+        <input id="pair-code" type="text" inputmode="numeric" maxlength="6" placeholder="输入设置/对话页生成的 6 位码" />
+      </div>
+      <button id="pair-btn" type="button">配对扩展（capture:write）</button>
+    </section>
+
+    <section id="capture-section" hidden>
+      <button id="capture-btn" type="button">一键抓取当前页面</button>
+      <button id="unpair-btn" type="button" class="ghost">解除绑定</button>
+    </section>
+
+    <p id="msg-status" class="status" hidden></p>
+    <p id="msg-error" class="error" hidden></p>
+    <script type="module" src="../dist/popup.js"></script>
+  </body>
+</html>

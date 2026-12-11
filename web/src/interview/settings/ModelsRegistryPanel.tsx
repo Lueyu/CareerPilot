@@ -1016,9 +1016,8 @@ export default function ModelsRegistryPanel({
         try {
           wsConfig = await authApi.workspaceLlm();
         } catch {
-          const legacy = await api.get<LegacyLlmPayload>("/settings/llm", signal);
           if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
-          applyRegistry(legacyPayloadToRegistry(legacy, english), true);
+          applyRegistry(legacyPayloadToRegistry({ active: false, api_key_set: false, source: "none" }, english), true);
           setLoadError(null);
           return true;
         }

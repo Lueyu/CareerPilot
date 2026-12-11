@@ -12,7 +12,7 @@ class StudySession(Base):
     __table_args__ = (
         CheckConstraint("status IN ('active','ended')", name="ck_study_session_status"),
         CheckConstraint(
-            "active_mode IN ('free','interview','mock','project')",
+            "active_mode IN ('free','interview','mock','project','voice_mock')",
             name="ck_study_session_active_mode",
         ),
         Index("ix_study_session_workspace", "workspace_id", "updated_at"),

@@ -1,48 +1,106 @@
-![InterviewBuddy：用自己的项目，练下一场面试。示例追问：如果请求编号相同，上传的却是两份不同的文件呢？](docs/images/cover.png)
+![InterviewBuddy：行业能力包驱动的 AI 教练与通用 Agent Harness](docs/images/cover.png)
 
 # InterviewBuddy
 
-把自己的面经、目标岗位和项目经历放进同一个面试练习本。先独立答一题，再让 AI 面试官追问。答得含糊的地方可以带到学习助手里拆开讲，过几天换道题再试。
+**领域能力包（Domain Pack）驱动的 AI 面试教练与通用 Agent Harness** —— 将个人项目实证、知识库混合检索、语音实战模拟与可回放评测闭环收进同一套可扩展内核。
 
-**[本机试用](docs/getting-started.md)** · [云服务开放进度](#cloud) · [参与讨论](https://github.com/Lueyu/InterviewBuddy/discussions) · [English](README.en.md)
+[English](README.en.md) · **[60 秒本机启动](docs/getting-started.md)** · [架构说明](ARCHITECTURE.md) · [基准评测汇总](docs/benchmarks/latest-summary.md) · [5 分钟创建 Domain Pack](packs/CONTRIBUTING_PACK.md) · [MCP 接入](docs/mcp/claude-code-setup.md)
 
-## 先看一道题
+---
 
-> 异步导入服务收到了同一个文件的两次提交，如何保证重复请求只创建一个任务？
+## 为什么不是「单行业硬编码题库」
 
-在「林舟的求职笔记」里，林舟答到了数据库唯一约束，也说清了任务和消息要一起写入。评阅抓住了原答里的一句「冲突就返回已有任务」。**如果两份文件用了同一个请求编号，直接返回旧任务会发生什么？**
+传统面试工具通常把提示词、题型和流程写死在某个垂直岗位里。InterviewBuddy 把**通用的 Agent 内核（Harness）**与**纯声明式行业能力包（Domain Pack）**解耦：
 
-在题目旁点 **围绕这个问题学习**，可以把这个边界条件带进对话，结合自己的实现追问。下次打开学习计划，还能看到「补齐同键异参的导入契约」这项任务。读过参考答案的练习保留学习记录，独立复测另存原答和评阅结果。
+1. **同一内核，双行业开箱即用**：
+   - **`ai-engineering`（默认）**：AI Agent / 后端分布式 / 全栈工程。本地 `packages/codekit/` 扫描源码与 Git 归因、生成脱敏 `ProjectCard v1`（`docs/schemas/project-card.v1.json`），支持白名单只读命令（`git` / `rg`）与断网 Docker 沙箱验证（`--network=none --read-only`）。
+   - **`management-consulting`**：MBB 管理咨询 & 大厂战略 / 商业分析（Strategy & BA）。自动裁剪掉代码 IDE 与沙箱入口，加载 `/case` 与 `/pei` 技能、MECE 问题树、预制商业 Exhibit 图表及量化校验键（`answer_key`），支持浏览器端客户 Deck/PPTX 脱敏。
+2. **通用 Agent Harness（非正则门控脚本）**：
+   - 废除逐轮插拔工具和正则开关，由 `ToolsetComposer` 组装**会话内字节恒定**的通用工具面（云端 11–12 个 / 本地最多 18 个），统一走 `PolicyEngine`（`T0`–`T3` 风险分级、`allow` / `hitl` / `confirm_phrase` / `deny`、`secret_form` 与审计撤销）。
+   - 系统前缀（核心协议 + Pack 提示 + 工作区 `agent.md` + 紧凑技能索引 + 数字分身底牌卡）在会话内字节恒定以稳定命中厂商 Prefix KV Cache；动态指令与按需召回全部置于尾部。
+3. **数字分身（Digital Twin）× 语音模拟面 × 考后复盘**：
+   - **M1 懂我**：15 分钟冷启动建档 → ≤ 1,200 Token 钉选底牌卡 → `/settings/twin` 来源可查可纠 → 双态教练与 `coach_retake_card`（「遮住重说」90 秒嘴替稿，强制 `ASSISTED` 隔离不污染 `SkillState`）→ 表达病灶状态机与双轨 `agent.md` 进化。
+   - **M2 语音模拟面**：移动端通话舱 `VoiceCallPod`、Opus 录音 + 转写层热词确定性纠偏、前端分句 TTS（支持 Web Speech 降级）、30 分钟弹性议程状态机与标尺母题评分。
+   - **M3 考后复盘**：浏览器端 `privacyRedactor.ts` PII 脱敏 → 真题与项目证据三色对账（答稳 / Missed Flex / 盲区）→ 批量入库与 `RETEST` 排程。
+4. **入口无关（Web × 原生 CLI × 全量 MCP）**：
+   - 同一注册表同时通过 Web UI、宿主机原生 CLI（`interviewbuddy`）与标准 MCP（本地 `stdio` + 远程 Streamable HTTP `/mcp`，支持 `ib_mcp_...` 作用域令牌）暴露。
+5. **严守评分与隐私红线**：
+   - 考试冻结快照、Judge-v2（`rubric_judge.py`）、D9 原答切片引用验真与能力状态机由确定性代码掌控，异常一律 fail-closed；服务器永不克隆用户私有仓库、永不执行本地代码。
 
-![林舟的工作空间首页，显示当前能力差距、最近一次复测和待审核面经](docs/images/workspace.png)
+![工作区首页：能力域差距、最近复测与训练入口](docs/images/workspace.png)
 
-[打开题库截图，查看题目旁的练习和学习入口](docs/images/questions.png)
+---
 
-## 换成你的面试材料
+## 公开可复现基准测试亮点
 
-| 手边有什么 | 在 InterviewBuddy 里可以做什么 |
-| --- | --- |
-| 一篇面经，或几道自己常被问住的题 | 在「考试与面经」导入 PDF、Word（.docx）、Markdown 或直接粘贴文本，审核后存进私有题库。也可以和学习助手聊出一道新题，再确认保存。 |
-| 一份答得不满意的面试题 | 先答，再看评阅指出的遗漏。点「围绕这个问题学习」继续追问，把有用的片段整理成笔记和复习卡。 |
-| 一个做过、却总讲不清的项目 | 在「项目与简历」记下你的职责、关键决策和验证结果。学习时选中项目，请助手根据已有资料追问你做了哪部分、怎样验证。 |
+所有历史与核心实测收据均公开保存在 [`docs/benchmarks/`](docs/benchmarks/)（明确区分**已落盘的真实 LLM 基准**与**本地确定性/环境检查**），汇总与复跑说明见 **[`docs/benchmarks/latest-summary.md`](docs/benchmarks/latest-summary.md)** 与 [`server/scripts/run_public_benchmarks.py`](server/scripts/run_public_benchmarks.py)。
 
-你可以带任何目标岗位的材料来练。仓库自带的题目和能力评估维度目前偏 AI 应用与后端工程，其他岗位可以从自己的题库开始。
+| 基准项 | 实测结果（精确口径） | 模型 / 样本规模 | 收据文件 |
+|---|---|---|---|
+| **通用 Agent 任务完成率** | 基线 `25/60 (41.67%)` → Wave 2 `56/60 (93.33%)` → Wave 3 `58/60 (96.67%)` → Wave 4/5 `72/75 (96.0%)`；**越权写入 `1 → 0`**；工具 Schema 中位 Token `4,260 → 1,690`；会话内工具字节 `100%` 恒定 | `deepseek-v4-flash`（真实 LLM，`60` → `75` 条，含咨询与创造模式） | [`generality-baseline-20261210.json`](docs/benchmarks/generality-baseline-20261210.json)<br>[`generality-wave5-20261211.json`](docs/benchmarks/generality-wave5-20261211.json) |
+| **数字分身全链路实测** | 底牌卡 `169` tokens（≤ `1,200` 上限）；30 题追问可答率 `100% (30/30)`；`messages[0]` SHA-256 会话内 `100%` 恒定；`facts/correct`、复练、语音战报、考后复盘、MCP、Dreaming BYOK 守卫全通 | `deepseek-v4-flash`（真实 LLM，端到端全链路） | [`digital-twin-wave5-20261211.json`](docs/benchmarks/digital-twin-wave5-20261211.json) |
+| **Prefix KV Cache 命中率与成本** | `qwen4-max` 热轮命中率 **`94.93%`**（基线 `95.45%`，对照组 `0.0%`），热轮总成本降 **`49.26%`**；`deepseek-v4-flash` 热轮命中率 **`63.48%`**（基线 `79.44%`），总成本降 **`50.11%`**；PG16 评分回放缓存减少 **`83.33%`** 外部 LLM 调用（`0.0%` 分数漂移） | `qwen4-max` & `deepseek-v4-flash`（各 6 轮 A/B 配对，真实 LLM） | [`c10-prefix-cache-baseline-20261210.json`](docs/benchmarks/c10-prefix-cache-baseline-20261210.json)<br>[`c10-prefix-cache-wave2-20261210.json`](docs/benchmarks/c10-prefix-cache-wave2-20261210.json) |
+| **Judge-v2 评分元评测** | Schema 一次/修复通过率 **`100% (36/36)`**；逐项准确一致率 `87.04%`、±1 档 `100%`；二次加权 $\kappa = 0.9628$；关键错误 F1 = `1.00`；长度偏置膨胀率 **`0.0%`**（8 对样本） | `deepseek-chat`（`judge-golden-v1`，36 题 / 108 项准则） | [`judge-meta-eval-20261201.json`](docs/benchmarks/judge-meta-eval-20261201.json)<br>[`d5-shadow-judge-20261203.json`](docs/benchmarks/d5-shadow-judge-20261203.json) |
+| **工业级混合 RAG v2** | 完整管线 `Recall@5 = 0.8780`、`MRR = 0.8315`、`nDCG@12 = 0.8575`；多轮指代 `Recall@12 = 0.9167`；不可答空集精确率 **`1.00`**（纯 BM25 仅 `0.1111`）；跨工作区泄漏 **`0`** | `BAAI/bge-small-zh-v1.5` + `BAAI/bge-reranker-base`（160 份多格式文档，100 条盲测查询） | [`rag-a1-industrial-v2-20261203.json`](docs/benchmarks/rag-a1-industrial-v2-20261203.json) |
+| **只读并发召回与 TTFT** | 只读并行收集 p50 提速 `1.09x`（`-205.3 ms`），E2E TTFT p50 从 `3,481.68 ms` 降至 `3,260.01 ms`（`-221.67 ms`），零 DB 写入（注：服务端增量 SSE 句事件 `W3-E` 已战略跳过，语音通话舱改为前端分句 TTS） | `deepseek-v4-flash`（`n=6` A/B 配对 + 1 预热，215 文档） | [`e6-ttft-live-20261207.json`](docs/benchmarks/e6-ttft-live-20261207.json) |
+| **本地 Docker 沙箱 & MCP 子代理** | 预热池执行 p50 **`1,466.33 ms`** vs 冷启动 `4,036.78 ms`（提速 `2.75x`），`4/4` 逃逸探针拦截，`0` 容器泄漏；MCP 子代理摘要将主上下文 Token 降低 **`98.35%`**（`30,865 → 509`） | `python:3.12-slim`（10 次冷/热实测） & 真实代码库树预算 | [`sandbox-warm-pool-latest.json`](docs/benchmarks/sandbox-warm-pool-latest.json)<br>[`subagent-mcp-latest.json`](docs/benchmarks/subagent-mcp-latest.json) |
 
-<a id="cloud"></a>
+---
 
-## 选择使用方式
+## 60 秒自托管启动（T2） vs 云端 + 本地 CLI（T1）
 
-- **本机使用**　按指南启动个人工作空间，可以先看林舟的题库和已评阅答卷，再用自己的材料。AI 对话需要可用的模型配置。[第一次在本机运行](docs/getting-started.md)
-- **云服务**　域名正在接入，目前可先在本机使用。开放后的访问地址为 [interview-buddy.com](https://interview-buddy.com/)。云端试用相关问题集中在 [Discussions 问答区](https://github.com/Lueyu/InterviewBuddy/discussions/categories/q-a)。
+InterviewBuddy 只有两套部署拓扑，**共享同一套服务端与前端代码**（禁止环境分叉；`DEPLOYMENT_PROFILE` 与 `APP_SECURITY_PROFILE` 严格限定在 `server/app/platform/runtime/` 内）：
 
-## 一起改进 InterviewBuddy
+### 方式一：T2 完全自托管 · 60 秒本机回环启动（推荐开源试用）
 
-练习时遇到一道有歧义的公开题？写下另一种应当得分的答案和理由，就能帮到下一位练习者。想把它用到产品、运营或设计岗位，也欢迎带一道自己编的题和追问来交流。讨论区公开可见，请用原创或获准公开的材料，隐去个人和公司信息。
+准备 Git、Python 3.12+ 与 Docker Compose v2：
 
-- [讨论练习方法或提岗位建议](https://github.com/Lueyu/InterviewBuddy/discussions) · [提交题目纠错或报告问题](https://github.com/Lueyu/InterviewBuddy/issues/new/choose)
-- [第一次贡献](CONTRIBUTING.md) · [学习对话与复测](docs/study-assistant.md) · [Auto 如何选模型、检索资料与恢复中断](docs/auto-routing.md)
+```shell
+git clone https://github.com/Lueyu/InterviewBuddy.git
+cd InterviewBuddy
+python -m pip install -e packages/codekit -e packages/cli
+interviewbuddy selfhost up
+```
 
-如果想在下次准备面试时找回这个项目，可以点 **Star** 收藏。想收到更新，在 **Watch → Custom** 选择感兴趣的通知。
+一条命令自动完成：生成回环随机凭据 → 拉起 `docker-compose.yml`（PG 16 + API + Worker + Web）→ 等待 `/readyz` 就绪 → 申请一次性回环配对码完成本机宿主机设备配对 → 自动打开浏览器并在 Onboarding 自动跳过「连接电脑」步骤。详见 [60 秒快速开始](docs/getting-started.md)。
+
+### 方式二：T1 云端服务 + 本地原生 CLI（隐私源码不上传）
+
+想用托管云端保存结构化学习记录、同时把私有 Git 仓库和只读沙箱留在自己电脑上？
+1. 在浏览器登录云端账号（[interview-buddy.com](https://interview-buddy.com/) 正在接入）并在 **设置 → 设备** 生成 6 位配对码。
+2. 在本机安装宿主机原生 CLI 并配对（直接运行在宿主机，复用本机 Git 凭据、钥匙串与 Docker）：
+
+```shell
+python -m pip install -e packages/codekit -e packages/cli
+interviewbuddy pair --code 123456 --server https://your-server.example.com
+interviewbuddy agent
+```
+
+云端通过出站长轮询邮箱（`DeviceTask` 9 类强类型任务）把源码扫描、本地沙箱测试请求发往本机；本地策略由 `<IB_HOME>/device.yaml` 掌控，源码由 `packages/codekit/` 就地索引并经用户确认后仅向上推送脱敏 `ProjectCard v1`（≤ 256 KB）。
+
+---
+
+## MCP 接入与自定义 Domain Pack
+
+- **接入 Claude Code / Cursor / 任意 MCP 客户端**：支持本地 `stdio`（`python -m app.entrypoints.mcp_stdio`）与远程 Streamable HTTP（`/mcp`），采用 `ib_mcp_...` 作用域令牌（`mcp:read` / `mcp:propose` / `mcp:coach`）。外部 Agent 对话但**永远无法自批 T2/T3 变更**，评分也始终只在内核中产生。详见 [`docs/mcp/claude-code-setup.md`](docs/mcp/claude-code-setup.md)。
+- **5 分钟新增一个行业 Domain Pack**：全部为纯 JSON / Markdown 声明式文件（零可执行代码，经 Pydantic v2 + 密钥扫描 fail-closed 校验），也可以在聊天中用「创造模式」让 Agent 生成工作区草稿包并审批生效。详见 **[`packs/CONTRIBUTING_PACK.md`](packs/CONTRIBUTING_PACK.md)**。
+- **浏览器捕获插件（MV3）**：[`packages/extension/`](packages/extension/) 提供按需授权的网页抓取助手，用于在登录墙站点（LinkedIn / 脉脉 / Boss / Notion 等）一键捕获 JD 或个人经历并经脱敏预览后导入。
+
+---
+
+## 文档导航
+
+| 想了解 | 文档入口 |
+|---|---|
+| 本机 60 秒部署、CLI 配对与 Windows 本地开发 | [`docs/getting-started.md`](docs/getting-started.md) · [`docs/getting-started-windows.md`](docs/getting-started-windows.md) |
+| 完整系统架构（四层 DAG、Harness、Pack、分身、存储配额） | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
+| 架构决策记录（ADR `0001`–`0018`） | [`docs/adr/README.md`](docs/adr/README.md) |
+| 公开基准测试汇总与复现脚本 | [`docs/benchmarks/latest-summary.md`](docs/benchmarks/latest-summary.md) · [`server/scripts/run_public_benchmarks.py`](server/scripts/run_public_benchmarks.py) |
+| 5 分钟编写自定义 Domain Pack | [`packs/CONTRIBUTING_PACK.md`](packs/CONTRIBUTING_PACK.md) |
+| Claude Code / MCP 客户端配置 | [`docs/mcp/claude-code-setup.md`](docs/mcp/claude-code-setup.md) |
+| 贡献代码、双语文案与测试门禁 | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
+
+---
 
 ## 许可证
 

@@ -39,6 +39,7 @@ async def resolve_turn_grill_state(
     explicit_grill_invoked: bool,
     resolved_project_id: int | None,
     nl_bound_project_name: str | None,
+    pack_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Resolve project/workspace metadata and advance persisted Grill session state."""
     if not (explicit_grill_invoked or (isinstance(existing_grill, dict) and existing_grill.get("active"))):
@@ -64,14 +65,20 @@ async def resolve_turn_grill_state(
             pass
     target_role_str = str((row.context or {}).get("target_role") or "")
     industry_str = str((row.context or {}).get("industry") or "")
-    if not target_role_str:
+    resolved_pack_id = pack_id
+    if not target_role_str or not industry_str or not resolved_pack_id:
         try:
+            from app.ai.packs import resolve_pack_id_for_workspace
             from app.models.workspace import Workspace as _WsModel
 
             ws_row = await session.get(_WsModel, row.workspace_id)
+            if ws_row is not None:
+                target_role_str = target_role_str or str(getattr(ws_row, "target_role", "") or "")
+                industry_str = industry_str or str(getattr(ws_row, "industry_key", "") or "")
+                resolved_pack_id = resolved_pack_id or resolve_pack_id_for_workspace(ws_row)
             ws_prof = getattr(ws_row, "profile", None) or {}
             if isinstance(ws_prof, dict):
-                target_role_str = str(ws_prof.get("target_role") or ws_prof.get("role") or "")
+                target_role_str = target_role_str or str(ws_prof.get("target_role") or ws_prof.get("role") or "")
                 industry_str = industry_str or str(ws_prof.get("industry") or ws_prof.get("domain_key") or "")
         except Exception:
             pass
@@ -89,4 +96,5 @@ async def resolve_turn_grill_state(
         project_stack=proj_stack,
         target_role=target_role_str,
         industry=industry_str,
+        pack_id=resolved_pack_id,
     )

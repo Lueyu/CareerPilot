@@ -18,9 +18,12 @@ from app.entrypoints.workers.project_worker.lifecycle import (
 )
 from app.entrypoints.workers.project_worker.loop import main, serve
 from app.models import AnalysisStep, Project, ProjectAnalysis
-from app.domains.project import autopilot as analysis
+from app.domains.project.sources import _ensure_codekit
+
+_ensure_codekit()
+import codekit.autopilot as analysis  # noqa: E402
 from app.domains.project import jobs
-from app.domains.project.autopilot.config import runtime_config
+from app.domains.project.runtime_cfg import runtime_config
 from app.domains.project.candidates import publish_candidates
 from app.domains.project.run_compatibility import assert_compatible
 from app.platform.runtime.recovery_control import require_normal

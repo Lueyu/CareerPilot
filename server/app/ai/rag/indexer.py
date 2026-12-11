@@ -96,7 +96,10 @@ async def sync_workspace_library_chunks(
     synced = 0
     skipped = 0
     removed = 0
-    embed_model = get_embedding_provider().model_id
+    try:
+        embed_model = get_embedding_provider().model_id
+    except Exception:
+        embed_model = "bm25-lexical-fallback"
 
     existing_docs = (
         await session.scalars(

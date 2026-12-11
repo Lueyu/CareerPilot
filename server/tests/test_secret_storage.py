@@ -22,7 +22,7 @@ from app.api.v1 import settings as api
 from app.config import get_settings
 from app.models import AppSetting
 from app.domains.podcast import content as podcast_content
-from app.domains.project.autopilot import config as project_autopilot_config
+from app.domains.project import runtime_cfg as project_autopilot_config
 from app.ai.llm import adapter as llm
 from app.platform.repos import gitcode_read as gitcode_repo
 from app.platform.repos import github_write as github_publish

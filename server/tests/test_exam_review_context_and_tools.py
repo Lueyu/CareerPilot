@@ -124,42 +124,43 @@ async def test_exam_review_sources_and_react_tools_workspace_isolated(db_session
         leaked = await load_exam_review_sources(db_session, other_ws.id, exam.id, order_no=1)
         assert leaked == []
 
-        # Tier-0 ReAct tools are registered and workspace-isolated
+        # Tier-0 generic ReAct tools (`query_resources` + `get_resource` on `kind="exam"`) are registered and workspace-isolated
         registry = get_agent_tool_registry(include_proposal_tools=False)
-        assert "list_recent_exams" in registry
-        assert "get_exam_detail" in registry
+        assert "query_resources" in registry
+        assert "get_resource" in registry
 
         ctx_own = AgentToolContext(workspace_id=test_workspace.id)
         ctx_other = AgentToolContext(workspace_id=other_ws.id)
 
-        list_spec = registry["list_recent_exams"]
-        listed = await list_spec.handler(db_session, ctx_own, list_spec.args_model())
+        list_spec = registry["query_resources"]
+        listed = await list_spec.handler(db_session, ctx_own, list_spec.args_model(kind="exam"))
         assert listed["ok"] is True
-        assert any(item["exam_id"] == exam.id for item in listed["exams"])
+        assert any(item["exam_id"] == exam.id for item in listed["items"])
 
-        listed_other = await list_spec.handler(db_session, ctx_other, list_spec.args_model())
-        assert listed_other["exams"] == []
+        listed_other = await list_spec.handler(db_session, ctx_other, list_spec.args_model(kind="exam"))
+        assert listed_other["items"] == []
 
-        detail_spec = registry["get_exam_detail"]
+        detail_spec = registry["get_resource"]
         detail = await detail_spec.handler(
-            db_session, ctx_own, detail_spec.args_model(exam_id=exam.id, order_no=1)
+            db_session, ctx_own, detail_spec.args_model(kind="exam", id=f"{exam.id}:1")
         )
         assert detail["ok"] is True
-        assert detail["user_answer_provenance"] == "user_statement"
-        assert detail["question"]["code_language"] == "python"
-        assert "SlidingWindowLimiter" in (detail["question"]["starter_code"] or "")
+        exam_item = detail["item"]
+        assert exam_item["user_answer_provenance"] == "user_statement"
+        assert exam_item["question"]["code_language"] == "python"
+        assert "SlidingWindowLimiter" in (exam_item["question"]["starter_code"] or "")
 
         missing_q = await detail_spec.handler(
-            db_session, ctx_own, detail_spec.args_model(exam_id=exam.id, order_no=9)
+            db_session, ctx_own, detail_spec.args_model(kind="exam", id=f"{exam.id}:9")
         )
         assert missing_q["ok"] is False
-        assert missing_q["error_code"] == "exam_question_not_found"
+        assert missing_q["error_code"] == "RESOURCE_NOT_FOUND"
 
         forbidden = await detail_spec.handler(
-            db_session, ctx_other, detail_spec.args_model(exam_id=exam.id)
+            db_session, ctx_other, detail_spec.args_model(kind="exam", id=str(exam.id))
         )
         assert forbidden["ok"] is False
-        assert forbidden["error_code"] == "exam_not_found"
+        assert forbidden["error_code"] == "RESOURCE_NOT_FOUND"
     finally:
         await db_session.delete(other_ws)
         await db_session.commit()

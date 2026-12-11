@@ -120,27 +120,29 @@ def memory_relevance(
             return 0.62
         return 0.55
 
-    embedder = get_embedding_provider()
-    vec_q = list(q_vec) if q_vec is not None else embedder.embed_query_sync(clean_q)
     toks_q = list(q_tokens) if q_tokens is not None else extract_query_terms(clean_q)
-
     content = str(row.content or "")
     content_low = content.casefold()
-    if row_vec is not None:
-        vec_m = row_vec
-    elif (
-        row.embedding_model == embedder.model_id
-        and isinstance(row.embedding_json, list)
-        and len(row.embedding_json) == embedder.dim
-    ):
-        vec_m = row.embedding_json
-    else:
-        vec_m = embedder.embed_documents_sync([content])[0]
-        row.embedding_json = vec_m
-        row.embedding_model = embedder.model_id
-
-    raw_cos = cosine_similarity(vec_q, vec_m)
-    cal_dense = max(0.0, (raw_cos - _BGE_ISOTROPIC_FLOOR) / (1.0 - _BGE_ISOTROPIC_FLOOR))
+    cal_dense = 0.0
+    try:
+        embedder = get_embedding_provider()
+        vec_q = list(q_vec) if q_vec is not None else embedder.embed_query_sync(clean_q)
+        if row_vec is not None:
+            vec_m = row_vec
+        elif (
+            row.embedding_model == embedder.model_id
+            and isinstance(row.embedding_json, list)
+            and len(row.embedding_json) == embedder.dim
+        ):
+            vec_m = row.embedding_json
+        else:
+            vec_m = embedder.embed_documents_sync([content])[0]
+            row.embedding_json = vec_m
+            row.embedding_model = embedder.model_id
+        raw_cos = cosine_similarity(vec_q, vec_m)
+        cal_dense = max(0.0, (raw_cos - _BGE_ISOTROPIC_FLOOR) / (1.0 - _BGE_ISOTROPIC_FLOOR))
+    except Exception:
+        cal_dense = 0.0
 
     tok_cov = 0.0
     if toks_q:
@@ -221,34 +223,35 @@ def rank_memories_hybrid(
         score = round(rel * memory_importance(only) * memory_time_decay(only, now=ref_now), 6)
         return [(only, score)]
 
-    embedder = get_embedding_provider()
-    reranker = get_rerank_provider()
-    q_vec = embedder.embed_query_sync(clean_q)
     q_tokens = extract_query_terms(clean_q)
-
+    q_vec: list[float] = []
     row_vecs: list[list[float]] = [[] for _ in rows]
-    missing_indices: list[int] = []
-    missing_texts: list[str] = []
-    for idx, row in enumerate(rows):
-        if (
-            row.embedding_model == embedder.model_id
-            and isinstance(row.embedding_json, list)
-            and len(row.embedding_json) == embedder.dim
-        ):
-            row_vecs[idx] = row.embedding_json
-        else:
-            missing_indices.append(idx)
-            missing_texts.append(str(row.content or ""))
-
-    if missing_texts:
-        computed = embedder.embed_documents_sync(missing_texts)
-        for idx, vec in zip(missing_indices, computed):
-            row_vecs[idx] = vec
-            rows[idx].embedding_json = vec
-            rows[idx].embedding_model = embedder.model_id
+    try:
+        embedder = get_embedding_provider()
+        q_vec = embedder.embed_query_sync(clean_q)
+        missing_indices: list[int] = []
+        missing_texts: list[str] = []
+        for idx, row in enumerate(rows):
+            if (
+                row.embedding_model == embedder.model_id
+                and isinstance(row.embedding_json, list)
+                and len(row.embedding_json) == embedder.dim
+            ):
+                row_vecs[idx] = row.embedding_json
+            else:
+                missing_indices.append(idx)
+                missing_texts.append(str(row.content or ""))
+        if missing_texts:
+            computed = embedder.embed_documents_sync(missing_texts)
+            for idx, vec in zip(missing_indices, computed):
+                row_vecs[idx] = vec
+                rows[idx].embedding_json = vec
+                rows[idx].embedding_model = embedder.model_id
+    except Exception:
+        q_vec = []
+        row_vecs = [[] for _ in rows]
 
     # Pre-select up to Top-24 by dense+lexical to feed Cross-Encoder in one fast batch.
-    # Single-item fast-path: Cross-Encoder cannot reorder 1 item, so skip the ~1s ONNX rerank pass.
     ce_probs_map: dict[int, float] = {}
     if len(rows) > 1:
         prelim = []
@@ -259,10 +262,15 @@ def rank_memories_hybrid(
             prelim.append((cos + 0.15 * hits, idx))
         prelim.sort(reverse=True)
         ce_indices = [idx for _, idx in prelim[:24]]
-        if ce_indices and reranker is not None:
-            ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
-            for idx, prob in zip(ce_indices, ce_scores):
-                ce_probs_map[idx] = prob
+        if ce_indices:
+            try:
+                reranker = get_rerank_provider()
+                if reranker is not None:
+                    ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
+                    for idx, prob in zip(ce_indices, ce_scores):
+                        ce_probs_map[idx] = prob
+            except Exception:
+                pass
 
     scored = [
         (
@@ -283,16 +291,20 @@ def rank_memories_hybrid(
     return scored
 
 
-async def _has_memory_vec512(session: AsyncSession) -> bool:
-    row = (
+async def _memory_vec512_type(session: AsyncSession) -> str | None:
+    udt = (
         await session.execute(
             text(
-                "SELECT 1 FROM information_schema.columns "
+                "SELECT udt_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'memory_items' AND column_name = 'embedding_512'"
             )
         )
     ).scalar_one_or_none()
-    return row is not None
+    return str(udt) if udt in ("halfvec", "vector") else None
+
+
+async def _has_memory_vec512(session: AsyncSession) -> bool:
+    return (await _memory_vec512_type(session)) is not None
 
 
 async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[MemoryItem]) -> int:
@@ -302,7 +314,10 @@ async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[Memory
     """
     if not items:
         return 0
-    embedder = get_embedding_provider()
+    try:
+        embedder = get_embedding_provider()
+    except Exception:
+        return 0
     stale = [
         it
         for it in items
@@ -316,18 +331,21 @@ async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[Memory
     if not stale:
         return 0
 
-    vectors = await embedder.embed_documents([str(it.content or "") for it in stale])
-    has_v512 = embedder.dim == 512 and await _has_memory_vec512(session)
+    try:
+        vectors = await embedder.embed_documents([str(it.content or "") for it in stale])
+    except Exception:
+        return 0
+    vec_type = await _memory_vec512_type(session) if embedder.dim == 512 else None
     for it, vec in zip(stale, vectors):
         it.embedding_model = embedder.model_id
         it.embedding_json = vec
     await session.flush()
 
-    if has_v512:
+    if vec_type:
         for it, vec in zip(stale, vectors):
             vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in vec) + "]"
             await session.execute(
-                text("UPDATE memory_items SET embedding_512 = CAST(:v AS vector) WHERE id = :mid"),
+                text(f"UPDATE memory_items SET embedding_512 = CAST(:v AS {vec_type}) WHERE id = :mid"),
                 {"v": vec_lit, "mid": it.id},
             )
     sess_info = getattr(session, "info", None)
@@ -438,12 +456,13 @@ async def query_workspace_memories_pgvector(
     if not clean_q or len(eligible_rows) <= limit:
         return eligible_rows
 
-    embedder = get_embedding_provider()
-    if embedder.dim == 512 and await _has_memory_vec512(session):
-        q_vec = await embedder.embed_query(clean_q)
-        vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
-        eligible_ids = [r.id for r in eligible_rows if r.id is not None]
-        try:
+    try:
+        embedder = get_embedding_provider()
+        vec_type = await _memory_vec512_type(session) if embedder.dim == 512 else None
+        if vec_type:
+            q_vec = await embedder.embed_query(clean_q)
+            vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
+            eligible_ids = [r.id for r in eligible_rows if r.id is not None]
             async with session.begin_nested():
                 await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
                 top_ids = list(
@@ -452,7 +471,7 @@ async def query_workspace_memories_pgvector(
                             text(
                                 "SELECT id FROM memory_items "
                                 "WHERE workspace_id = :ws AND id = ANY(:ids) AND embedding_512 IS NOT NULL "
-                                "ORDER BY embedding_512 <=> CAST(:qvec AS vector) "
+                                f"ORDER BY embedding_512 <=> CAST(:qvec AS {vec_type}) "
                                 "LIMIT :lim"
                             ),
                             {"ws": workspace_id, "ids": eligible_ids, "qvec": vec_lit, "lim": limit},
@@ -465,7 +484,7 @@ async def query_workspace_memories_pgvector(
                 for r in eligible_rows
                 if r.id in keep_ids or r.mtype in _IDENTITY_ANCHOR_TYPES
             ]
-        except Exception:
-            return eligible_rows
+    except Exception:
+        return eligible_rows
 
     return eligible_rows

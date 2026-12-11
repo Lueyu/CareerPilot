@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { SeedApiError, type createWorkspaceApi } from '../seed/api';
+import { SeedApiError, type createWorkspaceApi } from './workspaceContext';
 
 // InterviewBuddy API client — 后端 FastAPI (127.0.0.1:8000)
 // 认证: X-Api-Token; 工作空间: X-Workspace (默认 personal)
@@ -400,6 +400,29 @@ export const api = {
   del: <T = any>(path: string, body?: unknown) => req<T>('DELETE', path, body),
   upload: <T = any>(path: string, form: FormData) => reqForm<T>(path, form),
 };
+
+export async function synthesizeSpeechAudio(
+  payload: { text: string; speed?: number; voice?: string },
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const access = registeredAccess;
+  const res = await fetchNative(
+    '/audio/speech',
+    {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    access,
+  );
+  if (!res.ok) {
+    throw await parseApiErrorResponse(res);
+  }
+  const blob = await res.blob();
+  access?.signal.throwIfAborted();
+  return blob;
+}
 
 // ---------- SSE 流式读取(学习聊天) ----------
 
@@ -867,8 +890,18 @@ export interface AsrSettingsData {
   max_audio_bytes?: number;
 }
 
+export interface AsrHotwordCorrection {
+  raw: string;
+  replaced: string;
+  hotword: string;
+  reason: string;
+}
+
 export interface AsrTranscribeResult {
   text: string;
+  raw_transcript?: string;
+  transcript?: string;
+  corrections?: AsrHotwordCorrection[];
   language?: string | null;
   provider: string;
   model: string;

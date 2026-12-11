@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { MemoryRouter } from 'react-router-dom';
-import DiagnosisReport from '../src/pages/DiagnosisReport.tsx';
 import ShadowJudgePanel from '../src/components/ShadowJudgePanel.tsx';
 
 const h = React.createElement;
@@ -155,51 +153,4 @@ test('ShadowJudgePanel executes read-only shadow review on demand and displays d
   // Config changed warning is localized user copy, never raw CONFIG_CHANGED code
   assert.ok(tree.root.findByProps({ 'data-testid': 'shadow-config-notice' }));
   assert.doesNotMatch(output, /CONFIG_CHANGED|NON_OFFICIAL_PUBLICATION/);
-});
-
-test('DiagnosisReport mounts ShadowJudgePanel without firing extra requests on initial load', async (t) => {
-  t.after(setupStorage());
-  const requestedUrls = [];
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    requestedUrls.push(String(url));
-    return Response.json({
-      id: 77,
-      title: 'Diagnosis with D5 panel',
-      status: 'COMPLETED',
-      score: 72,
-      total_points: 10,
-      gained_points: 7.2,
-      questions: [
-        {
-          order_no: 1,
-          short_code: 'Q-01',
-          title: 'Durable Outbox Recovery',
-          qtype: 'open',
-          answer: { points: 7.2, max_points: 10, verdict: 'PARTIAL', feedback: {} },
-        },
-      ],
-    });
-  });
-
-  let tree;
-  t.after(() => act(async () => tree?.unmount()));
-  await act(async () => {
-    tree = create(
-      h(
-        MemoryRouter,
-        {
-          initialEntries: ['/exam/diagnosis/report?id=77'],
-          future: { v7_startTransition: true, v7_relativeSplatPath: true },
-        },
-        h(DiagnosisReport),
-      ),
-    );
-    await flush();
-  });
-
-  assert.deepEqual(
-    requestedUrls.filter((u) => !u.endsWith('/exams/77/report')),
-    [],
-  );
-  assert.ok(tree.root.findByProps({ 'data-testid': 'shadow-judge-panel' }));
 });

@@ -144,8 +144,21 @@ async def test_long_import_respects_text_and_item_caps(db_session, test_workspac
 
 @pytest.mark.asyncio
 async def test_screenshots_to_project_paper_with_explicit_promotion(db_session, test_workspace, tmp_path, monkeypatch):
-    pytest.importorskip('rapidocr_onnxruntime')
     from app.models.question import ImportSession
+    from app.platform.documents.text_extract import ExtractResult, ExtractedFile
+
+    async def _fake_extract_many(raw_items):
+        files = []
+        for fname, _data in raw_items:
+            if fname == 'first.png':
+                files.append(ExtractedFile(name=fname, suffix='.png', ok=True, chars=24, text='How does save_item work?'))
+            elif fname == 'second.png':
+                files.append(ExtractedFile(name=fname, suffix='.png', ok=True, chars=23, text='Why use a retry budget?'))
+            else:
+                files.append(ExtractedFile(name=fname, suffix='.png', ok=False, error='invalid PNG bytes'))
+        return ExtractResult(files)
+
+    monkeypatch.setattr(bank, 'extract_many_async', _fake_extract_many)
     # Existing installations can contain gaps after a restore or an earlier deletion.
     count = await db_session.scalar(select(func.count(ImportSession.id)))
     db_session.add(ImportSession(workspace_id=test_workspace.id, short_code=f'IM-{count + 102}',

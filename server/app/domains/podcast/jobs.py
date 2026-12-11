@@ -3,8 +3,9 @@
 import asyncio
 import logging
 import math
+from contextlib import suppress
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from uuid import UUID, uuid4
 
@@ -14,8 +15,11 @@ from app.db import SessionLocal
 from app.models.podcast import EpisodeStatus, PodcastEpisode, PodcastSource
 from app.models.system_diagnostic import SystemDiagnostic
 from app.domains.podcast.library import extend_series_playlists, lock_workspace
+from app.domains.podcast.voice import estimate_tts_metadata
 from app.ai.llm.billing import BudgetPolicyError
 from app.ai.telemetry.diagnostics import record_diagnostic, redact_sensitive_text
+from app.platform.runtime.spend_fuse import SpendFuseTrippedError, require_spend_fuse_clear
+from app.platform.storage import DEFAULT_PODCAST_TTL_DAYS, get_object_store, podcast_audio_object_key
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +29,7 @@ MAX_AUDIO_BYTES = 64 * 1024 * 1024
 
 FAILURES = {
     EpisodeStatus.GENERATING: (EpisodeStatus.SCRIPT_FAILED, "讲稿生成失败。请检查已配置的模型后重试。"),
-    EpisodeStatus.SYNTHESIZING: (EpisodeStatus.AUDIO_FAILED, "音频合成失败。请检查本机语音引擎后重试。"),
+    EpisodeStatus.SYNTHESIZING: (EpisodeStatus.AUDIO_FAILED, "音频合成失败。请检查云端语音合成配置后重试。"),
 }
 
 
@@ -151,6 +155,10 @@ async def _generate_scripts(claim, content):
 
 async def _generate_audio(claim, content):
     async with SessionLocal() as session:
+        try:
+            await require_spend_fuse_clear(session, operation="tts")
+        except SpendFuseTrippedError:
+            raise BudgetPolicyError("DAILY_BUDGET_EXHAUSTED", status=429) from None
         episode = (
             await session.execute(
                 select(PodcastEpisode.script, PodcastSource.language)
@@ -168,7 +176,8 @@ async def _generate_audio(claim, content):
         raise ValueError("Invalid podcast audio data")
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("Invalid podcast audio duration")
-    return audio, seconds
+    tts_meta = estimate_tts_metadata(episode.script, language=episode.language)
+    return audio, seconds, tts_meta
 
 
 async def _generate(claim):
@@ -214,9 +223,9 @@ async def _save_scripts(claim, parts):
         await extend_series_playlists(session, claim.workspace_id, claim.episode_id, [row.id for row in following])
 
 
-async def _finish(claim, **values):
+async def _finish(claim, **values) -> bool:
     async with SessionLocal.begin() as session:
-        await session.execute(
+        updated_id = await session.scalar(
             update(PodcastEpisode)
             .where(claim.condition())
             .values(
@@ -224,7 +233,9 @@ async def _finish(claim, **values):
                 lease_until=None,
                 **values,
             )
+            .returning(PodcastEpisode.id)
         )
+        return updated_id is not None
 
 
 async def _run_claim(claim):
@@ -291,8 +302,31 @@ async def _run_claim(claim):
         if claim.status == EpisodeStatus.GENERATING:
             await _save_scripts(claim, result)
         else:
-            audio, seconds = result
-            await _finish(claim, status=EpisodeStatus.READY, audio=audio, duration_seconds=seconds)
+            audio, seconds, tts_meta = result
+            store = get_object_store()
+            object_key = podcast_audio_object_key(claim.workspace_id, claim.episode_id)
+            obj_meta = await store.put(
+                object_key,
+                audio,
+                content_type="audio/mpeg",
+                ttl_days=DEFAULT_PODCAST_TTL_DAYS,
+            )
+            updated = await _finish(
+                claim,
+                status=EpisodeStatus.READY,
+                duration_seconds=seconds,
+                audio_object_key=obj_meta.key,
+                audio_expires_at=obj_meta.expires_at,
+                tts_model=tts_meta["tts_model"],
+                tts_voice=tts_meta["tts_voice"],
+                tts_speed=tts_meta["tts_speed"],
+                tts_params_json=tts_meta["tts_params_json"],
+                cost_cny=tts_meta["cost_cny"],
+                generated_at=datetime.now(timezone.utc),
+            )
+            if not updated:
+                with suppress(Exception):
+                    await store.delete(object_key)
     finally:
         if not work.done():
             work.cancel()

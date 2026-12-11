@@ -7,10 +7,14 @@ import { normalizeJdSkillPill } from "../src/interview/library/Competency.tsx";
 import { formatSourcePreviewText } from "../src/interview/chat/model.ts";
 import {
   areSkillsIncompatible,
+  BUILTIN_SKILLS,
   extractSlashSkillsFromText,
   getBuiltinSkill,
+  mergeCoreAndPackSkills,
   normalizeCompatibleSkills,
+  packSkillToBuiltinSpec,
   resolveCoordinatedSkillRole,
+  resolveSkillAlias,
   SHARED_SKILL_SPEC,
   toggleCompatibleSkills,
 } from "../src/interview/chat/builtinSkills.ts";
@@ -60,8 +64,13 @@ test("extractSlashSkillsFromText only extracts leading consecutive slash command
   assert.equal(one.cleanedText, "InterviewBuddy");
 
   const multi = extractSlashSkillsFromText("/grill /star 拷打并精修 InterviewBuddy 架构");
-  assert.deepEqual(multi.skillIds, ["grill", "star"]);
+  assert.deepEqual(multi.skillIds, ["grill", "review"]);
+  assert.deepEqual(multi.skillParamsById, { review: { mode: "star" } });
   assert.equal(multi.cleanedText, "拷打并精修 InterviewBuddy 架构");
+
+  const mockAlias = extractSlashSkillsFromText("/mock 系统设计追问");
+  assert.deepEqual(mockAlias.skillIds, ["grill"]);
+  assert.deepEqual(mockAlias.skillParamsById, { grill: { mode: "mock" } });
 
   // Paths, URLs, and mid-sentence /commands must NOT trigger
   assert.deepEqual(extractSlashSkillsFromText("/tmp/test.py 报错了").skillIds, []);
@@ -72,32 +81,51 @@ test("extractSlashSkillsFromText only extracts leading consecutive slash command
   );
 });
 
-test("skill mutual exclusion and shared role_priority work consistently", () => {
-  assert.equal(areSkillsIncompatible("mock", "grill"), true);
-  assert.equal(areSkillsIncompatible("grill", "mock"), true);
-  assert.equal(areSkillsIncompatible("grill", "star"), false);
+test("skill mutual exclusion, legacy aliases, Pack overrides, and shared role_priority work consistently", () => {
+  assert.equal(areSkillsIncompatible("exam", "grill"), true);
+  assert.equal(areSkillsIncompatible("grill", "exam"), true);
+  assert.equal(areSkillsIncompatible("grill", "review"), false);
 
-  const mock = getBuiltinSkill("mock");
+  const exam = getBuiltinSkill("exam");
   const grill = getBuiltinSkill("grill");
-  const star = getBuiltinSkill("star");
-  assert.ok(mock && grill && star);
+  const review = getBuiltinSkill("review");
+  assert.ok(exam && grill && review);
+
+  // Legacy aliases map cleanly to Core 5 + default mode params
+  const mockAlias = resolveSkillAlias("mock");
+  assert.equal(mockAlias.skill?.id, "grill");
+  assert.deepEqual(mockAlias.defaultParams, { mode: "mock" });
+  assert.equal(getBuiltinSkill("feynman")?.id, "review");
+  assert.equal(getBuiltinSkill("jd")?.id, "plan");
 
   // Toggling incompatible skill replaces conflicting one
-  const afterReplace = toggleCompatibleSkills([mock, star], grill);
+  const afterReplace = toggleCompatibleSkills([exam, review], grill);
   assert.deepEqual(
     afterReplace.map((s) => s.id),
-    ["star", "grill"],
+    ["review", "grill"],
   );
 
-  const norm = normalizeCompatibleSkills([mock, grill, star]);
+  const norm = normalizeCompatibleSkills([exam, grill, review]);
   assert.deepEqual(
     norm.kept.map((s) => s.id),
-    ["mock", "star"],
+    ["exam", "review"],
   );
   assert.deepEqual(
     norm.dropped.map((s) => s.id),
     ["grill"],
   );
 
-  assert.equal(resolveCoordinatedSkillRole([star, grill]), "interviewer");
+  assert.equal(resolveCoordinatedSkillRole([review, grill]), "interviewer");
+
+  // Pack skill extends/overrides Core catalog cleanly
+  const packRepo = packSkillToBuiltinSpec({
+    name: "repo",
+    title: "仓库深度分析",
+    description: "GitHub/local repo dossier",
+    command: "/repo",
+    pack_id: "ai-engineering",
+  });
+  const merged = mergeCoreAndPackSkills(BUILTIN_SKILLS, [packRepo]);
+  assert.equal(merged.length, 6);
+  assert.equal(resolveSkillAlias("profile", merged).skill?.id, "repo");
 });

@@ -4,8 +4,7 @@ import { createElement as h } from "react";
 import { act, create } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
 import { api } from "../src/api/client.ts";
-import { ConfigCard } from "../src/interview/chat/ConfigCard.tsx";
-import { ToolProposalCard } from "../src/interview/chat/ToolProposalCard.tsx";
+import { PolicyDecisionCard } from "../src/interview/chat/PolicyDecisionCard.tsx";
 import { applyClientEffects, detectDirectUploadIntent } from "../src/interview/chat/clientEffects.ts";
 
 function setupEnv(t) {
@@ -98,7 +97,7 @@ test("ConfigCard submits masked LLM API key directly to encrypted settings endpo
       h(
         MemoryRouter,
         null,
-        h(ConfigCard, {
+        h(PolicyDecisionCard, {
           card: {
             kind: "secret_form",
             secret_target: "llm_provider",
@@ -130,7 +129,7 @@ test("ConfigCard submits masked LLM API key directly to encrypted settings endpo
       h(
         MemoryRouter,
         null,
-        h(ConfigCard, {
+        h(PolicyDecisionCard, {
           card: {
             kind: "audit_receipt",
             audit_id: 42,
@@ -162,7 +161,7 @@ test("ToolProposalCard enforces T3 confirm_phrase before sending approve request
   let tree;
   await act(async () => {
     tree = create(
-      h(ToolProposalCard, {
+      h(PolicyDecisionCard, {
         proposal: {
           invocation_id: 77,
           tool_name: "propose_archive_project",

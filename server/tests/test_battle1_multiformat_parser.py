@@ -10,7 +10,7 @@ from docx import Document
 from PIL import Image, ImageDraw
 from pptx import Presentation
 from pptx.util import Inches
-import pypdfium2 as pdfium
+from pypdf import PdfReader
 import xlsxwriter
 
 from app.platform.documents.markdown import (
@@ -71,7 +71,7 @@ def _make_structured_pdf_bytes() -> bytes:
 
 
 def _make_scanned_pdf_bytes() -> bytes:
-    """Create a PDF page containing only a rasterized image with text (0 selectable chars) to test pypdfium2 + RapidOCR."""
+    """Create a PDF page containing only a rasterized image with text (0 selectable chars)."""
     img = Image.new("RGB", (900, 260), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
     # Draw large crisp ASCII text using PIL's built-in scalable font (`font_size`)
@@ -150,19 +150,18 @@ def test_pdf_heading_hierarchy_and_page_locators():
     assert "Distributed Consensus Architecture" in clean_user_md
 
 
-def test_scanned_pdf_triggers_pypdfium2_rapidocr_fallback():
-    raw = _make_scanned_pdf_bytes()
-    # Verify pdfium can render it and our parser extracts OCR text from image-only page
-    doc = pdfium.PdfDocument(raw)
-    assert len(doc) == 1
-    doc.close()
+def test_scanned_pdf_returns_vision_llm_ocr_hint():
+    from app.platform.documents.policy import ErrorKind
+    from app.platform.documents import worker
 
-    res = parse_document(".pdf", raw, KNOWLEDGE_POLICY)
-    assert res.ok, res.error
-    upper = res.text.upper()
-    assert "REDIS" in upper or "16384" in upper
-    assert res.meta is not None
-    assert res.meta.get("ocr_pages", 0) >= 1
+    raw = _make_scanned_pdf_bytes()
+    reader = PdfReader(io.BytesIO(raw))
+    assert len(reader.pages) == 1
+
+    res = worker.extract(".pdf", raw, KNOWLEDGE_POLICY)
+    assert not res.ok
+    assert res.kind == ErrorKind.OCR
+    assert "Vision LLM" in res.error
 
 
 def test_pptx_slides_speaker_notes_and_tables_preserved():

@@ -12,6 +12,13 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.contracts.specs import CODE_TOOL_ORDER, EXEC_TOOL_ORDER, WEB_TOOL_NAME
+from app.ai.harness.mcp.auth import (
+    ALL_MCP_SCOPES,
+    MCP_SCOPE_COACH,
+    MCP_SCOPE_PROPOSE,
+    MCP_SCOPE_READ,
+)
 from app.ai.telemetry.diagnostics import redact_sensitive_payload
 from app.models import Project
 
@@ -388,3 +395,76 @@ async def run_with_mcp_timeout(
     """Execute an MCP operation bounded by `asyncio.timeout`."""
     async with asyncio.timeout(max(0.01, float(timeout_seconds))):
         return await coro
+
+
+MCP_COACH_TOOL_NAME = "ask_coach"
+MCP_READ_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "describe_capabilities",
+        "get_settings",
+        "query_resources",
+        "get_resource",
+        "search_knowledge",
+        "load_skill",
+        "render_visual",
+        "ui_navigate",
+        WEB_TOOL_NAME,
+        *CODE_TOOL_ORDER,
+        EXEC_TOOL_ORDER[0],
+    }
+)
+MCP_PROPOSE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "propose_settings_patch",
+        "propose_resource_change",
+        "run_workflow",
+        EXEC_TOOL_ORDER[1],
+    }
+)
+
+
+def required_scope_for_tool(tool_name: str) -> str:
+    """Return the H1 MCP scope required to expose or invoke `tool_name`."""
+    if tool_name == MCP_COACH_TOOL_NAME:
+        return MCP_SCOPE_COACH
+    if tool_name in MCP_READ_TOOL_NAMES:
+        return MCP_SCOPE_READ
+    if tool_name in MCP_PROPOSE_TOOL_NAMES:
+        return MCP_SCOPE_PROPOSE
+    return MCP_SCOPE_PROPOSE
+
+
+def effective_mcp_scopes(ctx: AgentToolContext | None) -> frozenset[str]:
+    """Return effective scopes for `ctx` (defaults to ALL_MCP_SCOPES when unset)."""
+    if ctx is None or ctx.mcp_scopes is None:
+        return ALL_MCP_SCOPES
+    return frozenset(ctx.mcp_scopes)
+
+
+def authorize_harness_mcp_call(
+    ctx: AgentToolContext | None,
+    tool_name: str,
+    arguments: Mapping[str, Any] | None = None,
+) -> dict[str, str] | None:
+    """Validate workspace binding, cross-workspace isolation, and H1 MCP token scope."""
+    if ctx is None or not _is_positive_int(getattr(ctx, "workspace_id", None)):
+        return {
+            "error_code": "INVALID_WORKSPACE",
+            "message": "MCP caller missing valid positive workspace_id.",
+        }
+    args = dict(arguments or {})
+    if "workspace_id" in args:
+        req_ws = args["workspace_id"]
+        if not _is_positive_int(req_ws) or req_ws != ctx.workspace_id:
+            return {
+                "error_code": "CROSS_WORKSPACE_DENIED",
+                "message": "Cross-workspace arguments are rejected on the MCP channel.",
+            }
+    req_scope = required_scope_for_tool(tool_name)
+    if req_scope not in effective_mcp_scopes(ctx):
+        return {
+            "error_code": "MCP_SCOPE_DENIED",
+            "message": f"MCP token missing required scope `{req_scope}` for tool `{tool_name}`.",
+        }
+    return None
+

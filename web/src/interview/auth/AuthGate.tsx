@@ -27,12 +27,6 @@ import {
   switchLocalWorkspace,
 } from '../../api/localTransport';
 import { useLocale, useT } from '../../i18n';
-import {
-  invalidatePodcastDeviceSession,
-  podcastDeviceLoginState,
-  recordAuthenticatedDeviceSession,
-  recordPodcastDeviceLogin,
-} from '../../podcasts/podcastOfflineIdentity';
 import { InterviewAppearance } from '../appearance';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import '../styles/tokens-v4.css';
@@ -59,6 +53,8 @@ export interface WorkspaceSessionValue {
   sessionNamespaceKey: string;
   switchWorkspace: (slug: string) => void;
   refreshSession: () => Promise<void>;
+  requireAccount?: boolean;
+  demoReadonly?: boolean;
 }
 
 export interface PromptDiagnosticsAccessInput {
@@ -89,6 +85,8 @@ export const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   sessionNamespaceKey: 'anon:personal',
   switchWorkspace: () => {},
   refreshSession: async () => {},
+  requireAccount: false,
+  demoReadonly: false,
 });
 
 export function WorkspaceSessionProviderForTest({
@@ -135,9 +133,7 @@ function hasStoredPatSession(): boolean {
     const acct = globalThis.sessionStorage?.getItem?.('cp-login-account');
     if (acct && acct !== 'pat') return false;
     const token = globalThis.sessionStorage?.getItem?.('cp-login-token');
-    if (!token) return false;
-    const secure = typeof globalThis.isSecureContext === 'boolean' ? globalThis.isSecureContext : false;
-    return !secure || podcastDeviceLoginState() === 'active';
+    return Boolean(token);
   } catch {
     return false;
   }
@@ -178,7 +174,7 @@ function SafeRouterBridge({
   return <>{children({ pathname, search, go })}</>;
 }
 
-export default function AuthGate({
+export function AuthGate({
   children,
   hideTopSignOut = false,
 }: {
@@ -195,6 +191,8 @@ export default function AuthGate({
     </SafeRouterBridge>
   );
 }
+
+export default AuthGate;
 
 function AuthGateCore({
   children,
@@ -247,13 +245,8 @@ function AuthGateCore({
         (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem?.('cp-login-token') || '' : '');
       if (existingPat) {
         beginLocalSession(slug, existingPat);
-        if (rawPat) void recordPodcastDeviceLogin(rawPat).catch(() => undefined);
       } else {
         beginCookieWorkspace(slug, resp.account?.id ?? null);
-        const key = resp.account
-          ? `account:${resp.account.id}:${resp.workspace.id}`
-          : `pat:${resp.workspace.id}`;
-        recordAuthenticatedDeviceSession(key);
       }
       setActiveWorkspace(localWorkspace());
       setAccountScope(localAccountScope());
@@ -283,11 +276,28 @@ function AuthGateCore({
   }, [syncWorkspaceAndPodcast]);
 
   useEffect(() => {
+    let active = true;
     if (!requiresLocalLogin) {
       setChecking(false);
-      return;
+      void (async () => {
+        try {
+          const [prov, me] = await Promise.all([
+            authApi.providers().catch(() => null),
+            authApi.me().catch(() => null),
+          ]);
+          if (!active) return;
+          if (prov) setProviders(prov);
+          if (me && (me.workspace || me.account || me.demo_readonly !== undefined)) {
+            setSession(me);
+          }
+        } catch {
+          /* best-effort topology probe on local dev */
+        }
+      })();
+      return () => {
+        active = false;
+      };
     }
-    let active = true;
     void (async () => {
       try {
         const me = await authApi.me();
@@ -325,11 +335,7 @@ function AuthGateCore({
     if (!requiresLocalLogin) return;
     void authApi.logout().catch(() => undefined);
     try {
-      try {
-        clearLocalSession();
-      } finally {
-        invalidatePodcastDeviceSession();
-      }
+      clearLocalSession();
     } finally {
       setSession(null);
       setPendingRecovery(null);
@@ -351,12 +357,15 @@ function AuthGateCore({
     return `${who}:${activeWorkspace}`;
   }, [accountScope, session?.account?.id, session?.auth_method, activeWorkspace]);
 
+  const requireAccount = Boolean(session?.require_account ?? providers?.require_account ?? false);
+  const demoReadonly = Boolean(session?.demo_readonly ?? providers?.demo_readonly ?? false);
+
   const contextValue = useMemo<WorkspaceSessionValue>(
     () => ({
       canSignOut: requiresLocalLogin,
       signOut,
       account: acct,
-      isOwner: session ? Boolean(session.is_owner) : true,
+      isOwner: Boolean(session?.is_owner),
       accountTier,
       isDeveloper,
       authMethod: session?.auth_method ?? 'pat',
@@ -365,6 +374,8 @@ function AuthGateCore({
       sessionNamespaceKey,
       switchWorkspace,
       refreshSession,
+      requireAccount,
+      demoReadonly,
     }),
     [
       session,
@@ -376,6 +387,8 @@ function AuthGateCore({
       sessionNamespaceKey,
       switchWorkspace,
       refreshSession,
+      requireAccount,
+      demoReadonly,
     ],
   );
 
@@ -390,9 +403,33 @@ function AuthGateCore({
     );
   }
 
+  const isDemoWorkspace =
+    Boolean(session?.workspace?.is_demo) ||
+    session?.workspace?.kind === 'demo' ||
+    activeWorkspace === 'demo';
+
   if (ready && !pendingRecovery) {
     return (
       <WorkspaceSessionContext.Provider value={contextValue}>
+        {isDemoWorkspace && demoReadonly && !session?.authenticated && (
+          <div
+            className="cp-demo-readonly-banner"
+            role="status"
+            style={{
+              padding: '6px 14px',
+              fontSize: '12px',
+              background: 'var(--cp-accent-tint, rgba(37, 99, 235, 0.08))',
+              color: 'var(--cp-accent-text, inherit)',
+              borderBottom: '1px solid var(--cp-border-subtle, rgba(148, 163, 184, 0.2))',
+              textAlign: 'center',
+            }}
+          >
+            {text(
+              '当前处于 Demo 只读体验工作区 — 注册或登录个人账号后可保存练习与诊断记录。',
+              'Demo read-only mode — register or sign in to save your workspace data.',
+            )}
+          </div>
+        )}
         {requiresLocalLogin && !hideTopSignOut && (
           <button type="button" className="btn btn-outline" onClick={signOut}>
             {t('shell.signOutWorkspace')}

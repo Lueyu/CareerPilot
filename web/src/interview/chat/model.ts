@@ -289,7 +289,7 @@ export type WorkflowOperation =
   | { operation: "pause" | "resume" | "skip" | "advance" | "converge" }
   | { operation: "change"; step?: number; label: string };
 
-export type SessionActiveMode = "free" | "interview" | "mock" | "project";
+export type SessionActiveMode = "free" | "interview" | "mock" | "project" | "voice_mock";
 
 export interface MockConditionalState {
   mode?: "mock_adaptive" | string;
@@ -414,6 +414,17 @@ export interface ToolProposalDiffField {
   after: string;
 }
 
+export interface ToolProposalFileDiff {
+  file_path: string;
+  resource_kind?: "skill" | "pack" | "profile_doc" | string;
+  op?: "create" | "update" | string;
+  before?: string | null;
+  after: string;
+  before_version?: number | null;
+  after_version?: number | null;
+  truncated?: boolean;
+}
+
 export interface ClientEffect {
   type:
     | "refresh_context"
@@ -425,15 +436,24 @@ export interface ClientEffect {
     | "set_interviewer_pressure"
     | "switch_workspace"
     | "toggle_question_favorite"
+    | "navigate"
+    | "highlight"
     | string;
-  value?: string;
+  value?: unknown;
   enabled?: boolean;
   model_id?: string;
-  mode?: InterviewerPressure;
+  mode?: InterviewerPressure | "normal";
   interrupt_enabled?: boolean;
   slug?: string;
   short_code?: string;
   favorited?: boolean;
+  target?: string;
+  route?: string;
+  path?: string;
+  to?: string;
+  highlight?: string;
+  section?: string;
+  scroll_to?: string;
 }
 
 export interface GithubRepoItem {
@@ -449,22 +469,54 @@ export interface GithubRepoItem {
 }
 
 export interface ConfigCardPayload {
-  kind:
+  kind?:
     | "status_card"
     | "secret_form"
     | "github_connect"
     | "upload_handoff"
     | "audit_receipt"
-    | "guarded_link";
+    | "guarded_link"
+    | "receipt"
+    | "diff_approve"
+    | "confirm_phrase"
+    | "deny"
+    | "deny_with_link"
+    | string;
+  card_kind?:
+    | "receipt"
+    | "audit_receipt"
+    | "diff_approve"
+    | "confirm_phrase"
+    | "secret_form"
+    | "deny"
+    | "deny_with_link"
+    | "guarded_link"
+    | "status_card"
+    | "github_connect"
+    | "upload_handoff"
+    | string;
   domain?: string;
-  title: string;
+  title?: string;
   summary?: string;
+  message?: string;
+  reason_code?: string | null;
+  risk_tier?: "T0" | "T1" | "T2" | "T3" | string;
+  can_approve?: boolean;
+  approval_channel?: "web" | string | null;
+  confirm_phrase?: string | null;
+  diff_fields?: ToolProposalDiffField[];
+  file_path?: string | null;
+  file_diff?: ToolProposalFileDiff | null;
+  ui_navigate?: string | null;
+  secret_field?: "llm_api_key" | "asr_credentials" | "github_pat" | string | null;
+  invocation_id?: number | null;
   items?: Array<{ label: string; value: string }>;
   details?: Array<{ label: string; value: string }>;
   link_to?: string;
   link_label?: string;
   audit_id?: number | null;
   undo_supported?: boolean;
+  client_effects?: ClientEffect[] | null;
   secret_target?: "llm_provider" | "asr_provider" | "github_pat" | "gitcode_pat" | string;
   preset?: string;
   base_url?: string;
@@ -484,6 +536,8 @@ export interface ConfigCardPayload {
   topic?: string;
 }
 
+export type PolicyDecisionCardPayload = ConfigCardPayload;
+
 export interface ToolProposalBlock {
   type?: "tool_proposal";
   invocation_id: number;
@@ -497,6 +551,8 @@ export interface ToolProposalBlock {
   summary: string;
   preview_fields?: ToolProposalPreviewField[];
   diff_fields?: ToolProposalDiffField[];
+  file_path?: string | null;
+  file_diff?: ToolProposalFileDiff | null;
   risk_tier?: "T1" | "T2" | "T3" | string;
   required_role?: "owner" | string | null;
   confirm_phrase?: string | null;
@@ -695,6 +751,7 @@ export interface Message {
   pressure_control?: PressureControlPayload | null;
   project_import?: ProjectImportPayload | null;
   config_cards?: ConfigCardPayload[] | null;
+  policy_cards?: PolicyDecisionCardPayload[] | null;
   client_effects?: ClientEffect[] | null;
   secret_redacted?: { detected_kinds?: string[]; suggested_card_kind?: string | null } | null;
   context_attachments?: ContextAttachment[] | null;
@@ -738,6 +795,7 @@ export interface Session {
     active_model_id?: string | null;
     pinned_contexts?: ContextAttachment[];
     authorized_folder?: AuthorizedFolderMeta | null;
+    coach_feedback?: "on" | "off";
   };
   messages: Message[];
   exam_reports?: number[];

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.packs import industry_key_for_pack, resolve_pack_id_for_workspace
 from app.platform.i18n.generation import with_output_language
 from app.platform.i18n.core import request_language
 from app.models import Question, Workspace
@@ -122,7 +123,8 @@ async def generate_tailored_starter_pack(
         }
 
     ws_skills = await ensure_workspace_skills(session, ws)
-    meta = get_industry_meta(ws.industry_key)
+    active_pack_id = resolve_pack_id_for_workspace(ws)
+    meta = get_industry_meta(ws.industry_key or industry_key_for_pack(active_pack_id))
     practical_fmt: QuestionFormat = (
         "code" if meta["default_practical_format"] == "code" else "case_proposal"
     )
@@ -210,6 +212,7 @@ async def generate_tailored_starter_pack(
                 "origin": "starter_llm",
                 "assessment_use": "OFFICIAL",
                 "industry_key": meta["key"],
+                "pack_id": active_pack_id,
                 "target_role": user_payload["target_role"],
                 "focus_domain": ws_sk.name if ws_sk else "",
             }

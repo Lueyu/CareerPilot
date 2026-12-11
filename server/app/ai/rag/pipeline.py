@@ -1,19 +1,176 @@
 """Study Chat 混合资料库检索适配与题库分页检索接口。"""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import re
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rag.chunking import _LIBRARY_WRAPPER_NOISE_RE, _clean_library_query_focus
 from app.ai.rag.indexer import _ensure_unindexed_fixtures_mirrored_if_needed
 from app.ai.rag.knowledge_indexer import extract_query_terms
 from app.ai.rag.knowledge_v2 import retrieve_knowledge_v2
-from app.models import ImportSession, KnowledgeDocument, Question, SearchChunk, Skill, StudyNote
+from app.models import (
+    ImportSession,
+    KnowledgeDocument,
+    KnowledgeLink,
+    MemoryItem,
+    Project,
+    ProjectCard,
+    Question,
+    SearchChunk,
+    Skill,
+    StudyNote,
+    StudyNoteVersion,
+)
 from app.platform.documents.markdown import strip_internal_locators
+from app.platform.runtime.spend_fuse import is_spend_fuse_tripped
+
+
+async def _expand_rag_knowledge_links(
+    session: AsyncSession,
+    workspace_id: int,
+    hits: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Pure-ORM 1-hop KnowledgeLink expansion over RAG hits (zero domain imports)."""
+    seeds: set[tuple[str, str]] = set()
+    for hit in hits:
+        kind = str(hit.get("source_kind") or "")
+        sid = str(hit.get("source_id") or "").strip()
+        did = str(hit.get("document_id") or "").strip()
+        if kind == "library_question" and sid:
+            seeds.add(("question", sid))
+        elif kind == "library_note" and sid:
+            seeds.add(("study_note", sid))
+        elif kind == "knowledge_doc":
+            if did:
+                seeds.add(("knowledge_doc", did))
+            if sid:
+                seeds.add(("knowledge_doc", sid))
+        elif kind == "library_interview_set" and sid:
+            seeds.add(("import_session", sid))
+    if not seeds:
+        return []
+
+    predicates = [
+        or_(
+            and_(KnowledgeLink.src_kind == k, KnowledgeLink.src_id == i),
+            and_(KnowledgeLink.dst_kind == k, KnowledgeLink.dst_id == i),
+        )
+        for k, i in seeds
+    ]
+    links = (
+        await session.scalars(
+            select(KnowledgeLink)
+            .where(KnowledgeLink.workspace_id == workspace_id, or_(*predicates))
+            .order_by(KnowledgeLink.confidence.desc(), KnowledgeLink.id.desc())
+            .limit(limit * 2)
+        )
+    ).all()
+    if not links:
+        return []
+
+    expanded: list[dict[str, Any]] = []
+    seen_targets: set[tuple[str, str, str]] = set()
+    to_hydrate: dict[str, list[int]] = {}
+    for link in links:
+        src_pair = (link.src_kind, link.src_id)
+        dst_pair = (link.dst_kind, link.dst_id)
+        pairs: list[tuple[tuple[str, str], tuple[str, str], str]] = []
+        if src_pair in seeds:
+            pairs.append((src_pair, dst_pair, "out"))
+        if dst_pair in seeds:
+            pairs.append((dst_pair, src_pair, "in"))
+        for (_, _), (t_kind, t_id), direction in pairs:
+            key = (t_kind, t_id, link.relation)
+            if key in seen_targets:
+                continue
+            seen_targets.add(key)
+            if t_id.isdigit():
+                to_hydrate.setdefault(t_kind, []).append(int(t_id))
+            expanded.append(
+                {
+                    "entity_kind": t_kind,
+                    "entity_id": t_id,
+                    "relation": link.relation,
+                    "direction": direction,
+                    "provenance": link.provenance,
+                    "confidence": float(link.confidence or 1.0),
+                    "summary": str((link.meta or {}).get("summary") or ""),
+                }
+            )
+            if len(expanded) >= limit:
+                break
+        if len(expanded) >= limit:
+            break
+
+    summaries: dict[tuple[str, str], str] = {}
+    if ids := to_hydrate.get("memory"):
+        for row in (
+            await session.scalars(
+                select(MemoryItem).where(
+                    MemoryItem.workspace_id == workspace_id,
+                    MemoryItem.id.in_(ids),
+                    MemoryItem.status != MemoryItem.STATUS_DISMISSED,
+                )
+            )
+        ).all():
+            summaries[("memory", str(row.id))] = str(row.content or "")[:240]
+    if ids := to_hydrate.get("project"):
+        for pid, pname in (
+            await session.execute(select(Project.id, Project.name).where(Project.workspace_id == workspace_id, Project.id.in_(ids)))
+        ).all():
+            summaries[("project", str(pid))] = str(pname or "")
+    if ids := to_hydrate.get("project_card"):
+        for cid, repo, psum in (
+            await session.execute(
+                select(ProjectCard.id, ProjectCard.repo_name, ProjectCard.summary).where(
+                    ProjectCard.workspace_id == workspace_id, ProjectCard.id.in_(ids)
+                )
+            )
+        ).all():
+            summaries[("project_card", str(cid))] = f"{repo}: {str(psum or '')[:200]}"
+    if ids := to_hydrate.get("question"):
+        for qid, qtitle in (
+            await session.execute(
+                select(Question.id, Question.title).where(
+                    or_(Question.workspace_id == workspace_id, Question.workspace_id.is_(None)), Question.id.in_(ids)
+                )
+            )
+        ).all():
+            summaries[("question", str(qid))] = str(qtitle or "")[:220]
+    if ids := to_hydrate.get("study_note"):
+        for nid, ntitle, body in (
+            await session.execute(
+                select(StudyNote.id, StudyNote.title, StudyNoteVersion.body)
+                .outerjoin(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
+                .where(StudyNote.workspace_id == workspace_id, StudyNote.id.in_(ids))
+            )
+        ).all():
+            summaries[("study_note", str(nid))] = f"{ntitle}: {str(body or '')[:160]}".strip(": ")
+    if ids := to_hydrate.get("knowledge_doc"):
+        for did, dtitle in (
+            await session.execute(
+                select(KnowledgeDocument.id, KnowledgeDocument.title).where(
+                    or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None)),
+                    KnowledgeDocument.id.in_(ids),
+                )
+            )
+        ).all():
+            summaries[("knowledge_doc", str(did))] = str(dtitle or "")[:220]
+    if ids := to_hydrate.get("skill"):
+        for sid, sname in (await session.execute(select(Skill.id, Skill.name).where(Skill.id.in_(ids)))).all():
+            summaries[("skill", str(sid))] = str(sname or "")
+
+    for item in expanded:
+        hydrated = summaries.get((item["entity_kind"], item["entity_id"]))
+        if hydrated:
+            item["summary"] = hydrated
+    return expanded
 
 async def retrieve_library_hybrid(
     session: AsyncSession,
@@ -34,6 +191,7 @@ async def retrieve_library_hybrid(
     from app.platform.runtime.excerpts import excerpt
 
     effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
+    spend_fuse_tripped = await is_spend_fuse_tripped(session)
     await _ensure_unindexed_fixtures_mirrored_if_needed(
         session, workspace_id, include_public=effective_public
     )
@@ -76,6 +234,7 @@ async def retrieve_library_hybrid(
             include_public=effective_public,
             include_debug=True,
             source_kinds=source_kinds,
+            mode="bm25_only" if spend_fuse_tripped else None,
             top_k_docs=max(limit, 24),
         )
         hits = rag_out["results"]
@@ -234,6 +393,7 @@ async def retrieve_library_hybrid(
         if len(sources) >= limit:
             break
 
+    linked_context = await _expand_rag_knowledge_links(session, workspace_id, hits)
     q_terms = list(terms) or extract_query_terms(question)[:6]
     summary: dict[str, Any] = {
         "检索词": q_terms,
@@ -243,11 +403,20 @@ async def retrieve_library_hybrid(
             1 for h in hits if h["source_kind"] in {"library_note", "knowledge_doc"}
         ),
     }
+    if linked_context:
+        summary["关联图谱"] = [
+            f"{item['relation']} -> {item['entity_kind']}:{item['entity_id']} ({item['provenance']}): {item['summary'][:80]}"
+            for item in linked_context[:4]
+        ]
     if not sources:
         summary["提示"] = "资料库中未找到与检索词匹配的条目。可以上传资料文档、导入面经或在题库添加相关题目后再问。"
     sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
-    out: dict[str, Any] = {"sources": sources, "inventory": None}
+    out: dict[str, Any] = {"sources": sources, "inventory": None, "linked_context": linked_context}
+    if spend_fuse_tripped:
+        out["spend_fuse_tripped"] = True
     if "rag_diag_summary" in locals() and rag_diag_summary is not None:
+        if spend_fuse_tripped:
+            rag_diag_summary["degraded_by_spend_fuse"] = True
         out["rag_diagnostics"] = rag_diag_summary
     return out
 

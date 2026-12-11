@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domains.project import autopilot as engine
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit import autopilot as engine
 
 
 def check():

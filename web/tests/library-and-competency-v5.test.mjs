@@ -277,7 +277,7 @@ test("Library home displays 6 orthogonal modules (2x3), keeps mini podcast bar, 
     (node) => node.type === "a" && node.props?.["data-testid"] === "library-card-memory",
   );
   assert.match(collectText(memoryCard), /2\s*条记忆/);
-  assert.match(collectText(memoryCard), /1 条 Core 置顶/);
+  assert.match(collectText(memoryCard), /1 条核心置顶/);
 
   // /library/podcasts route renders Materials with initialTab="podcasts"
   const podRouteView = await mountView(
@@ -694,7 +694,7 @@ test("InterviewNotes supports non-blocking async import, renders AI rationale + 
 
   // AI rationale badge + matched project + UnifiedProse answer rendered
   assert.match(initialOut, /🤖 AI 入库理由/);
-  assert.match(initialOut, /ADAPT/);
+  assert.match(initialOut, /结合经历改写/);
   assert.match(initialOut, /94%/);
   assert.match(initialOut, /HybridRAG Engine/);
   assert.match(initialOut, /cp-prose-callout--important/);

@@ -10,6 +10,35 @@ export interface ClientEffectHandlers {
   setInterviewerPressure?: (mode: InterviewerPressure, interruptEnabled?: boolean) => void;
   switchWorkspace?: (slug: string) => void | Promise<void>;
   refreshSession?: () => void | Promise<void>;
+  navigate?: (target: string, highlight?: string | null) => void;
+  highlight?: (target: string) => void;
+}
+
+function isSafeInternalRoute(target: string): boolean {
+  return target.startsWith("/") && !target.startsWith("//");
+}
+
+function triggerHighlightElement(section: string): void {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+  const escaped = section.replace(/"/g, '\\"');
+  const el = document.querySelector(`[data-section="${escaped}"]`);
+  if (!el || typeof el.setAttribute !== "function") return;
+  el.setAttribute("data-highlight", "true");
+  if (typeof (el as { scrollIntoView?: unknown }).scrollIntoView === "function") {
+    (el as { scrollIntoView: (opts?: ScrollIntoViewOptions) => void }).scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const timerFn = typeof window !== "undefined" && typeof window.setTimeout === "function" ? window.setTimeout : setTimeout;
+  timerFn(() => {
+    try {
+      if (typeof (el as { removeAttribute?: unknown }).removeAttribute === "function") {
+        (el as { removeAttribute: (k: string) => void }).removeAttribute("data-highlight");
+      } else {
+        el.setAttribute("data-highlight", "false");
+      }
+    } catch {
+      // ignore detached element
+    }
+  }, 4000);
 }
 
 const APPLIED_STORAGE_PREFIX = "cp-nl-effects-applied:";
@@ -60,35 +89,72 @@ export function applyClientEffects(
           applied += 1;
         }
         break;
-      case "set_locale":
-        if (eff.value === "zh-CN" || eff.value === "en") {
-          handlers.setLocale?.(eff.value);
+      case "set_locale": {
+        const nextLoc: Locale | null =
+          eff.value === "zh-CN" ? "zh-CN" : eff.value === "en" || eff.value === "en-US" ? "en" : null;
+        if (nextLoc) {
+          handlers.setLocale?.(nextLoc);
           applied += 1;
         }
         break;
-      case "set_tactile_sound":
-        if (typeof eff.enabled === "boolean") {
-          handlers.setTactileSound?.(eff.enabled);
+      }
+      case "set_tactile_sound": {
+        const soundVal =
+          typeof eff.enabled === "boolean"
+            ? eff.enabled
+            : typeof eff.value === "boolean"
+              ? eff.value
+              : null;
+        if (soundVal !== null) {
+          handlers.setTactileSound?.(soundVal);
           applied += 1;
         }
         break;
-      case "set_session_model":
-        if (typeof eff.model_id === "string") {
-          handlers.setSessionModel?.(eff.model_id);
+      }
+      case "set_session_model": {
+        const nextModel =
+          typeof eff.model_id === "string"
+            ? eff.model_id
+            : typeof eff.value === "string"
+              ? eff.value
+              : null;
+        if (nextModel !== null) {
+          handlers.setSessionModel?.(nextModel);
           if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
             window.dispatchEvent(
-              new CustomEvent("cp-chat-model-updated", { detail: { modelId: eff.model_id } }),
+              new CustomEvent("cp-chat-model-updated", { detail: { modelId: nextModel } }),
             );
           }
           applied += 1;
         }
         break;
-      case "set_interviewer_pressure":
-        if (eff.mode === "gentle" || eff.mode === "realistic" || eff.mode === "stress") {
-          handlers.setInterviewerPressure?.(eff.mode, eff.interrupt_enabled);
+      }
+      case "set_interviewer_pressure": {
+        const rawMode =
+          eff.mode ??
+          (typeof eff.value === "string"
+            ? eff.value
+            : eff.value && typeof eff.value === "object"
+              ? (eff.value as { mode?: string }).mode
+              : undefined);
+        const rawInterrupt =
+          typeof eff.interrupt_enabled === "boolean"
+            ? eff.interrupt_enabled
+            : eff.value && typeof eff.value === "object" && typeof (eff.value as { allow_interrupt?: unknown }).allow_interrupt === "boolean"
+              ? Boolean((eff.value as { allow_interrupt?: boolean }).allow_interrupt)
+              : undefined;
+        const normMode: InterviewerPressure | null =
+          rawMode === "gentle" || rawMode === "stress"
+            ? rawMode
+            : rawMode === "realistic" || rawMode === "normal"
+              ? "realistic"
+              : null;
+        if (normMode) {
+          handlers.setInterviewerPressure?.(normMode, rawInterrupt);
           applied += 1;
         }
         break;
+      }
       case "switch_workspace":
         if (typeof eff.slug === "string" && eff.slug.trim()) {
           void handlers.switchWorkspace?.(eff.slug.trim());
@@ -113,6 +179,26 @@ export function applyClientEffects(
           applied += 1;
         }
         break;
+      case "navigate": {
+        const rawTarget = eff.target ?? eff.route ?? eff.path ?? eff.to ?? (typeof eff.value === "string" ? eff.value : "");
+        const target = String(rawTarget || "").trim();
+        if (isSafeInternalRoute(target)) {
+          const hl = eff.highlight ?? eff.section ?? eff.scroll_to ?? null;
+          handlers.navigate?.(target, hl);
+          applied += 1;
+        }
+        break;
+      }
+      case "highlight": {
+        const rawSection = eff.target ?? eff.section ?? eff.highlight ?? eff.scroll_to ?? (typeof eff.value === "string" ? eff.value : "");
+        const section = String(rawSection || "").trim();
+        if (section) {
+          triggerHighlightElement(section);
+          handlers.highlight?.(section);
+          applied += 1;
+        }
+        break;
+      }
       default:
         break;
     }

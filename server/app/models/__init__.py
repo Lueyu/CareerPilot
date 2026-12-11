@@ -3,6 +3,7 @@ from app.db import Base  # noqa: F401
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa: F401
 from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
+from app.models.authored_document import AuthoredDocument  # noqa: F401
 from app.models.assessment import (  # noqa: F401
     AnswerRevision,
     AssessmentJudgeCache,
@@ -24,10 +25,12 @@ from app.models.knowledge import (  # noqa: F401
     SearchTermDf,
     SearchWorkspaceStats,
 )
+from app.models.knowledge_link import KnowledgeLink  # noqa: F401
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.config_audit import ConfigAuditLog  # noqa: F401
 from app.models.curation_trace import CurationDecisionTrace  # noqa: F401
+from app.models.device import Device, DevicePairingCode, DeviceTask  # noqa: F401
 from app.models.eval import (  # noqa: F401
     EvalCaseResult,
     EvalDefectTicket,
@@ -56,6 +59,7 @@ from app.models.project import (  # noqa: F401
     ProjectScan,
 )
 from app.models.project_analysis import AnalysisStep, ProjectAnalysis, WorkerHeartbeat  # noqa: F401
+from app.models.project_card import ProjectCard  # noqa: F401
 from app.models.project_resume import ProjectResumeDraft
 from app.models.public_content import (  # noqa: F401
     ContentPublication,
@@ -89,16 +93,17 @@ from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
 from app.models.workspace_skill import WorkspaceSkill  # noqa: F401
 
 __all__ = [
-    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting",
+    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting", "AuthoredDocument",
     "Skill", "JobStandard", "JobStandardTarget", "SkillState",
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",
-    "LearningTask", "MemoryItem",
+    "LearningTask", "MemoryItem", "KnowledgeLink",
     "Trace", "TraceSpan", "DecisionRecord", "Event", "TelemetryEvent", "AgentMetric", "SystemDiagnostic",
     "PublicContentSource", "PublicContentDraft", "ContentPublication",
     "ContentPublicationRule", "ContentReleaseAudit",
-    "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
+    "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectCard", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "ConfigAuditLog", "CurationDecisionTrace", "JdSource",
+    "Device", "DevicePairingCode", "DeviceTask",
     "ToolInvocation", "MessageFeedback", "WorkerMetricRollup", "RsiEvalJob", "RsiOnlineEval",
     "RsiExperiment", "RsiExperimentEvent",
     "EvalRun", "EvalDefectTicket", "EvalCaseResult", "EvalJudgeVerdict", "EvalFeedbackSnapshot",

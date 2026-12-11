@@ -5,7 +5,7 @@ import { podcastApi, type PodcastLibrary } from '../src/api/podcasts';
 import { PodcastPlayerProvider, usePodcastPlayer } from '../src/podcasts/PodcastPlayer';
 import { PodcastLibraryView } from '../src/podcasts/library/PodcastLibraryView';
 import { scopeEpisodes, type PlaybackScope } from '../src/podcasts/podcastQueue';
-import { createWorkspaceApi } from '../src/seed/api';
+import { createWorkspaceApi } from '../src/api/workspaceContext';
 
 const account = Number(new URLSearchParams(window.location.search).get('registered'));
 if (account) {

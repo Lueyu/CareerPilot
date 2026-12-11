@@ -4,9 +4,10 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { getWorkspace } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { parseBlankSegments } from "../exam/examState";
+import { CoachRetakeCard } from "../chat/CoachRetakeCard";
+import { JdBattlegroundCard, type JdBattlegroundCardData } from "../chat/JdBattlegroundCard";
 import { Icon } from "../kit/Icon";
 import { VernierSlider } from "../kit/PrecisionControls";
-import { RotaryKnob } from "../kit/RotaryKnob";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
 import type {
@@ -814,75 +815,6 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
               </div>
             );
           }
-          if (ctrl.kind === "knob" && ctrl.min != null && ctrl.max != null) {
-            const minVal = ctrl.min;
-            const maxVal = ctrl.max;
-            const step = ctrl.step && ctrl.step > 0 ? ctrl.step : 1;
-            const fmtNum = (n: number) => `${Number(n.toFixed(4))}${ctrl.unit ?? ""}`;
-            const curNum = Number(Number(val).toFixed(4));
-            const rawCount = Math.max(2, Math.floor((maxVal - minVal) / step + 1e-9) + 1);
-            if (rawCount <= 25) {
-              const seen = new Set<number>();
-              const discreteStops: { value: number; label: string }[] = [];
-              for (let i = 0; i < rawCount; i++) {
-                const v = Number(Math.min(maxVal, minVal + i * step).toFixed(4));
-                if (!seen.has(v)) {
-                  seen.add(v);
-                  discreteStops.push({ value: v, label: fmtNum(v) });
-                }
-              }
-              const maxClean = Number(maxVal.toFixed(4));
-              if (!seen.has(maxClean)) {
-                discreteStops.push({ value: maxClean, label: fmtNum(maxClean) });
-              }
-              return (
-                <div key={ctrl.id} className="cp-tb-lab-knob">
-                  <RotaryKnob<number>
-                    title={ctrl.label}
-                    value={curNum}
-                    detents={discreteStops}
-                    size={84}
-                    onChange={(next) => setState((prev) => ({ ...prev, [ctrl.id]: next }))}
-                  />
-                </div>
-              );
-            }
-            const midRaw = minVal + Math.round((maxVal - minVal) / 2 / step) * step;
-            const midVal = Number(Math.min(maxVal, Math.max(minVal, midRaw)).toFixed(4));
-            const majorStops = [
-              { value: Number(minVal.toFixed(4)), label: fmtNum(minVal) },
-              { value: midVal, label: fmtNum(midVal) },
-              { value: Number(maxVal.toFixed(4)), label: fmtNum(maxVal) },
-            ].filter((item, idx, arr) => arr.findIndex((x) => x.value === item.value) === idx);
-            const fineIdx = Math.round(((curNum - minVal) / (maxVal - minVal)) * 24);
-            const nearestMajor = majorStops.reduce((best, s) =>
-              Math.abs(s.value - curNum) < Math.abs(best.value - curNum) ? s : best,
-            ).value;
-            return (
-              <div key={ctrl.id} className="cp-tb-lab-knob">
-                <RotaryKnob<number>
-                  title={ctrl.label}
-                  value={nearestMajor}
-                  detents={majorStops}
-                  precisionSteps={25}
-                  fineStep={Math.max(0, Math.min(24, fineIdx))}
-                  formatValue={() => fmtNum(curNum)}
-                  size={84}
-                  onFineStepChange={(fs) => {
-                    const raw = minVal + (fs / 24) * (maxVal - minVal);
-                    const snapped = Number(
-                      Math.min(
-                        maxVal,
-                        Math.max(minVal, minVal + Math.round((raw - minVal) / step) * step),
-                      ).toFixed(4),
-                    );
-                    setState((prev) => ({ ...prev, [ctrl.id]: snapped }));
-                  }}
-                  onChange={() => {}}
-                />
-              </div>
-            );
-          }
           return (
             <VernierSlider
               key={ctrl.id}
@@ -1569,10 +1501,14 @@ export function TeachingBlockBody({
   block,
   sources,
   onRetest,
+  sessionId,
+  onStartMock,
 }: {
   block: TeachingBlock;
   sources: TeachingEvidence[];
   onRetest?: (topic: string) => void;
+  sessionId?: number;
+  onStartMock?: (durationMinutes: 15 | 30 | 45, block: JdBattlegroundCardData) => void;
 }) {
   const locale = useLocale();
   const copy: CopyFn = (zh, en) => (locale === "en" ? en : zh);
@@ -1603,5 +1539,9 @@ export function TeachingBlockBody({
       return <FormulaBreakdownView key={resetKey} block={block} copy={copy} />;
     case "mindmap":
       return <MindmapView key={resetKey} block={block} copy={copy} />;
+    case "coach_retake_card":
+      return <CoachRetakeCard key={resetKey} block={block} sessionId={sessionId} />;
+    case "jd_battleground_card":
+      return <JdBattlegroundCard key={resetKey} block={block} onStartMock={onStartMock} />;
   }
 }

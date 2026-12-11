@@ -1,0 +1,53 @@
+{
+  "id": "consulting_pei_tree",
+  "label_zh": "管理咨询 · PEI 个人经历深挖树",
+  "label_en": "Management Consulting · PEI Deep-Dive Tree",
+  "stages": [
+    {
+      "id": "ownership",
+      "label_zh": "1. 个人边界与拍板",
+      "label_en": "1. Personal Ownership",
+      "hint_zh": "剥离“我们”，锁定候选人本人亲手拍板的判断、分析与主导动作",
+      "hint_en": "Strip vague 'we' and isolate personal decisions and actions",
+      "probes": [
+        "这页故事里哪项关键判断是你个人力排众议拍板的？如果当时不在场，团队原本会怎么做？",
+        "分析模型或关键访谈里具体哪几步是你亲手完成的？"
+      ]
+    },
+    {
+      "id": "conflict_pushback",
+      "label_zh": "2. 抵制与冲突破局",
+      "label_en": "2. Conflict & Pushback",
+      "hint_zh": "深挖客户/跨部门反对的真实利益诉求与说服证据",
+      "hint_en": "Probe hidden stakeholder incentives and evidence used to overcome pushback",
+      "probes": [
+        "对方当时反对你的真实利益顾虑或 KPI 顾虑是什么，而不只是表面理由？",
+        "他反驳你之后你拿出了什么增量数据或妥协条款才让他点头？"
+      ]
+    },
+    {
+      "id": "impact_attribution",
+      "label_zh": "3. 量化影响与归因真实性",
+      "label_en": "3. Impact & Attribution",
+      "hint_zh": "核验基线口径、排除外部混杂因素与长期副作用",
+      "hint_en": "Audit baseline metrics, confounding factors, and second-order trade-offs",
+      "probes": [
+        "你说的效果提升，有多少是行业大盘或旺季自然拉动，多少能归因到你的方案？",
+        "方案落地后有没有伤害另一项指标（如短期提毛利但伤害复购）？"
+      ]
+    },
+    {
+      "id": "debrief",
+      "label_zh": "4. PEI 复盘与精修卡",
+      "label_en": "4. PEI Debrief Card",
+      "hint_zh": "输出可背诵的 30 秒高管钩子 + 防守盲区补强清单",
+      "hint_en": "Deliver 30s executive hook + defense blindspot card",
+      "probes": [
+        "汇总已守住的个人归因论据、暴露的模糊口吻风险与缺失基线占位。"
+      ]
+    }
+  ],
+  "rubric_zh": "【咨询 PEI 深挖考纲】\n聚焦 Personal Impact / Leadership / Entrepreneurial Drive：\n1. 零容忍“我们一起做了……”模糊叙事；\n2. 必追问客户或业务方抵制时的真实利益博弈；\n3. 严格审计收益归因，严禁编造数字，缺失基线以占位符标出。",
+  "rubric_en": "[Consulting PEI Tree]\nIsolate personal ownership from team outcomes, probe stakeholder pushback incentives, audit causal attribution, and forbid fabricated metrics.",
+  "target": "project"
+}
