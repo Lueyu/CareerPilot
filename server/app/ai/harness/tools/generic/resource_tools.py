@@ -304,7 +304,7 @@ async def propose_resource_change_tool(
 
     audit_id: int | None = None
     ui_card = res_dict.pop("_ui_config_card", None)
-    if op_spec.undo is not None:
+    if op_spec.undo is not None and res_dict.get("ok", True):
         summary_text = str(res_dict.get("summary") or op_spec.description or f"{res_kind.kind}.{op_spec.name}")
         before_data = res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params
         after_data = res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params
@@ -380,4 +380,5 @@ PROPOSE_RESOURCE_CHANGE_SPEC = AgentToolSpec(
     args_model=ProposeResourceChangeArgs,
     side_effect_level="PROPOSAL_WRITE",
     handler=propose_resource_change_tool,
+    timeout_seconds=100.0,
 )

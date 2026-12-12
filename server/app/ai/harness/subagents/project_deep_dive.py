@@ -448,5 +448,5 @@ PROJECT_DEEP_DIVE_TOOL_SPEC = AgentToolSpec(
     args_model=DeepDiveProjectSourceArgs,
     side_effect_level="READ_ONLY",
     handler=_exec_deep_dive_project_source,
-    timeout_seconds=20.0,
+    timeout_seconds=95.0,
 )

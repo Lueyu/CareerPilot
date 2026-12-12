@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
+from dataclasses import replace
 import json
 import time
 from typing import Any
@@ -25,32 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.ai.harness.context.masking import ObservationMasker
 from app.ai.harness.loop.trajectory import TrajectoryCapture, build_tool_observation_entry
 from app.ai.harness.loop.react_helpers import (
-    _BUDGET_EXHAUSTED_GUIDANCE,
-    _READ_ONLY_REPEAT_CAPPED_TOOLS,
-    _VISUAL_FOLLOWUP_GUIDANCE,
-    DEFAULT_REACT_BUDGET,
-    PER_TOOL_OUTPUT_BUDGET,
-    BoundedReActBudget,
-    BoundedReActOutcome,
-    LLMCaller,
-    ReActStepRecord,
-    _append_synthetic_observation,
-    _canonical_tool_signature,
-    _estimate_turn_tokens,
-    _extract_allowed_tool_names,
-    _extract_visual_dedup_key,
-    _is_readonly_unlock_blocked,
-    _normalize_visual_title,
-    _sanitize_tool_call_wire,
-    _strip_transient_reasoning,
-    execute_single_agent_tool,
-    execute_visual_render_call,
+    _BUDGET_EXHAUSTED_GUIDANCE, _READ_ONLY_REPEAT_CAPPED_TOOLS, _VISUAL_FOLLOWUP_GUIDANCE,
+    DEFAULT_REACT_BUDGET, PER_TOOL_OUTPUT_BUDGET, BoundedReActBudget, BoundedReActOutcome,
+    LLMCaller, ReActStepRecord, _append_synthetic_observation, _canonical_tool_signature,
+    _estimate_turn_tokens, _extract_allowed_tool_names, _extract_visual_dedup_key,
+    _is_readonly_unlock_blocked, _normalize_visual_title, _sanitize_tool_call_wire,
+    _strip_transient_reasoning, execute_single_agent_tool, execute_visual_render_call,
 )
-from app.ai.harness.tools import (
-    AgentToolContext,
-    get_agent_tool_registry,
-    get_visual_tools_runtime,
-)
+from app.ai.harness.tools import AgentToolContext, get_agent_tool_registry, get_visual_tools_runtime
 from app.ai.llm.adapter.types import LLMCallResult
 from app.ai.llm.stream import strip_dsml_markup
 
@@ -418,6 +401,8 @@ async def run_bounded_react_loop(
                 memory_events.append(step_rec.memory_event)
             if step_rec.project_import is not None:
                 project_import_payload = step_rec.project_import
+            if step_rec.imported_project_id is not None:
+                ctx = replace(ctx, project_id=int(step_rec.imported_project_id))
             if step_rec.config_cards:
                 config_cards.extend(step_rec.config_cards)
             if step_rec.client_effects:

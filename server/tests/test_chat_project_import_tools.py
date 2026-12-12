@@ -124,12 +124,13 @@ async def test_inline_url_resolver_supports_gitee_and_honest_linkedin_notice(mon
         return None
 
     monkeypatch.setattr(source_ingest, "vetted_target", _noop_vetted)
+    code_repo_http_calls = 0
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "gitee.com" and request.url.path == "/api/v5/repos/acme/demo":
-            return httpx.Response(200, json={"name": "demo", "description": "Gitee AI 项目", "language": "Python", "default_branch": "master"})
-        if request.url.host == "gitee.com" and request.url.path == "/api/v5/repos/acme/demo/readme":
-            return httpx.Response(200, json={"content": base64.b64encode("# Demo\nFastAPI + RAG".encode()).decode()})
+        nonlocal code_repo_http_calls
+        if request.url.host in ("gitee.com", "github.com", "api.github.com"):
+            code_repo_http_calls += 1
+            raise AssertionError(f"Zero-cloud source violation: inline resolver must skip code_repo {request.url}")
         if "linkedin.com" in request.url.host:
             return httpx.Response(999, text="<html><title>LinkedIn Login</title><body>authwall</body></html>", headers={"content-type": "text/html"})
         return httpx.Response(404)
@@ -138,11 +139,11 @@ async def test_inline_url_resolver_supports_gitee_and_honest_linkedin_notice(mon
     items = await nl_context_resolver.fetch_inline_url_sources(
         "帮我导入 https://gitee.com/acme/demo 和 https://www.linkedin.com/in/alex-ai"
     )
-    assert len(items) == 2
-    labels = " ".join(it["label"] for it in items)
+    # Strict Decision #2: code_repo URLs (gitee/github/gitlab/...) are skipped with ZERO cloud HTTP calls;
+    # login-wall profile URLs still return an honest guidance notice.
+    assert code_repo_http_calls == 0
+    assert len(items) == 1
     texts = " ".join(it["text"] for it in items)
-    assert "acme/demo" in labels
-    assert "FastAPI" in texts
     assert "PDF" in texts or "登录" in texts
 
 

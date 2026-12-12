@@ -627,6 +627,9 @@ async def test_m2_study_chat_deduplicates_duplicate_diagrams_and_recovers_from_d
 # ---------------------------------------------------------------------------
 
 def test_m3_tool_registry_categorization_intent_gating_and_prompt_alignment():
+    from app.ai.harness.contracts import PackContract
+
+    # Code-capable default pack (Decision #3 Option A): always exposes 16 constant tools (11 core + 4 code_* + run_readonly_command)
     tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
     names = [t["function"]["name"] for t in tools]
     assert {
@@ -641,9 +644,27 @@ def test_m3_tool_registry_categorization_intent_gating_and_prompt_alignment():
         "render_visual",
         "ui_navigate",
         "search_knowledge",
+        "code_list_tree",
+        "code_read_skeletons",
+        "code_read_slices",
+        "code_search_text",
+        "run_readonly_command",
     } == set(names)
-    assert not any(n.startswith("code_") for n in names)
-    assert len(tools) == 11
+    assert len(tools) == 16
+
+    # Non-code pack (management-consulting) gates off code_* and run_readonly_command -> exact 11 core tools
+    consulting_pack = PackContract(
+        id="management-consulting",
+        capabilities=frozenset(),
+        ui_capabilities={"repo_scan": False},
+    )
+    consulting_tools = get_study_chat_native_tools(
+        include_project_tools=False, include_web_search_tools=False, pack=consulting_pack
+    )
+    consulting_names = [t["function"]["name"] for t in consulting_tools]
+    assert not any(n.startswith("code_") for n in consulting_names)
+    assert "run_readonly_command" not in consulting_names
+    assert len(consulting_tools) == 11
 
     tool_tokens = DEFAULT_TOKEN_COUNTER.count_messages(
         [], tools=tools, provider="deepseek", model="deepseek-chat"
@@ -1273,10 +1294,18 @@ async def test_m5_windows_winerror_10054_exception_handler_suppresses_benign_dis
 
 @pytest.mark.asyncio
 async def test_gate2_react_blocks_pruned_tool_call_execution(monkeypatch, db_session, test_workspace):
+    from app.ai.harness.contracts import PackContract
+
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    consulting_pack = PackContract(
+        id="management-consulting",
+        capabilities=frozenset(),
+        ui_capabilities={"repo_scan": False},
+    )
     tools = get_study_chat_native_tools(
         include_project_tools=False,
         include_web_search_tools=False,
+        pack=consulting_pack,
     )
     assert all(t["function"]["name"] != "code_search_text" for t in tools)
 

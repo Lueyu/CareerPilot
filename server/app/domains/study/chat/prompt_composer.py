@@ -136,17 +136,22 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         or _resolve_pack_contract(pack_id)
     )
     trace["pack_id"] = pack_id
-    pack_allows_code = True if pack_contract is None else bool((pack_contract.ui_capabilities or {}).get("repo_scan", True))
+    pack_allows_code = (
+        True
+        if pack_contract is None
+        else (
+            bool(pack_contract.ui_capabilities["repo_scan"])
+            if "repo_scan" in (pack_contract.ui_capabilities or {})
+            else pack_contract.allows_capability("repo_scan")
+        )
+    )
 
     pinned_flags = context.get("toolset_pinned_flags")
-    if isinstance(pinned_flags, dict) and "code" in pinned_flags and "web" in pinned_flags:
-        has_code_pinned = bool(pinned_flags["code"]) and pack_allows_code
+    if isinstance(pinned_flags, dict) and "web" in pinned_flags:
         web_pinned = bool(pinned_flags["web"])
     else:
-        has_code_pinned = bool(
-            turn.get("has_ephemeral_code_upload") or (project_id is not None) or bool(turn.get("paired_devices"))
-        ) and pack_allows_code
         web_pinned = bool(turn.get("web_search_enabled"))
+    has_code_pinned = pack_allows_code
 
     base_tools_prompt = block_prompt(
         pinned_action, "", sources, language=language,

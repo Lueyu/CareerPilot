@@ -93,20 +93,49 @@ async def test_exec_tools_enqueue_real_device_tasks_with_valid_params(db_session
         device_capabilities=frozenset({"docker", "readonly_exec"}),
     )
 
-    ro_res = await run_readonly_command_tool(
-        db_session,
-        ctx,
-        RunReadonlyCommandArgs(repo="agent-interview", argv=["git", "log", "-n", "3", "--oneline"]),
-    )
-    assert ro_res["ok"] is True
-    assert ro_res["status"] == "queued"
-    assert isinstance(ro_res.get("task_id"), str) and ro_res["task_id"].startswith("dt_")
+    from app.domains.devices.ws_hub import get_edge_ws_hub
 
-    ro_row = await db_session.get(DeviceTask, ro_res["task_id"])
-    assert ro_row is not None
-    assert ro_row.kind == "project.git_digest"
-    assert ro_row.params_json["argv"] == ["git", "log", "-n", "3", "--oneline"]
+    hub = get_edge_ws_hub()
+    hub.clear()
 
+    async def _send_json(frame: dict) -> None:
+        if frame.get("type") == "rpc_request" and frame.get("method") == "run_readonly_command":
+            hub.handle_rpc_frame(
+                dev.id,
+                {
+                    "type": "rpc_result",
+                    "request_id": frame["request_id"],
+                    "result": {"ok": True, "repo": frame["params"]["repo"], "exit_code": 0, "stdout": "abc1234 init\n", "stderr": ""},
+                },
+            )
+
+    async def _noop_close(_code: int, _reason: str) -> None:
+        return None
+
+    try:
+        conn = await hub.register_connection(
+            device_id=dev.id,
+            workspace_id=test_workspace.id,
+            account_id=None,
+            device_name=dev.name,
+            send_json=_send_json,
+            close_ws=_noop_close,
+        )
+        await hub.handle_hello(dev.id, {"protocol_version": 2, "rpc_methods": ["run_readonly_command", "sandbox_run"]})
+        ro_res = await run_readonly_command_tool(
+            db_session,
+            ctx,
+            RunReadonlyCommandArgs(repo="agent-interview", argv=["git", "log", "-n", "3", "--oneline"]),
+        )
+        assert ro_res["ok"] is True
+        assert ro_res["transport"] == "wss"
+        assert ro_res["exit_code"] == 0
+        assert "abc1234" in ro_res["stdout"]
+        hub.unregister_connection(dev.id, conn.conn_token)
+    finally:
+        hub.clear()
+
+    # With WSS offline, approved sandbox_run enqueues into real DB DeviceTask offline mailbox
     prop = await sandbox_run_tool(
         db_session,
         ctx,
@@ -120,6 +149,8 @@ async def test_exec_tools_enqueue_real_device_tasks_with_valid_params(db_session
     assert approved["status"] == "EXECUTED"
     res = approved["result"]
     assert res["status"] == "queued"
+    assert res["pending_execution"] is True
+    assert res["transport"] == "device_mailbox_offline"
     assert isinstance(res.get("task_id"), str) and res["task_id"].startswith("dt_")
 
     sbx_row = await db_session.get(DeviceTask, res["task_id"])
@@ -147,4 +178,4 @@ async def test_exec_tools_enqueue_real_device_tasks_with_valid_params(db_session
     assert repo_row.params_json["command_key"] == "unit"
 
     all_tasks = (await db_session.scalars(select(DeviceTask).where(DeviceTask.workspace_id == test_workspace.id))).all()
-    assert len(all_tasks) == 3
+    assert len(all_tasks) == 2

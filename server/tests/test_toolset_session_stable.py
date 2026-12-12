@@ -183,31 +183,32 @@ def test_toolset_composer_counts_ordering_and_intra_session_byte_stability() -> 
 
     composer = ToolsetComposer()
 
-    # 1. Unpaired, web_search disabled -> exact 11 core tools
+    # 1. Unpaired code-capable session (no pack), web_search disabled -> 11 core + 4 code + 1 readonly = 16 tools (Decision #3)
     rt_11 = RuntimeCapabilities(web_search_enabled=False)
     tools_11 = composer.compose(rt_11)
     names_11 = [t["function"]["name"] for t in tools_11]
-    assert len(tools_11) == 11
+    assert len(tools_11) == 16
     assert "web_search" not in names_11
-    assert not any(n.startswith("code_") for n in names_11)
+    assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text", "run_readonly_command"} <= set(names_11)
+    assert "sandbox_run" not in names_11
 
-    # 2. Unpaired, web_search enabled -> exact 12 core tools
+    # 2. Unpaired code-capable session, web_search enabled -> 17 tools
     rt_12 = RuntimeCapabilities(web_search_enabled=True)
     tools_12 = composer.compose(rt_12)
     names_12 = [t["function"]["name"] for t in tools_12]
-    assert len(tools_12) == 12
+    assert len(tools_12) == 17
     assert "web_search" in names_12
 
-    # 3. Paired/code-bound/ephemeral upload -> +4 code_* primitives (<= 18)
+    # 3. Paired/code-bound/ephemeral upload -> includes 4 code_* + run_readonly_command (<= 19)
     for rt_code in (
         RuntimeCapabilities(web_search_enabled=False, paired_devices=("mbp",)),
         RuntimeCapabilities(web_search_enabled=True, bound_project_id=42),
         RuntimeCapabilities(web_search_enabled=True, has_ephemeral_code_upload=True),
     ):
         composed = composer.compose(rt_code)
-        assert 15 <= len(composed) <= 18
+        assert 16 <= len(composed) <= 19
         c_names = [t["function"]["name"] for t in composed]
-        assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text"} <= set(c_names)
+        assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text", "run_readonly_command"} <= set(c_names)
 
     # 4. Multi-turn session byte-identical tool schemas & fingerprint pinning on StudySession.context
     session_ctx: dict[str, Any] = {}
@@ -234,10 +235,10 @@ def test_toolset_composer_exec_tools_pinning_and_18_tool_cap() -> None:
     from app.ai.harness.tools.toolset import EXEC_TOOL_ORDER, MAX_TOOLS_PER_SESSION, ToolsetComposer
 
     assert EXEC_TOOL_ORDER == ("run_readonly_command", "sandbox_run")
-    assert MAX_TOOLS_PER_SESSION == 18
+    assert MAX_TOOLS_PER_SESSION == 19
     composer = ToolsetComposer()
 
-    # Paired without docker -> +1 exec tool (16 without web, 17 with web)
+    # Paired without docker -> 16 without web, 17 with web
     rt_no_docker = RuntimeCapabilities(
         web_search_enabled=True,
         paired_devices=("mbp-1",),
@@ -248,7 +249,7 @@ def test_toolset_composer_exec_tools_pinning_and_18_tool_cap() -> None:
     assert "run_readonly_command" in names_no_docker
     assert "sandbox_run" not in names_no_docker
 
-    # Paired + docker + web_search -> exact 18 tools
+    # Paired + docker + web_search -> 18 tools; + local_plugins -> exact 19 tools (MAX_TOOLS_PER_SESSION)
     rt_full = RuntimeCapabilities(
         web_search_enabled=True,
         paired_devices=("mbp-1",),
@@ -256,8 +257,17 @@ def test_toolset_composer_exec_tools_pinning_and_18_tool_cap() -> None:
     )
     full_tools = composer.compose(rt_full)
     full_names = [t["function"]["name"] for t in full_tools]
-    assert len(full_tools) == MAX_TOOLS_PER_SESSION == 18
+    assert len(full_tools) == 18
     assert full_names[-2:] == ["run_readonly_command", "sandbox_run"]
+
+    rt_max = RuntimeCapabilities(
+        web_search_enabled=True,
+        paired_devices=("mbp-1",),
+        device_capabilities=frozenset({"docker", "local_plugins"}),
+    )
+    max_tools = composer.compose(rt_max)
+    assert len(max_tools) == MAX_TOOLS_PER_SESSION == 19
+    assert max_tools[-1]["function"]["name"] == "call_local_plugin"
 
     # Pinning keeps tool schemas byte-identical even if device unpairs / goes offline / drops docker mid-session
     session_ctx: dict[str, Any] = {}
@@ -280,6 +290,7 @@ def test_toolset_composer_exec_tools_pinning_and_18_tool_cap() -> None:
         "code": True,
         "paired": True,
         "docker": True,
+        "schema_v": 2,
     }
 
 

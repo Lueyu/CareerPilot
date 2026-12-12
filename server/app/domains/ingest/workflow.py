@@ -10,11 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import models
+from app.domains.devices.ws_hub import get_edge_ws_hub
 from app.domains.ingest.router import IngestRouteDecision, classify_ingest_url
 from app.domains.project.ephemeral_scanner import _distill_dossier, scan_external_project_url
 from app.domains.project.import_persistence import upsert_scanned_project_and_memories
 from app.domains.project.source_ingest import fetch_external_source_bundle
-from app.models import JdSource, MemoryItem, Project, Workspace
+from app.models import JdSource, MemoryItem, Project, StudySession, Workspace
 from app.platform.security.chat_secret_guard import scrub_chat_secrets
 
 _TEST_TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -271,6 +272,87 @@ async def _handle_code_ingest(
     *, device_id: int | str | None, role_hint: str | None, name_override: str | None,
 ) -> dict[str, Any]:
     base_fields = _route_card_fields(decision)
+    hub = get_edge_ws_hub()
+    if decision.link_type == "code_repo" and hub.has_live_connection(ws.id):
+        target_dev_id = int(device_id) if device_id is not None and str(device_id).isdigit() else None
+        rpc_res = await hub.dispatch_rpc(
+            workspace_id=ws.id,
+            method="repo_resolve_or_fetch",
+            params={"url": decision.url, "branch": decision.branch or "", "name": name_override or ""},
+            device_id=target_dev_id,
+            timeout_ms=90_000,
+        )
+        if not rpc_res.get("ok"):
+            err_msg = str(rpc_res.get("message") or "本地边缘设备拉取仓库失败。")
+            card = _build_progress_card(
+                stage="failed", title="本地仓库导入失败", summary=err_msg, **base_fields,
+                error=err_msg, ui_navigate="/settings?tab=devices",
+            )
+            return {"ok": False, "status": "failed", "error_code": rpc_res.get("error_code"), "route": decision.to_dict(), "card": card}
+        res_data = rpc_res.get("result") if isinstance(rpc_res.get("result"), dict) else {}
+        file_tree = [str(p) for p in (res_data.get("file_tree") or []) if isinstance(p, str) and p.strip()]
+        stack_hints = [str(s) for s in (res_data.get("stack_hints") or res_data.get("stack") or []) if str(s).strip()]
+        repo_alias = str(res_data.get("repo_alias") or decision.repo or name_override or decision.host).strip()
+        summary_text = str(res_data.get("summary") or f"已通过本地设备同步仓库 {repo_alias}（{len(file_tree)} 个源码文件）。").strip()
+        dossier = {
+            "name": (name_override or "").strip() or str(res_data.get("name") or decision.repo or repo_alias),
+            "provider": decision.provider, "platform_label": decision.platform_label, "repo_url": decision.url,
+            "owner": decision.owner, "repo": decision.repo or repo_alias,
+            "default_branch": str(res_data.get("branch") or decision.branch or "main"),
+            "summary": summary_text, "stack": stack_hints, "file_tree_sample": file_tree[:200],
+            "source_kind": "edge_wss_repo", "file_kind": decision.provider, "fetch_mode": "edge_wss_local",
+            "fetch_status": "live_edge", "source_ready": True, "repo_alias": repo_alias,
+            "source_origin": str(res_data.get("source_origin") or "edge_managed_clone"),
+            "commit_sha": str(res_data.get("commit_sha") or ""),
+        }
+        proj, _ = await upsert_scanned_project_and_memories(
+            session, ws, dossier, repo_url=decision.url, owner=decision.owner, repo=decision.repo or repo_alias,
+            kind=decision.provider, name_override=name_override,
+        )
+        sess_id = getattr(ctx, "session_id", None)
+        if sess_id is not None:
+            study_sess = await session.get(StudySession, int(sess_id))
+            if study_sess is not None and study_sess.workspace_id == ws.id:
+                study_sess.context = {**(study_sess.context or {}), "project_id": proj.id, "last_imported_project_id": proj.id}
+                await session.flush()
+        card = _build_progress_card(
+            stage="done", title=f"已同步本地仓库：{proj.name}", summary=summary_text, **base_fields,
+            project_id=proj.id, resource_kind="project", resource_id=proj.id,
+        )
+        return {
+            "ok": True, "status": "done", "project_id": proj.id, "repo_alias": repo_alias,
+            "source_ready": True, "file_count": len(file_tree), "route": decision.to_dict(),
+            "card": card, "client_effects": [{"type": "refresh_context"}],
+        }
+
+    if decision.link_type == "code_repo":
+        dev_state = await _lookup_workspace_device(session, ws.id, device_id=device_id)
+        err_code = "DEVICE_OFFLINE" if dev_state["paired"] else "DEVICE_REQUIRED"
+        msg = (
+            "已配对的本地设备当前未建立实时 WSS 连接，无法拉取代码仓库（零源码上云约束：云端禁止直接抓取代码仓库）。请先在本地终端执行 `interviewbuddy daemon start` 后重试。"
+            if err_code == "DEVICE_OFFLINE"
+            else "尚未配对并启动本地边缘守护进程，无法导入代码仓库（零源码上云约束：代码仅在本地设备拉取与解析）。请前往 `/settings?tab=devices` 完成配对并运行 `interviewbuddy daemon start`。"
+        )
+        card = _build_progress_card(
+            stage="failed",
+            title="本地边缘设备未在线，无法导入代码仓库",
+            summary=msg,
+            **base_fields,
+            device_required=not bool(dev_state["paired"]),
+            ui_navigate="/settings?tab=devices",
+            guidance_zh="在本地终端运行 `interviewbuddy daemon start` 建立实时 WSS 隧道后重试。",
+            error=msg,
+        )
+        return {
+            "ok": False,
+            "status": "failed",
+            "error_code": err_code,
+            "device_required": not bool(dev_state["paired"]),
+            "ui_navigate": "/settings?tab=devices",
+            "route": decision.to_dict(),
+            "card": card,
+        }
+
     if decision.link_type == "code_profile" and decision.cloud_reachable:
         bundle = await fetch_external_source_bundle(
             decision.to_legacy_parsed_dict(), transport=_TEST_TRANSPORT, workspace_id=ws.id,
@@ -368,12 +450,17 @@ async def ingest_select_repos_wf(session: AsyncSession, ctx: Any, params: Any) -
     results = [await ingest_start_wf(session, ctx, IngestStartArgs(url=u, device_id=args.device_id, role_hint=args.role_hint)) for u in args.urls[:3]]
     ok_count = sum(1 for r in results if r.get("ok"))
     task_ids = [r["task_id"] for r in results if r.get("task_id")]
+    project_ids = [r["project_id"] for r in results if r.get("project_id")]
+    stage = "cloning" if task_ids else ("done" if project_ids else ("shallow_ready" if ok_count else "failed"))
     card = _build_progress_card(
-        stage="cloning" if task_ids else ("shallow_ready" if ok_count else "failed"),
+        stage=stage,
         title=f"已提交 {len(results)} 个仓库导入任务", summary=f"成功调度 {ok_count}/{len(results)} 个仓库。",
         url=args.profile_url or (args.urls[0] if args.urls else ""), link_type="code_profile", execution_location="device",
     )
-    return {"ok": ok_count > 0, "status": "ok" if ok_count > 0 else "failed", "results": results, "task_ids": task_ids, "card": card}
+    return {
+        "ok": ok_count > 0, "status": "ok" if ok_count > 0 else "failed",
+        "results": results, "task_ids": task_ids, "project_ids": project_ids, "card": card,
+    }
 
 
 async def ingest_poll_wf(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:

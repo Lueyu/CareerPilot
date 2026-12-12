@@ -24,16 +24,16 @@ from app.models import StudySession
 def test_toolset_composer_gates_exec_tools_by_paired_docker_and_pack() -> None:
     composer = ToolsetComposer()
     assert EXEC_TOOL_ORDER == ("run_readonly_command", "sandbox_run")
-    assert MAX_TOOLS_PER_SESSION == 18
+    assert MAX_TOOLS_PER_SESSION == 19
 
-    # Unpaired device -> neither exec tool even if docker capability string is set
+    # Unpaired code-capable session -> run_readonly_command included (Decision #3 constant toolset), sandbox_run excluded
     rt_unpaired = RuntimeCapabilities(
         web_search_enabled=True,
         paired_devices=(),
         device_capabilities=frozenset({"docker"}),
     )
     unpaired_names = [t["function"]["name"] for t in composer.compose(rt_unpaired)]
-    assert "run_readonly_command" not in unpaired_names
+    assert "run_readonly_command" in unpaired_names
     assert "sandbox_run" not in unpaired_names
 
     # Paired without docker -> run_readonly_command only
@@ -104,11 +104,14 @@ async def test_run_readonly_command_dispatch_device_checks_and_defensive_argv(
         RunReadonlyCommandArgs,
         run_readonly_command_tool,
     )
+    from app.domains.devices.ws_hub import get_edge_ws_hub
 
     def _forbid_subproc(*_a, **_kw):
         raise AssertionError("Server MUST NEVER execute local commands")
 
     monkeypatch.setattr(subprocess, "run", _forbid_subproc)
+    hub = get_edge_ws_hub()
+    hub.clear()
 
     # 1. Unpaired device -> DEVICE_REQUIRED
     ctx_unpaired = AgentToolContext(workspace_id=test_workspace.id, paired_devices=())
@@ -119,9 +122,9 @@ async def test_run_readonly_command_dispatch_device_checks_and_defensive_argv(
     )
     assert res_unpaired["ok"] is False
     assert res_unpaired["error_code"] == "DEVICE_REQUIRED"
-    assert res_unpaired["ui_navigate"] == "/settings/devices"
+    assert res_unpaired["ui_navigate"] == "/settings?tab=devices"
 
-    # 2. Paired but offline -> DEVICE_OFFLINE with queue option
+    # 2. Paired but no live WSS -> fail-closed DEVICE_OFFLINE (no fake queued ok=True!)
     ctx_offline = AgentToolContext(
         workspace_id=test_workspace.id,
         paired_devices=("mbp-1",),
@@ -134,14 +137,13 @@ async def test_run_readonly_command_dispatch_device_checks_and_defensive_argv(
     )
     assert res_offline["ok"] is False
     assert res_offline["error_code"] == "DEVICE_OFFLINE"
-    assert res_offline["queue_available"] is True
-    assert res_offline["ui_navigate"] == "/settings/devices"
+    assert res_offline["ui_navigate"] == "/settings?tab=devices"
 
-    # 3. Online paired device -> dangerous argv rejected defensively on server
+    # 3. Online live WSS paired device -> dangerous argv rejected defensively on server
     ctx_online = AgentToolContext(
         workspace_id=test_workspace.id,
-        paired_devices=("mbp-1",),
-        online_devices=("mbp-1",),
+        paired_devices=("42",),
+        online_devices=("42",),
         device_capabilities=frozenset({"readonly_exec"}),
     )
     for bad_argv in (
@@ -160,84 +162,63 @@ async def test_run_readonly_command_dispatch_device_checks_and_defensive_argv(
         assert bad_res["ok"] is False
         assert bad_res["error_code"] == "DISALLOWED_READONLY_COMMAND"
 
-    # 4. Online paired device + valid argv -> clean device dispatch payload (zero server exec)
-    ok_res = await run_readonly_command_tool(
-        db_session,
-        ctx_online,
-        RunReadonlyCommandArgs(repo="agent-interview", argv=["git", "log", "-n", "5", "--oneline"]),
-    )
-    assert ok_res["ok"] is True
-    assert ok_res["dispatched_to_device"] is True
-    assert ok_res["server_exec"] is False
-    assert ok_res["device_id"] == "mbp-1"
-    assert ok_res["task_kind"] == "project.git_digest"
-    assert ok_res["task_payload"]["argv"] == ["git", "log", "-n", "5", "--oneline"]
+    # 4. Online live WSS device + valid argv -> synchronous WSS execution returns real stdout (zero server exec)
+    rpc_frames: list[dict[str, Any]] = []
 
-    # 5. When device_task ResourceKind is registered (W3-C integration), tool enqueues via it
-    reg = get_harness_registry()
-    orig_plugins = list(reg.list_plugins())
-    reg.clear()
-    monkeypatch.setattr(reg_bootstrap, "_PLUGINS_BOOTSTRAPPED", True)
-    enqueued: list[dict[str, Any]] = []
+    async def _send_json(frame: dict[str, Any]) -> None:
+        rpc_frames.append(frame)
+        if frame.get("type") == "rpc_request":
+            hub.handle_rpc_frame(
+                42,
+                {
+                    "type": "rpc_result",
+                    "request_id": frame["request_id"],
+                    "result": {
+                        "ok": True,
+                        "repo": frame["params"]["repo"],
+                        "exit_code": 0,
+                        "stdout": "abc1234 feat: edge wss sync exec\n",
+                        "stderr": "",
+                    },
+                },
+            )
 
-    class _CreateDeviceTaskArgs(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        kind: str
-        params: dict[str, Any] = {}
-        device_id: str | None = None
-
-    class _DeviceTaskItem(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        id: int
-        kind: str
-
-    async def _noop_list(_s, _c, **_kw):
-        return []
-
-    async def _noop_get(_s, _c, _id):
+    async def _close_ws(_code: int, _reason: str) -> None:
         return None
 
-    async def _create_task(_s, _c, args: _CreateDeviceTaskArgs):
-        enqueued.append(args.model_dump())
-        return {"ok": True, "id": 901, "kind": args.kind, "status": "queued"}
-
     try:
-        reg.register_plugin(
-            CapabilityPlugin(
-                id="test_devices",
-                resources=(
-                    ResourceKind(
-                        kind="device_task",
-                        description="Device task mailbox",
-                        item_model=_DeviceTaskItem,
-                        list_handler=_noop_list,
-                        get_handler=_noop_get,
-                        ops={
-                            "create": OpSpec(
-                                name="create",
-                                args_model=_CreateDeviceTaskArgs,
-                                risk="T0",
-                                handler=_create_task,
-                            )
-                        },
-                    ),
-                ),
-            )
+        conn = await hub.register_connection(
+            device_id=42,
+            workspace_id=test_workspace.id,
+            account_id=None,
+            device_name="mbp-42",
+            send_json=_send_json,
+            close_ws=_close_ws,
         )
-        mailbox_res = await run_readonly_command_tool(
+        await hub.handle_hello(
+            42,
+            {
+                "protocol_version": 2,
+                "policy_mode": "workspace",
+                "authorized_roots": ["/tmp/agent-interview"],
+                "rpc_methods": ["run_readonly_command", "sandbox_run", "list_tree"],
+            },
+        )
+        ok_res = await run_readonly_command_tool(
             db_session,
             ctx_online,
-            RunReadonlyCommandArgs(repo="agent-interview", argv=["rg", "-n", "PolicyEngine", "server"]),
+            RunReadonlyCommandArgs(repo="agent-interview", argv=["git", "log", "-n", "5", "--oneline"]),
         )
-        assert mailbox_res["ok"] is True
-        assert mailbox_res["task_id"] == 901
-        assert len(enqueued) == 1
-        assert enqueued[0]["kind"] == "project.git_digest"
-        assert enqueued[0]["device_id"] == "mbp-1"
+        assert ok_res["ok"] is True
+        assert ok_res["transport"] == "wss"
+        assert ok_res["server_exec"] is False
+        assert ok_res["device_id"] == 42
+        assert ok_res["exit_code"] == 0
+        assert "edge wss sync exec" in ok_res["stdout"]
+        assert any(f.get("method") == "run_readonly_command" for f in rpc_frames)
+        hub.unregister_connection(42, conn.conn_token)
     finally:
-        reg.clear()
-        for p in orig_plugins:
-            reg.register_plugin(p)
+        hub.clear()
 
 
 @pytest.mark.asyncio
@@ -296,7 +277,7 @@ async def test_sandbox_run_t2_hitl_policy_and_web_approval_dispatch(
     assert demo_res["ok"] is False
     assert demo_res["error_code"] == "DEMO_READ_ONLY"
 
-    # 4. Valid online docker device -> T2 HITL proposal card (never executes on server!)
+    # 3b. Repo + raw command without pre-registered command_key -> rejected upfront (P1-2)
     ctx_ok = AgentToolContext(
         workspace_id=test_workspace.id,
         session_id=sess.id,
@@ -305,12 +286,24 @@ async def test_sandbox_run_t2_hitl_policy_and_web_approval_dispatch(
         online_devices=("mbp-1",),
         device_capabilities=frozenset({"docker"}),
     )
-    prop = await sandbox_run_tool(
+    bad_repo_cmd = await sandbox_run_tool(
         db_session,
         ctx_ok,
         SandboxRunArgs(
             repo="agent-interview",
             command=["python", "-m", "pytest", "-q"],
+        ),
+    )
+    assert bad_repo_cmd["ok"] is False
+    assert bad_repo_cmd["error_code"] == "INVALID_SANDBOX_SPEC"
+
+    # 4. Valid online docker device with pre-registered command_key -> T2 HITL proposal card (never executes on server!)
+    prop = await sandbox_run_tool(
+        db_session,
+        ctx_ok,
+        SandboxRunArgs(
+            repo="agent-interview",
+            command_key="pytest",
             files={"tests/helper.py": "VAL = 1\n"},
         ),
     )
@@ -330,12 +323,45 @@ async def test_sandbox_run_t2_hitl_policy_and_web_approval_dispatch(
     assert bad_ch.value.status_code == 403
     assert bad_ch.value.detail["code"] == "APPROVAL_CHANNEL_FORBIDDEN"
 
-    # Web approval dispatches to device mailbox (zero server execution)
-    approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="web")
-    assert approved["status"] == "EXECUTED"
-    result_payload = approved["result"]
-    assert result_payload["ok"] is True
-    assert result_payload["server_exec"] is False
-    assert result_payload["dispatched_to_device"] is True
-    assert result_payload["network"] is False
-    assert result_payload["task_kind"] == "sandbox.run_repo_tests"
+    # Web approval dispatches synchronously over live WSS (zero server execution)
+    from app.domains.devices.ws_hub import get_edge_ws_hub
+
+    hub = get_edge_ws_hub()
+    hub.clear()
+
+    async def _sbx_send_json(frame: dict[str, Any]) -> None:
+        if frame.get("type") == "rpc_request" and frame.get("method") == "sandbox_run":
+            hub.handle_rpc_frame(
+                77,
+                {
+                    "type": "rpc_result",
+                    "request_id": frame["request_id"],
+                    "result": {"ok": True, "exit_code": 0, "stdout": "1 passed in 0.12s\n", "stderr": ""},
+                },
+            )
+
+    async def _noop_close(_code: int, _reason: str) -> None:
+        return None
+
+    try:
+        conn = await hub.register_connection(
+            device_id=77,
+            workspace_id=test_workspace.id,
+            account_id=None,
+            device_name="mbp-1",
+            send_json=_sbx_send_json,
+            close_ws=_noop_close,
+        )
+        await hub.handle_hello(77, {"protocol_version": 2, "rpc_methods": ["sandbox_run"]})
+        approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="web")
+        assert approved["status"] == "EXECUTED"
+        result_payload = approved["result"]
+        assert result_payload["ok"] is True
+        assert result_payload["server_exec"] is False
+        assert result_payload["transport"] == "wss"
+        assert result_payload["network"] is False
+        assert result_payload["task_kind"] == "sandbox.run_repo_tests"
+        assert "1 passed" in result_payload["stdout"]
+        hub.unregister_connection(77, conn.conn_token)
+    finally:
+        hub.clear()

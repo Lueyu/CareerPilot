@@ -260,7 +260,7 @@ class PolicyEngine:
                 return PolicyDecision(
                     kind="deny",
                     reason_code="DEVICE_OFFLINE",
-                    message="已配对的本地设备当前离线，请先启动本地设备 Agent 后重试。",
+                    message="已配对的本地设备当前离线，请先启动本地守护进程（interviewbuddy daemon start）后重试。",
                     risk_tier=resolved_risk,
                     can_approve=False,
                     approval_channel="web",
