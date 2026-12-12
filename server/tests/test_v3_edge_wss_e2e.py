@@ -213,6 +213,10 @@ async def test_edge_wss_full_e2e_pairing_300ms_lookup_ask_bridge_tier_c_plugin_a
             assert "&&" not in r_ps1.text and "||" not in r_ps1.text
             r_sh = await api_client.get("/install.sh", headers={})
             assert r_sh.status_code == 200 and r_sh.text.startswith("#!/usr/bin/env sh")
+            r_ck_tar = await api_client.get("/downloads/interviewbuddy-codekit.tar.gz", headers={})
+            assert r_ck_tar.status_code == 200 and len(r_ck_tar.content) > 1000
+            r_cli_tar = await api_client.get("/downloads/interviewbuddy-cli.tar.gz", headers={})
+            assert r_cli_tar.status_code == 200 and len(r_cli_tar.content) > 1000
 
             ps_exe = shutil.which("powershell.exe")
             if ps_exe:

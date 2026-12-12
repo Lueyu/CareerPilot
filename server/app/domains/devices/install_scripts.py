@@ -1,7 +1,43 @@
-"""OS-specific verified installer scripts (`/install.ps1`, `/install.sh`) & pairing one-liners."""
+"""OS-specific verified installer scripts (`/install.ps1`, `/install.sh`), self-hosted CLI tarballs, & pairing one-liners."""
 from __future__ import annotations
 
+from functools import lru_cache
+import io
+from pathlib import Path
+import tarfile
+
 DEFAULT_PUBLIC_ORIGIN = "http://127.0.0.1:8000"
+_ALLOWED_SELFHOST_PACKAGES = {"codekit", "cli"}
+
+
+@lru_cache(maxsize=2)
+def build_local_package_tarball(package_name: str) -> bytes:
+    """Build an in-memory `.tar.gz` of `packages/<package_name>` for zero-PyPI self-hosted installation."""
+    if package_name not in _ALLOWED_SELFHOST_PACKAGES:
+        raise ValueError(f"Unsupported package tarball: {package_name}")
+    repo_root = Path(__file__).resolve().parents[4]
+    pkg_root = (repo_root / "packages" / package_name).resolve()
+    if not (pkg_root / "pyproject.toml").is_file():
+        raise FileNotFoundError(f"Package directory missing pyproject.toml: {pkg_root}")
+
+    excluded_dirs = {"tests", "__pycache__", ".venv", ".pytest_cache", "build", "dist"}
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for item in sorted(pkg_root.rglob("*")):
+            rel = item.relative_to(pkg_root)
+            if any(part in excluded_dirs or part.endswith(".egg-info") for part in rel.parts):
+                continue
+            if item.is_dir():
+                continue
+            if item.suffix in {".pyc", ".pyo"} or item.name.startswith(".env"):
+                continue
+            arcname = f"{package_name}/" + "/".join(rel.parts)
+            info = tarfile.TarInfo(name=arcname)
+            data = item.read_bytes()
+            info.size = len(data)
+            info.mode = 0o644
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def normalize_server_origin(raw_origin: str | None) -> str:
@@ -89,7 +125,24 @@ if (-not (Test-Path $VenvPython)) {{
     }}
 }}
 
-$PackageSpec = if ($env:IB_CLI_PACKAGE_SPEC) {{ $env:IB_CLI_PACKAGE_SPEC }} else {{ 'interviewbuddy-cli' }}
+$CodekitSpec = $env:IB_CLI_CODEKIT_SPEC
+$PackageSpec = $env:IB_CLI_PACKAGE_SPEC
+if (-not $PackageSpec) {{
+    $PkgsRoot = Join-Path $IbHome 'pkgs'
+    New-Item -ItemType Directory -Force -Path $PkgsRoot | Out-Null
+    $CkTar = Join-Path $PkgsRoot 'interviewbuddy-codekit.tar.gz'
+    $CliTar = Join-Path $PkgsRoot 'interviewbuddy-cli.tar.gz'
+    Invoke-WebRequest -Uri "$ServerUrl/downloads/interviewbuddy-codekit.tar.gz" -OutFile $CkTar -UseBasicParsing
+    Invoke-WebRequest -Uri "$ServerUrl/downloads/interviewbuddy-cli.tar.gz" -OutFile $CliTar -UseBasicParsing
+    $ExtractPy = "import pathlib, shutil, sys, tarfile; root = pathlib.Path(sys.argv[1]);`nfor name, tar_p in (('codekit', sys.argv[2]), ('cli', sys.argv[3])):`n    dst = root / name`n    if dst.exists(): shutil.rmtree(dst)`n    with tarfile.open(tar_p, 'r:gz') as tf: tf.extractall(root, filter='data')"
+    & $PythonExe @PythonArgs -c $ExtractPy $PkgsRoot $CkTar $CliTar
+    if ($LASTEXITCODE -ne 0) {{
+        throw 'Failed to extract self-hosted InterviewBuddy CLI bundles.'
+    }}
+    $CodekitSpec = Join-Path $PkgsRoot 'codekit'
+    $PackageSpec = Join-Path $PkgsRoot 'cli'
+}}
+
 $PipInstalled = $false
 $PrevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -102,8 +155,8 @@ if ($VenvDllOk) {{
     if ($env:IB_PIP_FIND_LINKS) {{
         $PipArgs += @('--find-links', $env:IB_PIP_FIND_LINKS)
     }}
-    if ($env:IB_CLI_CODEKIT_SPEC) {{
-        $PipArgs += @($env:IB_CLI_CODEKIT_SPEC)
+    if ($CodekitSpec) {{
+        $PipArgs += @($CodekitSpec)
     }}
     $PipArgs += @($PackageSpec)
     & $VenvPython @PipArgs
@@ -118,8 +171,8 @@ if ($PipInstalled -and (Test-Path $TargetExe)) {{
     $ShimBody = "@echo off`r`n`"$TargetExe`" %*`r`n"
 }} elseif (Test-Path $PackageSpec) {{
     $PyPaths = @((Resolve-Path $PackageSpec).Path)
-    if ($env:IB_CLI_CODEKIT_SPEC -and (Test-Path $env:IB_CLI_CODEKIT_SPEC)) {{
-        $PyPaths += @((Resolve-Path $env:IB_CLI_CODEKIT_SPEC).Path)
+    if ($CodekitSpec -and (Test-Path $CodekitSpec)) {{
+        $PyPaths += @((Resolve-Path $CodekitSpec).Path)
     }}
     $JoinedPyPath = ($PyPaths -join ';')
     $ShimBody = "@echo off`r`nset `"PYTHONPATH=$JoinedPyPath;%PYTHONPATH%`"`r`n`"$BasePythonPath`" -m interviewbuddy_cli.main %*`r`n"
@@ -182,8 +235,24 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
     "$PYTHON_BIN" -m venv "$VENV_DIR"
 fi
 
-PACKAGE_SPEC="${{IB_CLI_PACKAGE_SPEC:-interviewbuddy-cli}}"
-"$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --upgrade "$PACKAGE_SPEC"
+if [ -n "${{IB_CLI_PACKAGE_SPEC:-}}" ]; then
+    if [ -n "${{IB_CLI_CODEKIT_SPEC:-}}" ]; then
+        "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --upgrade "$IB_CLI_CODEKIT_SPEC" "$IB_CLI_PACKAGE_SPEC"
+    else
+        "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --upgrade "$IB_CLI_PACKAGE_SPEC"
+    fi
+else
+    PKGS_DIR="$IB_HOME_DIR/pkgs"
+    mkdir -p "$PKGS_DIR"
+    curl -fsSL "$SERVER_URL/downloads/interviewbuddy-codekit.tar.gz" -o "$PKGS_DIR/interviewbuddy-codekit.tar.gz"
+    curl -fsSL "$SERVER_URL/downloads/interviewbuddy-cli.tar.gz" -o "$PKGS_DIR/interviewbuddy-cli.tar.gz"
+    "$PYTHON_BIN" -c 'import pathlib, shutil, sys, tarfile; root = pathlib.Path(sys.argv[1]);
+for name, tar_p in (("codekit", sys.argv[2]), ("cli", sys.argv[3])):
+    dst = root / name
+    if dst.exists(): shutil.rmtree(dst)
+    with tarfile.open(tar_p, "r:gz") as tf: tf.extractall(root, filter="data")' "$PKGS_DIR" "$PKGS_DIR/interviewbuddy-codekit.tar.gz" "$PKGS_DIR/interviewbuddy-cli.tar.gz"
+    "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --upgrade "$PKGS_DIR/codekit" "$PKGS_DIR/cli"
+fi
 
 ln -sf "$VENV_DIR/bin/interviewbuddy" "$BIN_DIR/interviewbuddy"
 case ":$PATH:" in
@@ -201,6 +270,7 @@ fi
 
 __all__ = [
     "DEFAULT_PUBLIC_ORIGIN",
+    "build_local_package_tarball",
     "build_pairing_commands",
     "normalize_server_origin",
     "render_install_ps1",

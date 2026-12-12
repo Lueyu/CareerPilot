@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
@@ -83,7 +83,11 @@ from app.config import get_settings
 from app.db import SessionLocal, engine
 from app.domains.assessment.live_tasks import recover_interrupted as recover_live_exam_tasks
 from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
-from app.domains.devices.install_scripts import render_install_ps1, render_install_sh
+from app.domains.devices.install_scripts import (
+    build_local_package_tarball,
+    render_install_ps1,
+    render_install_sh,
+)
 from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
@@ -300,6 +304,22 @@ async def get_install_sh(request: Request) -> PlainTextResponse:
     return PlainTextResponse(
         content=render_install_sh(server_origin=_installer_origin(request)),
         media_type="text/x-shellscript; charset=utf-8",
+    )
+
+
+@app.get("/downloads/interviewbuddy-codekit.tar.gz", include_in_schema=False)
+async def get_codekit_tarball() -> Response:
+    return Response(
+        content=build_local_package_tarball("codekit"),
+        media_type="application/gzip",
+    )
+
+
+@app.get("/downloads/interviewbuddy-cli.tar.gz", include_in_schema=False)
+async def get_cli_tarball() -> Response:
+    return Response(
+        content=build_local_package_tarball("cli"),
+        media_type="application/gzip",
     )
 
 
