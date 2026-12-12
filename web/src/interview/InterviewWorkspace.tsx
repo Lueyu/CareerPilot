@@ -17,12 +17,14 @@ import SpotlightTour from "./onboarding/SpotlightTour";
 import "./interview.css";
 import "./styles/tokens-v4.css";
 import "./kit/kit.css";
+import "./styles/editorial-v5.css";
 import "./mobile/mobile-native.css";
 
 const Library = lazy(() => import("./library/Library"));
 const Competency = lazy(() => import("./library/Competency"));
 const DevTelemetryPage = lazy(() => import("./dev/DevTelemetryPage"));
 const TwinProfile = lazy(() => import("./settings/TwinProfile"));
+const PluginsAndEdgeCenter = lazy(() => import("./settings/PluginsAndEdgeCenter"));
 
 function RedirectToInterview() {
   const location = useLocation();
@@ -63,14 +65,33 @@ export default function InterviewWorkspace() {
                     />
                   }
                 />
+                <Route path="/exam" element={<ExamWorkspace />} />
                 <Route path="/chat/exam" element={<ExamWorkspace />} />
+                <Route path="/twin" element={<TwinProfile />} />
                 <Route path="/library/:section?" element={<Library />} />
                 <Route path="/competency" element={<Competency />} />
+                <Route path="/plugins" element={<PluginsAndEdgeCenter />} />
                 <Route path="/settings" element={<InterviewSettings />} />
                 <Route path="/settings/twin" element={<TwinProfile />} />
                 <Route path="/settings/account" element={<InterviewSettings />} />
                 <Route path="/settings/devices" element={<Navigate replace to="/settings?tab=devices" />} />
               </Route>
+              <Route
+                path="/exam/:attemptId"
+                element={
+                  <div className="ia-focus">
+                    <ExamWorkspace />
+                  </div>
+                }
+              />
+              <Route
+                path="/exam/:attemptId/report"
+                element={
+                  <div className="ia-focus">
+                    <ExamWorkspace />
+                  </div>
+                }
+              />
               <Route
                 path="/chat/exam/:attemptId"
                 element={

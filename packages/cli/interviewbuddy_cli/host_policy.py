@@ -1,14 +1,25 @@
 """3-tier local host trust policy & DNS-rebinding guard for `source.import_url` (Spec §19.2)."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 import ipaddress
-from pathlib import Path
 import re
 import socket
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
+
+from interviewbuddy_cli.privacy_guard import (
+    PRIVACY_BLOCKLIST_ERROR_CODE,
+    PrivacyBlocklistError,
+    PrivacyCheckResult,
+    check_privacy_blocklist,
+    enforce_privacy_blocklist,
+    scan_arguments_for_blocked_paths,
+    scrub_outbound_payload,
+    scrub_outbound_text,
+)
 
 try:
     import yaml  # type: ignore[import-untyped]
@@ -445,8 +456,16 @@ __all__ = [
     "BUILTIN_TRUSTED_HOSTS",
     "DEFAULT_DEVICE_YAML_PATH",
     "HostTrustDecision",
+    "PRIVACY_BLOCKLIST_ERROR_CODE",
+    "PrivacyBlocklistError",
+    "PrivacyCheckResult",
+    "check_privacy_blocklist",
     "default_dns_resolver",
+    "enforce_privacy_blocklist",
     "evaluate_host_policy",
     "load_device_host_policy",
+    "scan_arguments_for_blocked_paths",
+    "scrub_outbound_payload",
+    "scrub_outbound_text",
     "trust_public_host",
 ]

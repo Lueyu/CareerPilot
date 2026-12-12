@@ -1,7 +1,17 @@
 import type { ReactNode } from 'react';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
+import { switchLocalWorkspace } from '../../api/localTransport';
 import { setLocale, useLocale } from '../../i18n';
+import {
+  CarvedCinnabarSeal,
+  EditorialBrandMark,
+  MoonIcon,
+  SunIcon,
+} from '../../public/EditorialArtwork';
+import { OsCommandTerminal } from '../../public/PublicChrome';
+import { setEditorialTheme } from '../../public/editorialTheme';
+import '../../public/public.css';
 import { useInterviewAppearance } from '../appearance';
-import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
 import { useSpotlightHover } from '../kit/tactileFeedback';
@@ -15,6 +25,71 @@ const PREVIEW_DOMAINS: ReadonlyArray<GaugeDomain> = [
   { key: 'comm', name: '结构化表达', current: null, target: 4.0, status: 'UNKNOWN' },
 ];
 
+function RouterJump({
+  to,
+  className,
+  testId,
+  onBeforeNavigate,
+  children,
+}: {
+  to: string;
+  className?: string;
+  testId?: string;
+  onBeforeNavigate?: () => void;
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  return (
+    <a
+      href={to}
+      data-testid={testId}
+      className={className}
+      onClick={(e) => {
+        e.preventDefault();
+        onBeforeNavigate?.();
+        navigate(to);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+function SafeAuthLink({
+  to,
+  className,
+  testId,
+  onBeforeNavigate,
+  children,
+}: {
+  to: string;
+  className?: string;
+  testId?: string;
+  onBeforeNavigate?: () => void;
+  children: ReactNode;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <RouterJump to={to} className={className} testId={testId} onBeforeNavigate={onBeforeNavigate}>
+        {children}
+      </RouterJump>
+    );
+  }
+  return (
+    <a
+      href={to}
+      data-testid={testId}
+      className={className}
+      onClick={() => {
+        onBeforeNavigate?.();
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 export default function AuthStage({ children }: { children: ReactNode }) {
   const locale = useLocale();
   const english = locale === 'en';
@@ -22,37 +97,92 @@ export default function AuthStage({ children }: { children: ReactNode }) {
   const spotlight = useSpotlightHover();
   const text = (zh: string, en: string) => (english ? en : zh);
 
+  const switchToDay = () => {
+    setPreference('light');
+    setEditorialTheme('day');
+  };
+
+  const switchToNight = () => {
+    setPreference('dark');
+    setEditorialTheme('night');
+  };
+
   return (
-    <div className="cp-auth-root" data-testid="cp-auth-stage">
+    <div
+      className="cp-auth-root ib-ed-root"
+      data-ib-theme={dark ? 'night' : 'day'}
+      data-testid="cp-auth-stage"
+    >
+      <div className="ib-ed-grain" aria-hidden="true" />
       <div className="cp-auth-blueprint-arc" aria-hidden="true" />
+
       <div className="cp-auth-split">
-        {/* Left 56% Brand Optical Stage */}
+        {/* Left 56% Editorial Paper & Ink Product + Edge Pairing Stage (Figma 06B) */}
         <section className="cp-auth-stage" aria-label={text('InterviewBuddy 产品介绍', 'InterviewBuddy overview')}>
           <div className="cp-auth-brand-row">
-            <BrandEmblem size={36} />
-            <span className="cp-auth-brand-name">InterviewBuddy</span>
+            <div className="cp-auth-brand-identity">
+              <EditorialBrandMark size={32} />
+              <div className="cp-auth-brand-titles">
+                <span className="cp-auth-brand-name">InterviewBuddy</span>
+                <span className="cp-auth-brand-sub">EDGE-CLOUD FEYNMAN v3</span>
+              </div>
+            </div>
+
+            <nav className="cp-auth-nav-strip" aria-label={text('登录页快捷导航', 'Auth quick links')}>
+              <SafeAuthLink
+                to="/welcome"
+                testId="cp-auth-back-home"
+                className="cp-auth-nav-link"
+              >
+                {text('← 返回产品首页', '← Product Home')}
+              </SafeAuthLink>
+              <SafeAuthLink
+                to="/docs"
+                testId="cp-auth-open-docs"
+                className="cp-auth-nav-link"
+              >
+                {text('阅读文档 /docs', 'Read Docs /docs')}
+              </SafeAuthLink>
+              <SafeAuthLink
+                to="/chat?demo=1"
+                testId="cp-auth-enter-demo"
+                className="cp-auth-nav-link"
+                onBeforeNavigate={() => {
+                  try {
+                    switchLocalWorkspace('demo');
+                  } catch {
+                    /* ignore storage errors */
+                  }
+                }}
+              >
+                {text('免登录体验只读 Demo', 'Read-Only Demo')}
+              </SafeAuthLink>
+            </nav>
           </div>
 
           <div className="cp-auth-hero-stack">
-            <div className="cp-auth-hero-copy">
-              <h1>
-                {text('真正懂你背景的', 'A personal interviewer')}
-                <br />
-                {text('个性化面试官。', 'who knows your background.')}
-              </h1>
-              <p className="cp-auth-hero-tagline">
-                {text(
-                  '按经历追问 · 失分精学 · 新题实证',
-                  'Tailored to your projects · Targeted study · Verified retests',
-                )}
-              </p>
+            <div className="cp-auth-hero-copy cp-auth-hero-copy-row">
+              <div>
+                <h1>
+                  {text('真正懂你背景的', 'A personal interviewer')}
+                  <br />
+                  {text('个性化面试官。', 'who knows your background.')}
+                </h1>
+                <p className="cp-auth-hero-tagline">
+                  {text(
+                    '2C2G 随身云同步三层脱敏记忆 · 台式机 22ms 源码实证 · 新题防伪复测',
+                    '2C2G redacted 3-tier memory · 22ms desktop code proof · Verified retests',
+                  )}
+                </p>
+              </div>
+              <CarvedCinnabarSeal english={english} size={50} />
             </div>
 
             <div className="cp-auth-instrument-card cp-spotlight-card" {...spotlight}>
               <div className="cp-auth-instrument-head">
                 <span className="cp-auth-live-title">
                   <span className="cp-auth-live-dot" aria-hidden="true" />
-                  {text('诚实证据校准闭环 · 岗位独立基准', 'Honest Evidence Loop · Role-Scoped Baseline')}
+                  {text('诚实证据校准闭环 · 伴学与计分严格隔离', 'Honest Evidence Loop · Study Never Inflates Mastery')}
                 </span>
                 <span className="cp-auth-unknown-pill">UNKNOWN ≠ 0</span>
               </div>
@@ -61,7 +191,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                 <div className="cp-auth-gauge-well">
                   <EvidenceGauge
                     domains={PREVIEW_DOMAINS}
-                    size={136}
+                    size={126}
                     subtitle={text('有独立证据', 'evidenced')}
                     unknownLabel={text('2 域 UNKNOWN', '2 UNKNOWN')}
                     showLegend
@@ -83,7 +213,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                     <div className="cp-auth-loop-copy">
                       <strong>{text('真实作答诊断', 'Real-Answer Diagnosis')}</strong>
                       <span>
-                        {text('6 题型实时组卷 · 逐条 Rubric 证据评分', '6 live formats · item-by-item rubric evidence')}
+                        {text('全屏盲听模拟面与闭卷笔试 · Judge-v2 双评委盲评', 'Blind-listening voice mock & WASM exam · Judge-v2 rubric')}
                       </span>
                     </div>
                     <span className="cp-auth-loop-tag is-score">{text('独立评分', 'Scored')}</span>
@@ -93,7 +223,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                     <div className="cp-auth-loop-copy">
                       <strong>{text('按失分项精学', 'Targeted Gap Study')}</strong>
                       <span>
-                        {text('11 类 Agentic 视觉教学卡 · 交互实验舱', '11 Agentic visual teaching tools & live labs')}
+                        {text('费曼口述 × 台式机源码双源核验 · <=25行本人代码微教学', 'Feynman voice × desktop code audit · <=25-line micro-lesson')}
                       </span>
                     </div>
                     <span className="cp-auth-loop-tag is-partial">{text('靶向补齐', 'Focused')}</span>
@@ -103,7 +233,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                     <div className="cp-auth-loop-copy">
                       <strong>{text('同域新题复测', 'Fresh Domain Retest')}</strong>
                       <span>
-                        {text('独立新题验证原失分项 · 刷新真实能力坐标', 'Verify mastery with unseen questions')}
+                        {text('1/3/7 天碎片语音变体复测 · 刷新真实能力坐标', '1/3/7d spoken variant retests · Refresh verified mastery')}
                       </span>
                     </div>
                     <span className="cp-auth-loop-tag is-pass">{text('实证闭环', 'Verified')}</span>
@@ -111,14 +241,42 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                 </div>
               </div>
             </div>
+
+            {/* Figma 06B Desktop Edge Pairing Preview Card */}
+            <div className="cp-auth-edge-pairing-card" data-testid="cp-auth-edge-pairing">
+              <div className="cp-auth-edge-pairing-head">
+                <span className="cp-auth-edge-pairing-title">
+                  {text(
+                    '配对家里常驻台式机（免 Docker · 60 秒建立出站 WebSocket 隧道）',
+                    'Pair Home Desktop (Zero Docker · 60s Outbound WebSocket Tunnel)',
+                  )}
+                </span>
+                <span className="cp-auth-edge-seal-pill">
+                  {text('源码 0 字节上云', '0 Bytes Code Uploaded')}
+                </span>
+              </div>
+
+              <OsCommandTerminal
+                testIdPrefix="cp-auth-os-cmd"
+                powershell={`irm {ORIGIN}/install.ps1 | iex; if ($?) { interviewbuddy pair <6位配对码> --server {ORIGIN}; if ($LASTEXITCODE -eq 0) { interviewbuddy daemon start } }`}
+                posix={`curl -fsSL {ORIGIN}/install.sh | sh && interviewbuddy pair <6-digit-code> --server {ORIGIN} && interviewbuddy daemon start`}
+              />
+
+              <p className="cp-auth-edge-note">
+                {text(
+                  '隐私硬约束：三档权限（询问 / 项目内 / 全局）仅限本机 CLI 切档；底层硬编码物理封死 ~/.ssh、云凭据、浏览器 Cookie 与所有 .env 私钥。',
+                  'Privacy boundary: 3-tier policy is CLI-local only; ~/.ssh, cloud credentials, browser Cookies, and .env secrets are physically blocked.',
+                )}
+              </p>
+            </div>
           </div>
         </section>
 
-        {/* Right 44% Floating Liquid Glass Panel */}
+        {/* Right 44% Opaque Xuan-Paper / Pine-Soot Auth Panel */}
         <main className="cp-auth-panel">
           <div className="cp-auth-topbar">
             <div className="cp-auth-mobile-brand">
-              <BrandEmblem size={28} />
+              <EditorialBrandMark size={25} />
               <span>InterviewBuddy</span>
             </div>
 
@@ -130,7 +288,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                 aria-label={text('切换界面语言', 'Switch display language')}
               >
                 <Icon name="globe" size={14} />
-                <span>{english ? 'English' : '简体中文'}</span>
+                <span>{english ? '简体中文' : 'English'}</span>
               </button>
 
               <div
@@ -144,29 +302,54 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                   type="button"
                   className={!dark ? 'is-active' : ''}
                   aria-pressed={!dark}
-                  aria-label={text('陶瓷浅色主题', 'Ceramic Light theme')}
-                  onClick={() => setPreference('light')}
+                  aria-label={text('宣纸日间主题', 'Warm Xuan-Paper Day theme')}
+                  onClick={switchToDay}
                 >
-                  <Icon name="sun" size={13} />
-                  <span>{text('浅色', 'Light')}</span>
+                  <SunIcon size={13} />
+                  <span>{text('宣纸', 'Paper')}</span>
                 </button>
                 <button
                   type="button"
                   className={dark ? 'is-active' : ''}
                   aria-pressed={dark}
-                  aria-label={text('曜石深色主题', 'Smoked Obsidian Dark theme')}
-                  onClick={() => setPreference('dark')}
+                  aria-label={text('松烟夜间主题', 'Pine-Soot Night theme')}
+                  onClick={switchToNight}
                 >
-                  <Icon name="moon" size={13} />
-                  <span>{text('深色', 'Dark')}</span>
+                  <MoonIcon size={13} />
+                  <span>{text('松烟', 'Soot')}</span>
                 </button>
               </div>
             </div>
           </div>
 
           <p className="cp-auth-mobile-tagline">
-            {text('真正懂你背景的个性化面试官 · 按经历追问 · 新题实证', 'Your personal interviewer · Tailored drills · Verified proof')}
+            {text(
+              '真正懂你背景的个性化面试官 · 台式机源码实证 · 新题防伪复测',
+              'Your personal interviewer · Desktop code proof · Verified retests',
+            )}
           </p>
+
+          <div className="cp-auth-mobile-quicklinks">
+            <SafeAuthLink to="/welcome" className="cp-auth-nav-link">
+              {text('← 产品首页', '← Home')}
+            </SafeAuthLink>
+            <SafeAuthLink to="/docs" className="cp-auth-nav-link">
+              {text('文档 /docs', 'Docs /docs')}
+            </SafeAuthLink>
+            <SafeAuthLink
+              to="/chat?demo=1"
+              className="cp-auth-nav-link"
+              onBeforeNavigate={() => {
+                try {
+                  switchLocalWorkspace('demo');
+                } catch {
+                  /* ignore storage errors */
+                }
+              }}
+            >
+              {text('只读 Demo', 'Live Demo')}
+            </SafeAuthLink>
+          </div>
 
           {children}
         </main>

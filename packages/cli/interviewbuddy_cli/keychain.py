@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import ctypes
 from ctypes import wintypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,21 +81,33 @@ class CredentialsFileBackend:
             self._write_all(data)
 
 
+def _scoped_service_name(credentials_path: Path | str | None = None) -> str:
+    if not credentials_path:
+        return SERVICE_NAME
+    resolved_dir = Path(credentials_path).expanduser().resolve().parent
+    default_dir = (Path.home() / ".interviewbuddy").resolve()
+    if resolved_dir == default_dir:
+        return SERVICE_NAME
+    digest = hashlib.sha256(str(resolved_dir).lower().encode("utf-8")).hexdigest()[:12]
+    return f"{SERVICE_NAME}:{digest}"
+
+
 class _KeyringLibBackend:
     name = "os_keyring"
 
-    def __init__(self, keyring_mod: object) -> None:
+    def __init__(self, keyring_mod: object, *, service_name: str = SERVICE_NAME) -> None:
         self._kr = keyring_mod
+        self._service_name = service_name
 
     def get_secret(self, key: str) -> str | None:
-        return self._kr.get_password(SERVICE_NAME, key)  # type: ignore[attr-defined]
+        return self._kr.get_password(self._service_name, key)  # type: ignore[attr-defined]
 
     def set_secret(self, key: str, value: str) -> None:
-        self._kr.set_password(SERVICE_NAME, key, value)  # type: ignore[attr-defined]
+        self._kr.set_password(self._service_name, key, value)  # type: ignore[attr-defined]
 
     def delete_secret(self, key: str) -> None:
         try:
-            self._kr.delete_password(SERVICE_NAME, key)  # type: ignore[attr-defined]
+            self._kr.delete_password(self._service_name, key)  # type: ignore[attr-defined]
         except Exception:
             pass
 
@@ -240,7 +253,7 @@ def detect_keychain_backend(credentials_path: Path | str | None = None) -> Keych
 
         backend = keyring.get_keyring()
         if "fail" not in type(backend).__name__.lower() and "null" not in type(backend).__name__.lower():
-            return _KeyringLibBackend(keyring)
+            return _KeyringLibBackend(keyring, service_name=_scoped_service_name(credentials_path))
     except Exception:
         pass
     if sys.platform == "darwin" and shutil.which("security"):

@@ -6,11 +6,14 @@ def endpoint(config):
 
 
 def resolve_llm_config(env, overrides=None):
+    env_key = (env.llm_api_key or "").strip()
+    env_base_url = env.llm_base_url or ""
+    env_provider = env.llm_provider or ("openai_compatible" if (env_base_url and env_key) else "")
     defaults = {
-        "provider": env.llm_provider or "",
-        "base_url": env.llm_base_url or "",
+        "provider": env_provider,
+        "base_url": env_base_url,
         "model": env.llm_model or "",
-        "api_key": (env.llm_api_key or "").strip(),
+        "api_key": env_key,
     }
     stored = {
         field: value for field, value in overrides.items()

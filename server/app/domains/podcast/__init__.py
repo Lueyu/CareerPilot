@@ -4,5 +4,6 @@ __all__ = [
     "content",
     "jobs",
     "library",
-    "voice"
+    "plugin",
+    "voice",
 ]

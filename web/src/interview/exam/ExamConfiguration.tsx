@@ -42,6 +42,8 @@ type FormatCardMeta = {
   icon: IconName;
   zhName: string;
   enName: string;
+  zhTag: string;
+  enTag: string;
   zhDesc: string;
   enDesc: string;
   defaultCount: number;
@@ -53,6 +55,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "target",
     zhName: "单选题",
     enName: "Single Choice",
+    zhTag: "概念辨析单选",
+    enTag: "Concept Check",
     zhDesc: "快速检验核心概念与边界判断",
     enDesc: "Fast core concept verification",
     defaultCount: 2,
@@ -62,6 +66,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "check",
     zhName: "多选题",
     enName: "Multi Choice",
+    zhTag: "架构权衡多选",
+    enTag: "Trade-off Multi",
     zhDesc: "支持漏选按比例得分、错选 0 分",
     enDesc: "Partial credit on subset, 0 on wrong pick",
     defaultCount: 2,
@@ -71,6 +77,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "sliders",
     zhName: "行内填空",
     enName: "Fill Blank",
+    zhTag: "关键槽位填空",
+    enTag: "Inline Slot",
     zhDesc: "句子或代码关键槽位补全，关键词+语义双轨",
     enDesc: "Inline slots with keyword + semantic scoring",
     defaultCount: 1,
@@ -80,6 +88,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "bug",
     zhName: "情境排错 / 辨析",
     enName: "Trap & Diagnosis",
+    zhTag: "隐患排错辨析",
+    enTag: "Trap Diagnosis",
     zhDesc: "定位真实业务、方案或生产环境中的隐蔽陷阱",
     enDesc: "Pinpoint real-world workflow, case, or code traps",
     defaultCount: 1,
@@ -89,6 +99,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "file",
     zhName: "自由问答",
     enName: "Open Response",
+    zhTag: "架构深答题",
+    enTag: "Deep Rubric Q&A",
     zhDesc: "Rubric 逐项证据深度评分",
     enDesc: "Deep rubric-based evidence evaluation",
     defaultCount: 1,
@@ -98,6 +110,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "sparkles",
     zhName: "案例推演 / 方案",
     enName: "Case & Proposal",
+    zhTag: "方案推演拆解",
+    enTag: "Case Proposal",
     zhDesc: "结构化商业拆解、公文对策或业务落地方案写作",
     enDesc: "Structured MECE case analysis & proposal writing",
     defaultCount: 0,
@@ -107,6 +121,8 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     icon: "code",
     zhName: "代码设计",
     enName: "Code & Design",
+    zhTag: "代码实操",
+    enTag: "Hands-on Coding",
     zhDesc: "手写核心状态机与工程算法片段",
     enDesc: "Write core state machines & snippets",
     defaultCount: 0,
@@ -489,7 +505,7 @@ export function ExamConfiguration({
                   </div>
                   <p className="cp-exam-format-desc">{copy(card.zhDesc, card.enDesc)}</p>
                   <div className="cp-exam-format-foot">
-                    <code className="cp-exam-format-code">{card.key}</code>
+                    <span className="cp-exam-format-code">{copy(card.zhTag, card.enTag)}</span>
                     <PrecisionStepper
                       label={copy(`${card.zhName}数量`, `${card.enName} count`)}
                       value={qty}

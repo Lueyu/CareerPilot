@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 from app.ai.harness.registry import ensure_plugins_bootstrapped
-from app.ai.harness.tools.registry import register_visual_tools_provider
+from app.ai.harness.tools.generic.local_plugin_tool import (
+    CALL_LOCAL_PLUGIN_SPEC,
+    register_local_plugin_gateway,
+)
+from app.ai.harness.tools.registry import register_agent_tool, register_visual_tools_provider
+from app.domains.devices.ws_hub import get_edge_ws_hub
 from app.domains.study.teaching_tools import (
     MAX_VISUAL_BLOCKS,
     TEACHING_VISUAL_TOOLS,
@@ -12,12 +17,18 @@ from app.entrypoints.mcp_evidence_server import register_default_mcp_evidence_to
 
 
 def register_default_agent_tools() -> None:
-    """Bootstrap fallback visual validator, MCP evidence bindings, and CapabilityPlugins."""
+    """Bootstrap fallback visual validator, MCP evidence bindings, Tier-C plugin gateway, and CapabilityPlugins."""
     register_visual_tools_provider(
         TEACHING_VISUAL_TOOLS,
         validate_visual_tool_call,
         max_blocks=MAX_VISUAL_BLOCKS,
     )
+    hub = get_edge_ws_hub()
+    register_local_plugin_gateway(
+        invoke_fn=hub.invoke_workspace_local_plugin,
+        describe_fn=hub.describe_workspace_local_plugins,
+    )
+    register_agent_tool(CALL_LOCAL_PLUGIN_SPEC)
     register_default_mcp_evidence_tools()
     ensure_plugins_bootstrapped()
 

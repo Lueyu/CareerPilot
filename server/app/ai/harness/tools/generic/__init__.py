@@ -28,6 +28,13 @@ from app.ai.harness.tools.generic.exec_tools import (
     run_readonly_command_tool,
     sandbox_run_tool,
 )
+from app.ai.harness.tools.generic.local_plugin_tool import (
+    CALL_LOCAL_PLUGIN_SPEC,
+    CallLocalPluginArgs,
+    call_local_plugin_tool,
+    describe_local_plugins,
+    register_local_plugin_gateway,
+)
 from app.ai.harness.tools.generic.navigate_tool import (
     UI_NAVIGATE_SPEC,
     UiNavigateArgs,
@@ -112,9 +119,11 @@ GENERIC_TOOL_SPECS = (
     *CORE_WITH_WEB_TOOL_SPECS,
     *CODE_GENERIC_TOOL_SPECS,
     *EXEC_GENERIC_TOOL_SPECS,
+    CALL_LOCAL_PLUGIN_SPEC,
 )
 
 __all__ = [
+    "CALL_LOCAL_PLUGIN_SPEC",
     "CODE_GENERIC_TOOL_SPECS",
     "CODE_LIST_TREE_SPEC",
     "CODE_READ_SKELETONS_SPEC",
@@ -122,6 +131,7 @@ __all__ = [
     "CODE_SEARCH_TEXT_SPEC",
     "CORE_WITHOUT_WEB_TOOL_SPECS",
     "CORE_WITH_WEB_TOOL_SPECS",
+    "CallLocalPluginArgs",
     "CodeListTreeArgs",
     "CodeReadSkeletonsArgs",
     "CodeReadSlicesArgs",
@@ -157,17 +167,20 @@ __all__ = [
     "UiNavigateArgs",
     "WEB_SEARCH_SPEC",
     "WebSearchArgs",
+    "call_local_plugin_tool",
     "code_list_tree_tool",
     "code_read_skeletons_tool",
     "code_read_slices_tool",
     "code_search_text_tool",
     "describe_capabilities_tool",
+    "describe_local_plugins",
     "get_resource_tool",
     "get_settings_tool",
     "load_skill_tool",
     "propose_resource_change_tool",
     "propose_settings_patch_tool",
     "query_resources_tool",
+    "register_local_plugin_gateway",
     "render_visual_tool",
     "run_readonly_command_tool",
     "run_workflow_tool",

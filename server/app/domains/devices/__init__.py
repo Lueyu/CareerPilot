@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.domains.devices.byok_handoff import export_device_byok_bundle
+from app.domains.devices.install_scripts import build_pairing_commands, render_install_ps1, render_install_sh
 from app.domains.devices.plugin import DEVICES_PLUGIN, DeviceTaskCancelArgs, DeviceTaskCreateArgs, DeviceTaskItemModel
 from app.domains.devices.service import (
     BASE_DEVICE_SCOPES,
@@ -21,6 +22,7 @@ from app.domains.devices.service import (
     fail_task,
     get_device_task,
     is_device_online,
+    is_device_token,
     list_device_tasks,
     list_devices,
     lookup_workspace_devices,
@@ -43,6 +45,7 @@ from app.domains.devices.task_kinds import (
     validate_and_scrub_task_result,
     validate_task_params,
 )
+from app.domains.devices.ws_hub import EdgeWsHub, get_edge_ws_hub
 
 __all__ = [
     "ACTIVE_TASK_STATUSES",
@@ -57,10 +60,12 @@ __all__ = [
     "DeviceTaskCreateArgs",
     "DeviceTaskItemModel",
     "DeviceTaskKind",
+    "EdgeWsHub",
     "PAIRING_TTL_MINUTES",
     "TASK_LEASE_MINUTES",
     "TASK_TTL_HOURS",
     "authenticate_device_token",
+    "build_pairing_commands",
     "cancel_device_task",
     "claim_next_task",
     "complete_pairing",
@@ -70,13 +75,17 @@ __all__ = [
     "export_device_byok_bundle",
     "fail_task",
     "get_device_task",
+    "get_edge_ws_hub",
     "is_device_online",
+    "is_device_token",
     "list_device_tasks",
     "list_devices",
     "lookup_workspace_devices",
     "parse_task_kind",
     "progress_task",
     "reject_task",
+    "render_install_ps1",
+    "render_install_sh",
     "revoke_device",
     "scrub_payload_secrets",
     "serialize_device",

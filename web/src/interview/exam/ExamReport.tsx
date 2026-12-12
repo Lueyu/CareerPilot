@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { CarvedCinnabarSeal } from "../../public/EditorialArtwork";
 import { Icon } from "../kit/Icon";
 import { ExamReviewPane, verdictOf, verdictTier } from "./ExamReviewPane";
 import { chatHref, useCopy, type Attempt, type Report } from "./examState";
@@ -37,6 +38,12 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
               ? copy("自由练习回顾", "Practice review")
               : copy("正式独立证据", "Formal evidence")}
           </span>
+          <span
+            className="ib-v5-prov-badge is-rubric"
+            data-testid="exam-report-judge-v2-badge"
+          >
+            {copy("Judge-v2 双评委盲评校准", "Judge-v2 Dual-Judge Calibrated")}
+          </span>
           {isAiLive ? (
             <span className="cp-report-provenance is-live">
               <Icon name="sparkles" size={12} />
@@ -45,6 +52,9 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
           ) : null}
         </div>
         <div className="cp-report-top-actions">
+          {!practice ? (
+            <CarvedCinnabarSeal topText="盲测" bottomText="核验" size={40} />
+          ) : null}
           <Link className="cp-btn cp-btn--secondary cp-btn--sm" to={chatHref(origin, attempt.id)}>
             {copy("进入分屏 AI 复盘工作台", "Open split-screen AI review")}
           </Link>

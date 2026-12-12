@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace, require_auth
 from app.db import get_session
-from app.domains.devices.service import DEVICE_TOKEN_PREFIX, authenticate_device_token
+from app.domains.devices.service import authenticate_device_token, is_device_token
 from app.domains.project.card_import import import_project_card
 from app.domains.project.card_schema import CardPayloadTooLargeError, validate_card_payload_bytes
 from app.models import ProjectCard, Workspace
@@ -49,7 +49,7 @@ async def _resolve_card_import_target(
     session: AsyncSession = Depends(get_session),
 ) -> tuple[Workspace, int | None]:
     bearer = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
-    if bearer and bearer.startswith(DEVICE_TOKEN_PREFIX):
+    if is_device_token(bearer):
         device = await authenticate_device_token(session, bearer, required_scope="cards:write")
         ws = await session.get(Workspace, device.workspace_id)
         if ws is None:

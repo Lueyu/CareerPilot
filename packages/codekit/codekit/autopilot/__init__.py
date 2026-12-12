@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from codekit.autopilot import checkpoint, chunking, claim_registry, i18n, prompts, sources, stage_splits
 from codekit.autopilot.checkpoint import AutopilotCheckpointStore, default_device_db_path
-from codekit.autopilot.dag import plan_steps
 from codekit.autopilot.model_client import (
     AgentAdapter,
     BillingScope,
@@ -51,6 +50,13 @@ from codekit.autopilot.schemas import (
     _read_key,
     fingerprint,
 )
+
+
+def plan_steps(context: dict, artifacts: dict[str, dict]) -> list[dict]:
+    """Retired static DAG planner stub (replaced by v3 host-native Edge Research & thick ProjectCard v1)."""
+    del context, artifacts
+    return []
+
 
 __all__ = [
     "AgentAdapter",

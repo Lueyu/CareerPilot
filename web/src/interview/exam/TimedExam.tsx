@@ -130,7 +130,13 @@ export function TimedExam({
   routeSession?: number;
 }) {
   const copy = useCopy();
-  const isMobile = useIsMobile();
+  const mqMobile = useIsMobile();
+  const isMobile =
+    mqMobile ||
+    (typeof window !== "undefined" &&
+      typeof window.innerWidth === "number" &&
+      window.innerWidth > 0 &&
+      window.innerWidth <= 768);
   const english = useLocale() === "en";
   const navigate = useNavigate();
   const storageKey = workspaceStorageKey("ia-exam-position:" + attempt.id);
@@ -814,29 +820,12 @@ export function TimedExam({
                     }
                   />
                   <div
-                    className="cp-exam-sandbox-bar"
+                    className="cp-exam-sandbox-bar ib-v5-wasm-box"
                     data-testid="exam-sandbox-panel"
-                    style={{
-                      marginTop: 10,
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid rgba(255, 255, 255, 0.1)",
-                      background: "rgba(15, 23, 42, 0.55)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
+                    style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div className="ib-v5-wasm-head">
+                      <div className="ib-v5-hub-toolbar">
                         <TactileButton
                           type="button"
                           variant="secondary"
@@ -855,11 +844,11 @@ export function TimedExam({
                         >
                           {sandboxRunning
                             ? copy("沙箱运行中…", "Running in sandbox…")
-                            : copy("运行代码用例 (Docker Sandbox)", "Run Code Cases (Docker Sandbox)")}
+                            : copy("运行服务端预设用例 (可选沙箱)", "Run Preset Test Cases (Optional Sandbox)")}
                         </TactileButton>
                         {activeCodeLang !== "python" ? (
-                          <span style={{ fontSize: 12, color: "rgba(244, 244, 246, 0.6)" }}>
-                            {copy("沙箱当前仅支持 Python 用例", "Sandbox currently supports Python only")}
+                          <span className="ib-v5-section-sub">
+                            {copy("预设用例当前仅支持 Python", "Preset test cases support Python only")}
                           </span>
                         ) : sandboxStatus ? (
                           <span
@@ -868,10 +857,10 @@ export function TimedExam({
                           >
                             {sandboxStatus.enabled && sandboxStatus.docker_available
                               ? copy(
-                                  `Docker 就绪 · 预热池 ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
-                                  `Docker ready · Pool ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
+                                  `本地沙箱就绪 · 预热池 ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
+                                  `Local sandbox ready · Pool ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
                                 )
-                              : copy("沙箱未启用 / Docker 不可达", "Sandbox unavailable")}
+                              : copy("优先使用上方浏览器本地 Pyodide WASM 零上云验证", "Use Browser-Local Pyodide WASM above (0 cloud bytes)")}
                           </span>
                         ) : null}
                       </div>
@@ -892,7 +881,7 @@ export function TimedExam({
                     {currentSandboxError && (
                       <p
                         role="alert"
-                        style={{ margin: 0, fontSize: 12, color: "#fda4af" }}
+                        className="ib-v5-section-sub"
                         data-testid="exam-sandbox-error"
                       >
                         {currentSandboxError}
@@ -900,29 +889,20 @@ export function TimedExam({
                     )}
 
                     {currentSandboxResult && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <div className="ib-v5-hairline-list">
                         {currentSandboxResult.test_results.length > 0 && (
-                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          <div>
                             {currentSandboxResult.test_results.map((tc, tcIdx) => (
                               <div
                                 key={`${tc.name}-${tcIdx}`}
                                 data-testid={`exam-sandbox-case-${tcIdx}`}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 8,
-                                  padding: "4px 8px",
-                                  borderRadius: 6,
-                                  background: "rgba(255, 255, 255, 0.03)",
-                                  fontSize: 12,
-                                }}
+                                className="ib-v5-hairline-row"
                               >
                                 <span className="cp-tabular">
                                   {tc.passed ? "PASS" : "FAIL"} · {tc.name}
                                 </span>
                                 {(tc.error || tc.stderr) && (
-                                  <span style={{ color: "#fda4af", fontSize: 11 }}>
+                                  <span className="ib-v5-section-sub">
                                     {(tc.error || tc.stderr || "").slice(0, 140)}
                                   </span>
                                 )}
@@ -931,10 +911,7 @@ export function TimedExam({
                           </div>
                         )}
                         {(currentSandboxResult.stdout || currentSandboxResult.stderr) && (
-                          <pre
-                            className="cp-exam-snippet"
-                            style={{ margin: 0, maxHeight: 140, overflow: "auto", fontSize: 11.5 }}
-                          >
+                          <pre className="ib-v5-wasm-out">
                             <code>
                               {[
                                 currentSandboxResult.stdout ? `stdout:\n${currentSandboxResult.stdout}` : "",
@@ -1566,76 +1543,6 @@ export function TimedExam({
           if (!working) setConfirmation(undefined);
         }}
       />
-
-      <MobileBottomSheet
-        open={mobileMatrixOpen}
-        onClose={() => setMobileMatrixOpen(false)}
-        title={copy(`题目矩阵（已答 ${complete} / ${questions.length}）`, `Question Matrix (${complete} / ${questions.length})`)}
-        testId="mobile-exam-matrix-sheet"
-        closeLabel={copy("关闭题目矩阵", "Close question matrix")}
-        footer={
-          <div className="cp-m-matrix-foot">
-            <TactileButton variant="secondary" size="md" onClick={() => setMobileMatrixOpen(false)}>
-              {copy("继续答题", "Keep answering")}
-            </TactileButton>
-            <TactileButton
-              variant="primary"
-              size="md"
-              disabled={outOfTime || working || hasConflict || checkSubmission}
-              onClick={() => {
-                setMobileMatrixOpen(false);
-                setConfirmation("submit");
-              }}
-            >
-              {copy("确认交卷", "Submit paper")}
-            </TactileButton>
-          </div>
-        }
-      >
-        <div className="cp-m-matrix-legend">
-          <span>
-            <i className="is-done" /> {copy(`已答 ${complete}`, `Done ${complete}`)}
-          </span>
-          <span>
-            <i className="is-current" /> {copy(`当前 #${order}`, `Now #${order}`)}
-          </span>
-          <span>
-            <i className="is-flagged" /> {copy(`疑难 ${position.marked.length}`, `Flagged ${position.marked.length}`)}
-          </span>
-          <span>
-            <i className="is-todo" /> {copy(`未答 ${questions.length - complete}`, `Left ${questions.length - complete}`)}
-          </span>
-        </div>
-        <div className="cp-m-matrix-grid">
-          {questions.map((item, offset) => {
-            const isDone = answered(draft.entries[offset]?.value);
-            const isFlagged = position.marked.includes(item.order_no);
-            const isCurrent = index === offset;
-            return (
-              <button
-                type="button"
-                key={item.order_no}
-                className={`cp-m-matrix-tile cp-tabular${isCurrent ? " is-current" : ""}${isDone ? " is-done" : ""}${isFlagged ? " is-flagged" : ""}`}
-                onClick={() => {
-                  select(item.order_no);
-                  setMobileMatrixOpen(false);
-                }}
-              >
-                <strong>{String(item.order_no).padStart(2, "0")}</strong>
-                <small>
-                  {isCurrent
-                    ? copy("当前", "Now")
-                    : isFlagged
-                      ? copy("疑难", "Flag")
-                      : isDone
-                        ? copy("已答", "Done")
-                        : copy("未答", "Todo")}
-                </small>
-              </button>
-            );
-          })}
-        </div>
-      </MobileBottomSheet>
 
       <ConfirmDialog
         open={confirmation === "leave"}

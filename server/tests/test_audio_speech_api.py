@@ -85,6 +85,23 @@ async def test_audio_speech_endpoint_guards_tts_and_spend_fuse(
     demo_headers = {"Authorization": f"Bearer {enrolled_default_owner}", "X-Workspace": "demo"}
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 0. Capabilities endpoint reports tts_configured accurately and disables server TTS on demo
+            r_cap_on = await client.get("/api/v1/audio/capabilities", headers=headers)
+            assert r_cap_on.status_code == 200
+            assert r_cap_on.json()["tts_configured"] is True
+            assert r_cap_on.json()["browser_fallback"] is True
+
+            r_cap_demo = await client.get("/api/v1/audio/capabilities", headers=demo_headers)
+            assert r_cap_demo.status_code == 200
+            assert r_cap_demo.json()["tts_configured"] is False
+
+            monkeypatch.delenv("TTS_API_KEY", raising=False)
+            monkeypatch.delenv("SILICONFLOW_API_KEY", raising=False)
+            r_cap_off = await client.get("/api/v1/audio/capabilities", headers=headers)
+            assert r_cap_off.status_code == 200
+            assert r_cap_off.json()["tts_configured"] is False
+            monkeypatch.setenv("TTS_API_KEY", "sk-tts-test-key")
+
             # 1. Demo workspace blocked with 403 (both HTTP dependency & endpoint DEMO_READ_ONLY guard)
             r_demo = await client.post("/api/v1/audio/speech", json={"text": "你好"}, headers=demo_headers)
             assert r_demo.status_code == 403

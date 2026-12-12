@@ -5,7 +5,19 @@
  * - 绝不收集: IP 原文、用户名、消息内容、任何业务数据
  * - 静默失败: sendBeacon 发送, 任何异常都不打扰用户、不抛错、不写控制台
  */
-const base = import.meta.env?.VITE_API_BASE || 'http://127.0.0.1:8000/api/v1';
+import { apiBaseUrl, localWorkspace } from './api/localTransport';
+
+function isReadonlyDemoActive(): boolean {
+  try {
+    if (localWorkspace() === 'demo') return true;
+    if (typeof window !== 'undefined' && window.location?.search) {
+      return new URLSearchParams(window.location.search).get('demo') === '1';
+    }
+  } catch {
+    /* ignore storage/url errors */
+  }
+  return false;
+}
 
 const ID_KEY = 'careerpilot.telemetry.id';
 const FLUSH_MS = 2000;
@@ -75,7 +87,9 @@ function flush() {
   if (!queue.length) return;
   const events = queue;
   queue = [];
+  if (isReadonlyDemoActive()) return;
   try {
+    const endpoint = `${apiBaseUrl()}/telemetry/events`;
     const { isEval, workspaceSlug } = activeEvalContext();
     const payload = JSON.stringify({
       client_id: storedId(),
@@ -92,10 +106,10 @@ function flush() {
         : {}),
     });
     if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-      const ok = navigator.sendBeacon(`${base}/telemetry/events`, new Blob([payload], { type: 'application/json' }));
+      const ok = navigator.sendBeacon(endpoint, new Blob([payload], { type: 'application/json' }));
       if (ok) return;
     }
-    fetch(`${base}/telemetry/events`, {
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: payload,
@@ -110,6 +124,7 @@ function flush() {
 export function track(name: string, page?: string | null, props?: Record<string, unknown>) {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (isReadonlyDemoActive()) return;
     const path = page ?? (window.location.pathname + window.location.search);
     queue.push({ name, page: path, props: props ?? null });
     if (queue.length >= MAX_BATCH) {

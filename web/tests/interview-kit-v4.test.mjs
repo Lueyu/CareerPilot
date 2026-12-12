@@ -104,31 +104,31 @@ test("tokens-v4.css defines Ceramic Light, Smoked Obsidian Dark parity, legacy -
   );
   assert.match(lightProps.get("--cp-font-mono") ?? "", /^"JetBrains Mono", "Cascadia Mono"/);
 
-  // Ceramic Light key optical tokens
+  // Warm Xuan-Paper Light key optical tokens (100% opaque surface parity)
   for (const [token, expected] of [
-    ["--cp-bg-canvas", "#f6f5f0"],
-    ["--cp-bg-glass", "rgba(255, 255, 255, 0.74)"],
-    ["--cp-bg-surface", "rgba(255, 255, 255, 0.92)"],
-    ["--cp-bg-elevated", "#ffffff"],
-    ["--cp-bg-subtle", "#efece4"],
-    ["--cp-bg-well", "#f3f1eb"],
+    ["--cp-bg-canvas", "#f6f3ec"],
+    ["--cp-bg-glass", "#fffefa"],
+    ["--cp-bg-surface", "#faf8f3"],
+    ["--cp-bg-elevated", "#fffefa"],
+    ["--cp-bg-subtle", "#eae4d7"],
+    ["--cp-bg-well", "#efece3"],
     ["--cp-bg-code", "#f3f1eb"],
-    ["--cp-text-primary", "#18181b"],
-    ["--cp-text-secondary", "#52525b"],
-    ["--cp-text-muted", "#63636d"],
-    ["--cp-text-on-accent", "#ffffff"],
-    ["--cp-text-code", "#27272a"],
-    ["--cp-border-subtle", "rgba(24, 24, 27, 0.06)"],
-    ["--cp-border-default", "rgba(24, 24, 27, 0.1)"],
-    ["--cp-border-strong", "rgba(24, 24, 27, 0.18)"],
-    ["--cp-accent-solid", "#4b46c8"],
-    ["--cp-accent-tint", "#eef0ff"],
+    ["--cp-text-primary", "#1c1a17"],
+    ["--cp-text-secondary", "#57524a"],
+    ["--cp-text-muted", "#666057"],
+    ["--cp-text-on-accent", "#fffefa"],
+    ["--cp-text-code", "#1c1a17"],
+    ["--cp-border-subtle", "rgba(28, 26, 23, 0.08)"],
+    ["--cp-border-default", "#ddd7c8"],
+    ["--cp-border-strong", "#c5bda9"],
+    ["--cp-accent-solid", "#1c1a17"],
+    ["--cp-accent-tint", "#e6eff2"],
     ["--cp-spring", "cubic-bezier(0.22, 1, 0.36, 1)"],
     ["--cp-dur-fast", "140ms"],
     ["--cp-dur-base", "220ms"],
     ["--cp-dur-slow", "380ms"],
   ]) {
-    assert.equal((lightProps.get(token) ?? "").toLowerCase(), expected, `Ceramic Light mismatch for ${token}`);
+    assert.equal((lightProps.get(token) ?? "").toLowerCase(), expected, `Warm Xuan-Paper Light mismatch for ${token}`);
   }
 
   assert.match(lightProps.get("--cp-bg-canvas-glow") ?? "", /radial-gradient\(/);
@@ -162,19 +162,19 @@ test("tokens-v4.css defines Ceramic Light, Smoked Obsidian Dark parity, legacy -
   }
 
   for (const [token, expected] of [
-    ["--cp-bg-canvas", "#101016"],
-    ["--cp-bg-glass", "rgba(22, 22, 30, 0.68)"],
-    ["--cp-bg-surface", "rgba(22, 22, 31, 0.72)"],
-    ["--cp-bg-elevated", "#1a1a25"],
-    ["--cp-bg-well", "rgba(10, 10, 15, 0.62)"],
+    ["--cp-bg-canvas", "#141311"],
+    ["--cp-bg-glass", "#201e1a"],
+    ["--cp-bg-surface", "#181714"],
+    ["--cp-bg-elevated", "#201e1a"],
+    ["--cp-bg-well", "#181714"],
     ["--cp-bg-code", "#0d0d12"],
-    ["--cp-border-subtle", "rgba(255, 255, 255, 0.05)"],
+    ["--cp-border-subtle", "rgba(242, 239, 233, 0.07)"],
     ["--cp-rim-highlight", "inset 0 1px 0 rgba(255, 255, 255, 0.06)"],
-    ["--cp-accent-solid", "#5852d6"],
-    ["--cp-accent-text", "#9e9af9"],
+    ["--cp-accent-solid", "#f2efe9"],
+    ["--cp-accent-text", "#7ab0c7"],
     ["--cp-glass-blur", "blur(32px) saturate(160%)"],
   ]) {
-    assert.equal((darkProps.get(token) ?? "").toLowerCase(), expected, `Smoked Obsidian Dark mismatch for ${token}`);
+    assert.equal((darkProps.get(token) ?? "").toLowerCase(), expected, `Pine-Soot Chalk Dark mismatch for ${token}`);
   }
 
   // Legacy --ia-* compatibility block applies to BOTH light and dark (specificity 0,2,0 in dark)
@@ -244,14 +244,13 @@ test("BrandEmblem renders continuous-corner squircle SVG with sanitized unique g
       const id = grad.props.id;
       assert.match(id, /^[a-zA-Z0-9_-]+$/, `Gradient ID "${id}" must be sanitized without colons`);
       const stops = grad.findAllByType("stop");
-      assert.ok(stops.some((s) => s.props.stopColor === "#6560F0"));
-      assert.ok(stops.some((s) => s.props.stopColor === "#433DC2"));
+      assert.ok(stops.some((s) => s.props.stopColor === "#2A5568"));
+      assert.ok(stops.some((s) => s.props.stopColor === "#1C1A17"));
 
-      const squircle = svg.findAllByType("path").find((p) => p.props.fill);
-      assert.ok(squircle, "Expected filled squircle path");
-      assert.equal(squircle.props.fill, `url(#${id})`);
-      assert.ok(svg.findAllByType("polygon").length >= 1, "Expected navigation star polygon");
-      assert.ok(svg.findAllByType("circle").length >= 1, "Expected centered indigo core dot");
+      const squircle = svg.findAllByType("path").find((p) => p.props.stroke === `url(#${id})`);
+      assert.ok(squircle, "Expected monoline compass squircle path referencing gradient");
+      assert.ok(svg.findAllByType("polygon").length >= 1, "Expected navigation compass polygon");
+      assert.ok(svg.findAllByType("circle").length >= 1, "Expected centered cinnabar calibration dot");
       return id;
     });
 
@@ -796,8 +795,8 @@ test("ExamChronometer formats time, renders exact 60 ticks, warning boundary, cl
       const grad = timer.findByType("radialGradient");
       assert.match(grad.props.id, /^[a-zA-Z0-9_-]+$/);
       const stops = grad.findAllByType("stop");
-      assert.ok(stops.some((s) => s.props.stopColor === "#1E2136"));
-      assert.ok(stops.some((s) => s.props.stopColor === "#0E101C"));
+      assert.ok(stops.some((s) => s.props.stopColor === "var(--bg-surface, #FFFEFA)"));
+      assert.ok(stops.some((s) => s.props.stopColor === "var(--bg-canvas, #FAF8F3)"));
       return grad.props.id;
     });
     assert.equal(new Set(gradIds).size, gradIds.length);
@@ -1959,7 +1958,7 @@ test("v4.7 polish foundation: semantic contrast/elevation tokens, rem type scale
   const lightProps = parseCustomProperties(extractCssBlock(rawTokens, ".interview-app"));
   const darkProps = parseCustomProperties(extractCssBlock(rawTokens, '.interview-app[data-interview-theme="dark"]'));
 
-  assert.equal((darkProps.get("--cp-text-muted") ?? "").toLowerCase(), "#9898aa");
+  assert.equal((darkProps.get("--cp-text-muted") ?? "").toLowerCase(), "#9e978b");
   for (const token of [
     "--cp-text-placeholder",
     "--cp-border-control",

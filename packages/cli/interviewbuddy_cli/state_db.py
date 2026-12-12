@@ -1,15 +1,15 @@
 """<IB_HOME> path resolver, config.toml, device.yaml policy I/O, and device.sqlite WAL store."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import sys
 import tomllib
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -39,7 +39,7 @@ def resolve_ib_home(ib_home: Path | str | None = None) -> Path:
 
 def ensure_ib_layout(ib_home: Path | str | None = None) -> Path:
     root = resolve_ib_home(ib_home)
-    for sub in ("repos", "index", "library-index", "profile", "logs"):
+    for sub in ("repos", "index", "library-index", "profile", "logs", "scratch"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
 
@@ -113,6 +113,7 @@ def save_config(ib_home: Path | str | None, data: Mapping[str, Any]) -> Path:
 def default_device_policy() -> dict[str, Any]:
     return {
         "version": 1,
+        "policy_mode": "workspace",
         "repos": {},
         "trusted_public_hosts": [],
         "trusted_private_hosts": [],

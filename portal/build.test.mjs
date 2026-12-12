@@ -97,3 +97,60 @@ test('both search indexes keep original terms and point to the matching locale',
   assert.match(read('/en/search/index.html'), /action="\/en\/search\/"/);
   assert.match(read('/en/search/index.html'), /"index":"\/en\/search\.json"/);
 });
+
+test('v3 editorial paper & ink tokens, Option A artwork, 64 frosted masks, and anti-AI-slop gates hold', () => {
+  const home = read('/index.html');
+  const enHome = read('/en/index.html');
+  const questionsIndex = read('/questions/index.html');
+  const antiFakeEssay = read('/guides/anti-fake-ai-eval/index.html');
+  const enAntiFakeEssay = read('/en/guides/anti-fake-ai-eval/index.html');
+
+  // Dual-mode Warm Xuan-Paper & Pine-Soot palette + Option A craft layer
+  assert.match(home, /--bg-paper:\s*#F6F3EC/i);
+  assert.match(home, /html\[data-theme="night"\][\s\S]*?--bg-paper:\s*#141311/i);
+  assert.match(home, /class="paper-grain"/);
+  assert.match(home, /data-set-theme="day"/);
+  assert.match(home, /data-set-theme="night"/);
+  assert.match(home, /id="heroSketchSvg"/);
+  assert.match(home, /id="heroCalibrationClip"/);
+  assert.match(home, /class="carved-seal"/);
+  assert.match(home, /class="red-pen-stroke" pathLength="1"/);
+  assert.doesNotMatch(home, /prefers-color-scheme:\s*dark/);
+  assert.equal([...home.matchAll(/class="spot-doodle"/g)].length, 3);
+  assert.ok([...home.matchAll(/data-cat="harness"/g)].length >= 4, 'home features harness questions');
+  assert.ok([...home.matchAll(/data-cat="rag"/g)].length >= 4, 'home features rag questions');
+  assert.ok([...home.matchAll(/data-cat="eval"/g)].length >= 3, 'home features eval questions');
+  assert.ok([...home.matchAll(/data-cat="essays"/g)].length >= 3, 'home features essays');
+  assert.match(enHome, /id="heroSketchSvg"/);
+  assert.match(enHome, /KV Cache 94% Calibrated/);
+  assert.match(antiFakeEssay, /class="toc-rel"/);
+
+  // Anti-AI-Slop zero-tolerance checks
+  for (const html of [home, enHome, questionsIndex, antiFakeEssay]) {
+    assert.doesNotMatch(html, /#0f1218/i);
+    assert.doesNotMatch(html, /#8b5cf6/i);
+    assert.doesNotMatch(html, /<span class="logo">CP<\/span>/);
+    assert.doesNotMatch(html, /[🗺📚📝]/u);
+  }
+
+  // 64 public questions with frosted self-test rubric sheets and localStorage mastery hooks
+  assert.equal([...questionsIndex.matchAll(/class="swiss-row" data-qid="/g)].length, 64);
+  assert.equal([...questionsIndex.matchAll(/class="rubric-sheet"/g)].length, 64);
+  for (let n = 1; n <= 64; n += 1) {
+    assert.ok(existsSync(join(dist, `/questions/q-${n}/index.html`)), `q-${n}`);
+    assert.ok(existsSync(join(dist, `/en/questions/q-${n}/index.html`)), `en/q-${n}`);
+  }
+  const stageJsonMatch = home.match(/window\.__IB_Q_STAGES__=(\{[^<]+\});/);
+  assert.ok(stageJsonMatch, 'embedded 64-question stage map');
+  assert.equal(Object.keys(JSON.parse(stageJsonMatch[1])).length, 64);
+
+  // Flagship anti-fake-AI essay + interactive counterfactual sandbox + interview-buddy.com funnel CTAs
+  assert.match(antiFakeEssay, /data-cf-tab="gate"/);
+  assert.match(antiFakeEssay, /data-cf-tab="trap"/);
+  assert.match(enAntiFakeEssay, /Eliminating Fake-AI Templates/i);
+  assert.match(home, /https:\/\/interview-buddy\.com\/\?from=portal_nav/);
+  assert.match(home, /https:\/\/interview-buddy\.com\/\?from=portal_q&amp;q=/);
+  assert.match(home, /https:\/\/interview-buddy\.com\/\?from=portal_footer/);
+  assert.match(antiFakeEssay, /https:\/\/interview-buddy\.com\/\?from=portal_doc/);
+});
+

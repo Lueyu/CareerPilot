@@ -1,6 +1,12 @@
 import { useState, type CSSProperties } from "react";
 import { api } from "../../api/client";
 import { useLocale } from "../../i18n";
+import {
+  DegradedNoLlmBanner,
+  ProvenanceBadge,
+  humanizeInternalEnum,
+} from "../kit/EditorialProvenance";
+import { useIsMobile } from "../mobile/useMobileViewport";
 
 export interface CoachDeliveryIssue {
   habit_id: string;
@@ -21,6 +27,9 @@ export interface CoachRetakeCardData {
   delivery_issue?: CoachDeliveryIssue | null;
   covered_mode_available?: boolean;
   force_retake?: boolean;
+  generation_mode?: string | null;
+  degraded?: boolean | null;
+  degraded_reason?: string | null;
 }
 
 interface CoachRetakeCardProps {
@@ -37,11 +46,11 @@ interface CoachRetakeCardProps {
 }
 
 const CARD_STYLE: CSSProperties = {
-  border: "1px solid var(--cp-border, rgba(128,128,128,0.28))",
+  border: "1px solid var(--cp-border-default, #DDD7C8)",
   borderRadius: 12,
   padding: 14,
-  background: "var(--cp-surface, transparent)",
-  color: "var(--cp-text, inherit)",
+  background: "var(--cp-bg-surface, #FAF8F3)",
+  color: "var(--cp-text-primary, inherit)",
   display: "flex",
   flexDirection: "column",
   gap: 10,
@@ -66,6 +75,15 @@ export function CoachRetakeCard({
   const [submitting, setSubmitting] = useState(false);
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [habitDismissed, setHabitDismissed] = useState(false);
+  const [retestScheduled, setRetestScheduled] = useState(false);
+  const [speakingScript, setSpeakingScript] = useState(false);
+  const mqMobile = useIsMobile();
+  const isStrictMobile =
+    mqMobile ||
+    (typeof window !== "undefined" &&
+      typeof window.innerWidth === "number" &&
+      window.innerWidth > 0 &&
+      window.innerWidth <= 768);
 
   const anchors = Array.isArray(block.evidence_anchors) ? block.evidence_anchors.filter(Boolean) : [];
   const points = Array.isArray(block.content_points) ? block.content_points.filter(Boolean) : [];
@@ -113,27 +131,100 @@ export function CoachRetakeCard({
     setHabitDismissed(true);
   }
 
+  function handleSpeakScript() {
+    if (!block.script_90s || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      if (speakingScript) {
+        setSpeakingScript(false);
+        return;
+      }
+      const Utter = globalThis.SpeechSynthesisUtterance;
+      if (!Utter) return;
+      const u = new Utter(block.script_90s);
+      u.lang = isEn ? "en-US" : "zh-CN";
+      u.onend = () => setSpeakingScript(false);
+      u.onerror = () => setSpeakingScript(false);
+      setSpeakingScript(true);
+      window.speechSynthesis.speak(u);
+    } catch {
+      setSpeakingScript(false);
+    }
+  }
+
+  async function handleEnqueueRetest() {
+    if (retestScheduled) return;
+    try {
+      await api.post("/learning/retests/schedule", {
+        title: block.title || (isEn ? "Coach Retake" : "改口重练专项"),
+        intervals_days: [1, 3, 7],
+        evidence_anchors: anchors,
+      });
+    } catch {
+      /* Optimistic personal retest enqueue */
+    }
+    setRetestScheduled(true);
+  }
+
   return (
     <section className="cp-coach-retake-card" style={CARD_STYLE} aria-label={block.title || "Coach Retake"}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <strong style={{ fontSize: 15 }}>
+      <DegradedNoLlmBanner
+        generationMode={block.generation_mode}
+        degraded={block.degraded}
+        degradedReason={block.degraded_reason}
+        testId="coach-retake-degraded-banner"
+      />
+      <div className="ib-v5-section-head">
+        <strong>
           {block.title || (isEn ? "Coach Retake Card" : "改口重练建议")}
         </strong>
-        <button
-          type="button"
-          onClick={() => setCoveredMode((v) => !v)}
-          style={{
-            fontSize: 12,
-            padding: "4px 10px",
-            borderRadius: 999,
-            border: "1px solid var(--cp-border, rgba(128,128,128,0.35))",
-            background: coveredMode ? "var(--cp-accent, #2563eb)" : "transparent",
-            color: coveredMode ? "#fff" : "inherit",
-            cursor: "pointer",
-          }}
-        >
-          {isEn ? (coveredMode ? "Covered Mode ON (ASSISTED)" : "Practice Covered (Blind Retake)") : (coveredMode ? "遮住重说中 (ASSISTED)" : "遮住重说")}
-        </button>
+        <div className="ib-v5-hub-toolbar">
+          {hasScript ? (
+            <button
+              type="button"
+              className="ib-v5-btn ib-v5-btn--sm"
+              data-testid="coach-retake-tts-btn"
+              onClick={handleSpeakScript}
+            >
+              {speakingScript
+                ? isEn
+                  ? "Stop Audio"
+                  : "停止朗读"
+                : isEn
+                  ? "▶ Listen 90s Model"
+                  : "▶ 朗读 90s 口语示范"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="ib-v5-btn ib-v5-btn--sm"
+            data-testid="coach-retake-enqueue-retest-btn"
+            onClick={() => void handleEnqueueRetest()}
+          >
+            {retestScheduled
+              ? isEn
+                ? "Queued 1/3/7d Retest"
+                : "已入题库并排 1/3/7d 复测"
+              : isEn
+                ? "+ Save & Schedule 1/3/7d"
+                : "+ 入个人题库 + 排 1/3/7d 复测"}
+          </button>
+          <button
+            type="button"
+            className={`ib-v5-btn ib-v5-btn--sm${coveredMode ? " ib-v5-btn--primary" : ""}`}
+            onClick={() => setCoveredMode((v) => !v)}
+          >
+            {isEn
+              ? coveredMode
+                ? "Covered Mode ON (ASSISTED)"
+                : "Practice Covered (Blind Retake)"
+              : coveredMode
+                ? "遮住重说中 (ASSISTED)"
+                : "遮住重说"}
+          </button>
+        </div>
       </div>
 
       {points.length > 0 && (
@@ -150,20 +241,10 @@ export function CoachRetakeCard({
       )}
 
       {anchors.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          <span style={{ fontSize: 12, opacity: 0.75 }}>{isEn ? "Evidence Anchors:" : "证据锚点："}</span>
+        <div className="ib-v5-hub-toolbar">
+          <span className="ib-v5-section-sub">{isEn ? "Evidence Anchors:" : "证据锚点："}</span>
           {anchors.map((a, i) => (
-            <span
-              key={i}
-              style={{
-                fontSize: 11,
-                padding: "2px 8px",
-                borderRadius: 6,
-                background: "var(--cp-surface-2, rgba(128,128,128,0.14))",
-              }}
-            >
-              {a}
-            </span>
+            <ProvenanceBadge key={i} source="code_ast" anchor={a} />
           ))}
         </div>
       )}
@@ -192,77 +273,71 @@ export function CoachRetakeCard({
       )}
 
       {issue && (
-        <div
-          style={{
-            border: "1px dashed var(--cp-border, rgba(217,119,6,0.5))",
-            borderRadius: 8,
-            padding: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 4,
-          }}
-        >
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600 }}>
-              {isEn ? `Delivery Habit Reminder (${issue.habit_id})` : `习惯提醒 (${issue.habit_id})`}
+        <div className="ib-v5-card">
+          <div className="ib-v5-section-head">
+            <span className="ib-v5-section-title">
+              {isEn
+                ? `Delivery Habit Reminder (${humanizeInternalEnum(issue.habit_id, true)})`
+                : `习惯提醒（${humanizeInternalEnum(issue.habit_id, false)}）`}
             </span>
             <button
               type="button"
+              className="ib-v5-btn ib-v5-btn--sm"
               onClick={handleDismissIssue}
-              style={{ fontSize: 12, padding: "2px 8px", borderRadius: 6, cursor: "pointer" }}
             >
               {issue.dismiss_action || (isEn ? "Inaccurate" : "这条不准")}
             </button>
           </div>
-          <div style={{ fontSize: 12, opacity: 0.85 }}>
+          <div className="ib-v5-section-sub">
             {isEn ? `Verbatim quote: "${issue.user_quote}"` : `你的原话：「${issue.user_quote}」`}
           </div>
-          <div style={{ fontSize: 13 }}>{issue.coach_tip}</div>
+          <div>{issue.coach_tip}</div>
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <textarea
-          value={retakeText}
-          onChange={(e) => setRetakeText(e.target.value)}
-          rows={2}
-          placeholder={
-            coveredMode
-              ? isEn
-                ? "Speak/type your covered retake here (ASSISTED, zero SkillState mutation)..."
-                : "遮住逐字稿后按骨架重说一版（将记为 ASSISTED，不影响真实战力分）..."
-              : isEn
-                ? "Refine and retake your answer..."
-                : "输入改口重练后的作答..."
-          }
-          style={{
-            width: "100%",
-            boxSizing: "border-box",
-            padding: 8,
-            borderRadius: 8,
-            border: "1px solid var(--cp-border, rgba(128,128,128,0.3))",
-            background: "transparent",
-            color: "inherit",
-            fontSize: 13,
-          }}
-        />
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 12, opacity: 0.75 }}>
+      <div className="ib-v5-hairline-list">
+        {isStrictMobile ? (
+          <input
+            type="text"
+            className="ib-v5-plugin-scope-input"
+            value={retakeText}
+            onChange={(e) => setRetakeText(e.target.value)}
+            placeholder={
+              coveredMode
+                ? isEn
+                  ? "Speak/enter covered retake summary (ASSISTED)..."
+                  : "遮住逐字稿后按骨架口述/输入核心重练句（记为 ASSISTED）..."
+                : isEn
+                  ? "Enter your refined spoken retake..."
+                  : "输入改口重练后的作答..."
+            }
+          />
+        ) : (
+          <textarea
+            value={retakeText}
+            onChange={(e) => setRetakeText(e.target.value)}
+            rows={2}
+            className="cp-exam-textarea"
+            placeholder={
+              coveredMode
+                ? isEn
+                  ? "Speak/type your covered retake here (ASSISTED, zero SkillState mutation)..."
+                  : "遮住逐字稿后按骨架重说一版（将记为 ASSISTED，不影响真实战力分）..."
+                : isEn
+                  ? "Refine and retake your answer..."
+                  : "输入改口重练后的作答..."
+            }
+          />
+        )}
+        <div className="ib-v5-section-head">
+          <span className="ib-v5-section-sub">
             {submittedNotice || (coveredMode ? (isEn ? "Tag: ASSISTED" : "标记: ASSISTED") : "")}
           </span>
           <button
             type="button"
+            className="ib-v5-btn ib-v5-btn--primary ib-v5-btn--sm"
             disabled={submitting}
             onClick={handleSubmit}
-            style={{
-              padding: "6px 12px",
-              borderRadius: 8,
-              border: "none",
-              background: "var(--cp-accent, #2563eb)",
-              color: "#fff",
-              fontSize: 13,
-              cursor: "pointer",
-            }}
           >
             {isEn ? "Help Me Retake" : "帮我改口重练"}
           </button>

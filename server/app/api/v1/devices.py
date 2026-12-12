@@ -2,20 +2,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
+from contextlib import suppress
+from datetime import timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db
 from app.api.deps import get_workspace, require_auth
+from app.config import get_settings
 from app.db import get_session
 from app.domains.devices.byok_handoff import export_device_byok_bundle
 from app.domains.devices.service import (
-    DEVICE_TOKEN_PREFIX,
     authenticate_device_token,
     cancel_device_task,
     claim_next_task,
@@ -24,6 +27,7 @@ from app.domains.devices.service import (
     enqueue_device_task,
     fail_task,
     get_device_task,
+    is_device_token,
     list_device_tasks,
     list_devices,
     progress_task,
@@ -32,14 +36,21 @@ from app.domains.devices.service import (
     set_device_byok_consent,
     start_pairing,
     update_device_heartbeat,
+    utcnow,
 )
 from app.domains.devices.task_kinds import DeviceTaskKind
+from app.domains.devices.ws_hub import (
+    ApprovalDecision,
+    ApprovalTier,
+    RpcMethod,
+    ensure_no_plugin_code_keys,
+    get_edge_ws_hub,
+)
 from app.models import Workspace
 from app.models.device import Device
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.workspace.authored_store import (
     AuthoredSecretRejectedError,
-    AuthoredVersionConflictError,
     ensure_no_authored_secrets,
     get_authored_store,
     validate_authored_path,
@@ -104,7 +115,7 @@ async def _resolve_authored_workspace(
     write: bool = False,
 ) -> Workspace:
     bearer = _extract_bearer(authorization)
-    if bearer and bearer.startswith(DEVICE_TOKEN_PREFIX):
+    if is_device_token(bearer):
         scope_needed = "profile:write" if write else None
         dev = await authenticate_device_token(session, bearer, required_scope=scope_needed)
         if not write and not ({"profile:write", "tasks:pull"} & set(dev.scopes_json or ())):
@@ -213,8 +224,36 @@ class AuthoredPutBody(BaseModel):
     base_version: int | None = Field(default=None, ge=0)
 
 
+class ApprovalDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: ApprovalDecision
+
+
+class PatchDevicePluginBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    workspace_scope: str | None = Field(default=None, max_length=300)
+    approval_tier: ApprovalTier | None = None
+
+
+class DispatchEdgeRpcBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    method: RpcMethod
+    params: dict[str, Any] = Field(default_factory=dict)
+    device_id: int | None = Field(default=None, gt=0)
+    timeout_ms: int | None = Field(default=None, ge=50, le=120_000)
+
+
+def _resolve_server_origin(request: Request) -> str:
+    configured = (get_settings().auth_public_origin or "").strip().rstrip("/")
+    if configured:
+        return configured
+    return str(request.base_url).rstrip("/")
+
+
 @router.post("/devices/pair/start")
 async def pair_start_endpoint(
+    request: Request,
     body: StartPairBody | None = None,
     ws: Workspace = Depends(get_workspace),
     principal: AuthenticatedPrincipal = Depends(require_auth),
@@ -227,6 +266,7 @@ async def pair_start_endpoint(
         workspace_id=ws.id,
         account_id=principal.account_id,
         byok_sync_consented=req.byok_sync_consented,
+        server_origin=_resolve_server_origin(request),
     )
     await session.commit()
     return out
@@ -292,6 +332,246 @@ async def byok_consent_endpoint(
     res = await set_device_byok_consent(session, workspace_id=ws.id, device_id=device_id, consented=body.consented)
     await session.commit()
     return res
+
+
+@router.get("/devices/approvals/pending")
+async def list_pending_approvals_endpoint(
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    items = get_edge_ws_hub().list_pending_approvals(ws.id)
+    return {"items": items, "total_count": len(items)}
+
+
+@router.post("/devices/approvals/{approval_id}/decide")
+async def decide_approval_endpoint(
+    approval_id: str,
+    body: ApprovalDecisionBody,
+    ws: Workspace = Depends(get_workspace),
+    _principal: AuthenticatedPrincipal = Depends(require_auth),
+) -> dict[str, Any]:
+    _ensure_not_demo(ws)
+    return await get_edge_ws_hub().decide_approval(
+        workspace_id=ws.id,
+        approval_id=approval_id,
+        decision=body.decision,
+    )
+
+
+@router.get("/devices/{device_id}/plugins")
+async def list_device_plugins_endpoint(
+    device_id: int,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    row = await session.scalar(select(Device).where(Device.id == device_id, Device.workspace_id == ws.id))
+    await session.commit()
+    if row is None:
+        raise HTTPException(status_code=404, detail="device not found")
+    hub = get_edge_ws_hub()
+    items = hub.list_device_plugins(device_id=device_id)
+    return {
+        "device_id": device_id,
+        "online": hub.is_connected(device_id) and row.revoked_at is None,
+        "items": items,
+        "total_count": len(items),
+    }
+
+
+@router.patch("/devices/{device_id}/plugins/{plugin_id}")
+async def patch_device_plugin_endpoint(
+    device_id: int,
+    plugin_id: str,
+    request: Request,
+    ws: Workspace = Depends(get_workspace),
+    _principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    _ensure_not_demo(ws)
+    try:
+        raw_json = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid JSON payload") from exc
+    if not isinstance(raw_json, dict):
+        raise HTTPException(status_code=422, detail="Expected JSON object payload")
+    ensure_no_plugin_code_keys(raw_json)
+    body = PatchDevicePluginBody.model_validate(raw_json)
+
+    row = await session.scalar(
+        select(Device).where(Device.id == device_id, Device.workspace_id == ws.id, Device.revoked_at.is_(None))
+    )
+    await session.commit()
+    if row is None:
+        raise HTTPException(status_code=404, detail="active device not found")
+
+    return await get_edge_ws_hub().update_device_plugin_policy(
+        device_id=device_id,
+        plugin_id=plugin_id,
+        enabled=body.enabled,
+        workspace_scope=body.workspace_scope,
+        approval_tier=body.approval_tier,
+    )
+
+
+@router.post("/devices/rpc")
+async def dispatch_edge_rpc_endpoint(
+    body: DispatchEdgeRpcBody,
+    ws: Workspace = Depends(get_workspace),
+    _principal: AuthenticatedPrincipal = Depends(require_auth),
+) -> dict[str, Any]:
+    _ensure_not_demo(ws)
+    return await get_edge_ws_hub().dispatch_rpc(
+        workspace_id=ws.id,
+        method=body.method,
+        params=body.params,
+        device_id=body.device_id,
+        timeout_ms=body.timeout_ms,
+    )
+
+
+@router.websocket("/devices/ws")
+async def device_outbound_ws_endpoint(websocket: WebSocket) -> None:
+    auth_header = websocket.headers.get("authorization")
+    raw_token = _extract_bearer(auth_header) or websocket.query_params.get("token")
+    try:
+        async with db.SessionLocal() as session:
+            dev = await authenticate_device_token(session, raw_token, required_scope="tasks:pull", touch_seen=True)
+            dev_id = int(dev.id)
+            ws_id = int(dev.workspace_id)
+            acct_id = dev.account_id
+            dev_name = str(dev.name)
+            dev_caps = list(dev.capabilities_json or ())
+            await session.commit()
+    except HTTPException as exc:
+        close_code = 4401 if exc.status_code == 401 else 4403
+        await websocket.accept()
+        with suppress(Exception):
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "error_code": exc.detail.get("code") if isinstance(exc.detail, dict) else "DEVICE_AUTH_FAILED",
+                    "message": exc.detail.get("message") if isinstance(exc.detail, dict) else str(exc.detail),
+                }
+            )
+            await websocket.close(code=close_code)
+        return
+
+    await websocket.accept()
+    hub = get_edge_ws_hub()
+    send_lock = asyncio.Lock()
+
+    async def _send_json(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    async def _close_ws(code: int, reason: str) -> None:
+        with suppress(Exception):
+            await websocket.close(code=code, reason=reason[:120])
+
+    conn = await hub.register_connection(
+        device_id=dev_id,
+        workspace_id=ws_id,
+        account_id=acct_id,
+        device_name=dev_name,
+        capabilities=dev_caps,
+        send_json=_send_json,
+        close_ws=_close_ws,
+    )
+
+    async def _ping_loop() -> None:
+        while True:
+            await asyncio.sleep(20.0)
+            await hub.send_ping(dev_id)
+
+    ping_task = asyncio.create_task(_ping_loop())
+    try:
+        await _send_json(
+            {
+                "type": "welcome",
+                "device_id": dev_id,
+                "workspace_id": ws_id,
+                "server_ts_ms": int(time.time() * 1000),
+            }
+        )
+        await hub.send_ping(dev_id)
+
+        while True:
+            raw_text = await websocket.receive_text()
+            if len(raw_text) > 1_048_576:
+                await _send_json({"type": "error", "error_code": "FRAME_TOO_LARGE"})
+                continue
+            try:
+                msg = json.loads(raw_text)
+            except ValueError:
+                await _send_json({"type": "error", "error_code": "INVALID_JSON"})
+                continue
+            if not isinstance(msg, dict):
+                continue
+
+            mtype = str(msg.get("type") or "")
+            if mtype == "hello":
+                try:
+                    meta = await hub.handle_hello(dev_id, msg)
+                except HTTPException as exc:
+                    await _send_json(
+                        {
+                            "type": "error",
+                            "error_code": exc.detail.get("code") if isinstance(exc.detail, dict) else "INVALID_HELLO",
+                            "message": exc.detail.get("message") if isinstance(exc.detail, dict) else str(exc.detail),
+                        }
+                    )
+                    continue
+                async with db.SessionLocal() as s:
+                    row = await s.get(Device, dev_id)
+                    if row is not None and row.revoked_at is None:
+                        row.last_seen_at = utcnow()
+                        row.capabilities_json = meta["capabilities"]
+                        await s.commit()
+            elif mtype == "ping":
+                if isinstance(msg.get("client_rtt_ms"), (int, float)):
+                    conn.rtt_ms = max(0, int(msg["client_rtt_ms"]))
+                await _send_json(
+                    {
+                        "type": "pong",
+                        "nonce": msg.get("nonce"),
+                        "ts_ms": msg.get("ts_ms"),
+                        "server_ts_ms": int(time.time() * 1000),
+                    }
+                )
+            elif mtype == "pong":
+                hub.handle_pong(dev_id, msg)
+            elif mtype in ("rpc_progress", "rpc_result", "rpc_error"):
+                hub.handle_rpc_frame(dev_id, msg)
+            elif mtype == "ask_approval_request":
+                hub.register_ask_approval(dev_id, msg)
+            elif mtype == "plugins_sync":
+                try:
+                    cnt = hub.handle_plugins_sync(
+                        dev_id,
+                        msg.get("plugins") if isinstance(msg.get("plugins"), list) else (),
+                    )
+                    await _send_json({"type": "plugins_sync_ack", "plugins_count": cnt})
+                except HTTPException as exc:
+                    await _send_json(
+                        {
+                            "type": "error",
+                            "error_code": exc.detail.get("code") if isinstance(exc.detail, dict) else "INVALID_PLUGINS",
+                        }
+                    )
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        ping_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await ping_task
+        if hub.unregister_connection(dev_id, conn.conn_token):
+            with suppress(Exception):
+                async with db.SessionLocal() as s:
+                    row = await s.get(Device, dev_id)
+                    if row is not None:
+                        row.last_seen_at = utcnow() - timedelta(seconds=120)
+                        await s.commit()
 
 
 @router.get("/devices/tasks")
@@ -554,6 +834,7 @@ async def put_authored_doc_endpoint(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     from fastapi.responses import JSONResponse as _JSONResponse
+
     from app.ai.harness.registry import ensure_plugins_bootstrapped
     from app.ai.harness.tools import AgentToolContext
     from app.ai.harness.tools.generic import ProposeResourceChangeArgs, propose_resource_change_tool

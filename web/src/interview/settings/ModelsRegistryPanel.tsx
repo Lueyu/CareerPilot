@@ -272,12 +272,24 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   {
     id: "custom",
     provider: "custom",
-    nameZh: "自定义兼容",
-    nameEn: "Custom OpenAI-Compatible",
-    baseUrl: "",
-    keyPlaceholder: "API Key",
+    nameZh: "自定义 OpenAI 兼容网关 (BYOK)",
+    nameEn: "Custom OpenAI-Compatible Endpoint",
+    baseUrl: "https://api.openai.com/v1",
+    keyPlaceholder: "sk-...",
     custom: true,
-    models: [],
+    models: [
+      {
+        model: "deepseek-v4-flash",
+        label: "deepseek-v4-flash (OpenAI-Compatible)",
+        capabilities: { vision: false, native_pdf: false, reasoning: true },
+        defaultEnabled: true,
+      },
+      {
+        model: "glm-5.3-flash",
+        label: "glm-5.3-flash (OpenAI-Compatible)",
+        capabilities: { vision: false, native_pdf: false, reasoning: true },
+      },
+    ],
   },
 ];
 

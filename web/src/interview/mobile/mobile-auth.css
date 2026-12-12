@@ -1,7 +1,10 @@
 /* Mobile AuthGate layout overrides (imported by AuthGate.tsx so mobile-native.css stays last in InterviewWorkspace) */
 @media (max-width: 768px) {
   .cp-auth-root {
-    padding: max(18px, env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: max(8px, env(safe-area-inset-top, 0px)) 0 calc(20px + env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
     overflow-x: clip;
   }
 

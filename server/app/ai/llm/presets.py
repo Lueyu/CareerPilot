@@ -151,6 +151,7 @@ _PROVIDER_ALIASES: dict[str, set[str]] = {
     "qwen": {"qwen", "dashscope", "aliyun", "tongyi"},
     "zhipu": {"zhipu", "glm", "bigmodel"},
     "gemini": {"gemini", "google"},
+    "custom": {"custom", "openai_compatible", "openai-compatible", "litellm"},
 }
 
 
@@ -343,6 +344,7 @@ def serialize_presets() -> list[dict[str, Any]]:
 # Keeps eval workspaces metered under EVAL_DAILY_BUDGET_CNY without touching normal/owner quotas.
 EVAL_REFERENCE_PRICES_CNY: dict[str, tuple[str, str]] = {
     "deepseek-v4-flash": ("1", "2"),
+    "glm-5.3-flash": ("0.5", "1.5"),
     "kimi-k3.1-pro": ("4", "16"),
     "qwen4-max": ("2.4", "9.6"),
     "qwen3.8-flash": ("0.5", "1.5"),

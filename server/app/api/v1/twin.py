@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.contracts.specs import PolicyPrincipal, RuntimeCapabilities
 from app.ai.harness.policy.engine import PolicyEngine, PolicyTarget
+from app.ai.llm.workspace_resolver import resolve_workspace_llm_adapter
 from app.ai.telemetry.tracing import emit_event
 from app.api.deps import get_session, get_workspace, get_workspace_principal
 from app.domains.config_control.audit import record_config_audit, undo_config_audit
@@ -25,7 +26,7 @@ from app.domains.learning.profile_card import build_profile_card
 from app.domains.project.intake_workflow import IntakeAnswerItem, run_cold_start_flow
 from app.domains.project.narratives import generate_followup_bank_30, generate_project_narratives
 from app.domains.study.coach_contract import build_jd_battleground_card, validate_coach_retake_card
-from app.models import MemoryItem, StudyMessage, StudySession, Workspace
+from app.models import AppSetting, JdSource, MemoryItem, StudyMessage, StudySession, Workspace
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.workspace.authored_store import (
     AuthoredSecretRejectedError,
@@ -75,6 +76,9 @@ class ColdStartBody(BaseModel):
 
 class JdBattlegroundBody(BaseModel):
     jd_id: int | None = None
+    jd_text: str | None = Field(default=None, max_length=12000)
+    title: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=160)
     duration_minutes: Literal[15, 30, 45] = 30
 
 
@@ -88,6 +92,15 @@ class RetakeBody(BaseModel):
     content_points: list[str] = Field(default_factory=list, max_length=6)
     habit_id: str | None = Field(default=None, max_length=64)
     user_quote: str | None = Field(default=None, max_length=240)
+
+
+async def _upsert_workspace_twin_cache(session: AsyncSession, key: str, payload: dict[str, Any]) -> None:
+    row = await session.get(AppSetting, key)
+    if row is None:
+        session.add(AppSetting(key=key, value=payload))
+    else:
+        row.value = payload
+    await session.flush()
 
 
 @router.get("/profile")
@@ -113,8 +126,100 @@ async def get_twin_profile(
     doc = await get_authored_store(session).get(ws.id, "agent.md")
     md_text = doc.content if doc is not None else ""
     parsed_md = parse_agent_md_sections(md_text)
+
+    resolved_llm = await resolve_workspace_llm_adapter(session, ws.id)
+    narr_row = await session.get(AppSetting, f"ws:{ws.id}:twin_latest_narratives")
+    cached_narr = narr_row.value if narr_row is not None and isinstance(narr_row.value, dict) else None
+    bg_row = await session.get(AppSetting, f"ws:{ws.id}:twin_latest_battleground")
+    cached_bg = bg_row.value if bg_row is not None and isinstance(bg_row.value, dict) else None
+
+    narratives_view: dict[str, Any] | None = None
+    followup_gate: dict[str, Any] | None = None
+    extra_provenance: dict[str, Any] = {}
+
+    if cached_narr is not None:
+        one_m = cached_narr.get("one_min") if isinstance(cached_narr.get("one_min"), dict) else {}
+        three_m = cached_narr.get("three_min") if isinstance(cached_narr.get("three_min"), dict) else {}
+        ten_m = cached_narr.get("ten_min") if isinstance(cached_narr.get("ten_min"), dict) else {}
+        refs = list(
+            dict.fromkeys(
+                [
+                    *(cached_narr.get("evidence_refs") or []),
+                    *(one_m.get("evidence_refs") or []),
+                    *(three_m.get("evidence_refs") or []),
+                    *(ten_m.get("evidence_refs") or []),
+                ]
+            )
+        )
+        narr_mode = cached_narr.get("generation_mode") if resolved_llm.active else "degraded_no_llm"
+        narr_deg = bool(cached_narr.get("degraded")) if resolved_llm.active else True
+        narr_reason = cached_narr.get("degraded_reason") if resolved_llm.active else (resolved_llm.degraded_reason or "NO_ACTIVE_LLM_CREDENTIALS")
+        narratives_view = {
+            "project_id": cached_narr.get("project_id"),
+            "project_name": cached_narr.get("project_name"),
+            "pitch_1m": cached_narr.get("pitch_1m") or one_m.get("script") or "",
+            "narrative_3m": cached_narr.get("narrative_3m") or three_m.get("script") or "",
+            "deep_dive_10m": cached_narr.get("deep_dive_10m") or ten_m.get("script") or "",
+            "one_min": one_m,
+            "three_min": three_m,
+            "ten_min": ten_m,
+            "evidence_refs": refs,
+            "generation_mode": narr_mode,
+            "degraded": narr_deg,
+            "degraded_reason": narr_reason,
+            "model_id": cached_narr.get("model_id") if resolved_llm.active else None,
+            "tokens_used": cached_narr.get("tokens_used") if resolved_llm.active else 0,
+        }
+        bank = cached_narr.get("followup_bank_30") if isinstance(cached_narr.get("followup_bank_30"), dict) else None
+        if bank is not None:
+            rate = bank.get("answerability_rate")
+            followup_gate = {
+                "total_questions": bank.get("question_count", 30),
+                "answerable_count": bank.get("answerable_count", 0),
+                "answerability_rate": rate,
+                "gate_passed": bool(bank.get("passed")),
+                "generation_mode": bank.get("generation_mode") if resolved_llm.active else "degraded_no_llm",
+                "degraded": bool(bank.get("degraded")) if resolved_llm.active else True,
+                "degraded_reason": bank.get("degraded_reason") if resolved_llm.active else narr_reason,
+            }
+            if isinstance(rate, (int, float)):
+                extra_provenance["answerability_rate"] = float(rate)
+        extra_provenance.update(
+            {
+                "generation_mode": narr_mode,
+                "degraded": narr_deg,
+                "degraded_reason": narr_reason,
+                "model_id": narratives_view["model_id"],
+                "tokens_used": narratives_view["tokens_used"],
+            }
+        )
+    elif not (ws.is_demo or ws.slug == "demo"):
+        if resolved_llm.active:
+            extra_provenance.update(
+                {
+                    "generation_mode": "llm",
+                    "degraded": False,
+                    "degraded_reason": None,
+                    "model_id": resolved_llm.model_id,
+                }
+            )
+        else:
+            extra_provenance.update(
+                {
+                    "generation_mode": "degraded_no_llm",
+                    "degraded": True,
+                    "degraded_reason": resolved_llm.degraded_reason or "NO_ACTIVE_LLM_CREDENTIALS",
+                    "model_id": None,
+                    "tokens_used": 0,
+                }
+            )
+
     return {
         **card.to_dict(),
+        **extra_provenance,
+        "narratives": narratives_view,
+        "followup_gate": followup_gate,
+        "jd_battleground": cached_bg,
         "facts": [
             {
                 "id": m.id,
@@ -298,15 +403,42 @@ async def post_jd_battleground(
     session: AsyncSession = Depends(get_session),
     ws: Workspace = Depends(get_workspace),
 ) -> dict[str, Any]:
+    target_jd_id = body.jd_id
+    raw_jd = (body.jd_text or "").strip()
+    if raw_jd:
+        if ws.is_demo or ws.slug == "demo":
+            raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
+        try:
+            ensure_no_authored_secrets(raw_jd)
+        except (AuthoredSecretRejectedError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        first_line = next((ln.strip("- *•#\t ") for ln in raw_jd.splitlines() if ln.strip()), "")
+        derived_title = (body.title or first_line or "目标岗位 JD").strip()[:200]
+        jd_row = JdSource(
+            workspace_id=ws.id,
+            title=derived_title,
+            company=(body.company or "").strip()[:160],
+            status="active",
+            raw_text=raw_jd,
+            parsed={},
+        )
+        session.add(jd_row)
+        await session.flush()
+        target_jd_id = jd_row.id
+
     try:
         card = await build_jd_battleground_card(
             session,
             ws.id,
-            jd_id=body.jd_id,
+            jd_id=target_jd_id,
             duration_minutes=body.duration_minutes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if not (ws.is_demo or ws.slug == "demo"):
+        await _upsert_workspace_twin_cache(session, f"ws:{ws.id}:twin_latest_battleground", card)
+        await session.commit()
     return card
 
 
@@ -408,7 +540,31 @@ async def get_project_twin_narratives(
         bank = await generate_followup_bank_30(session, ws.id, project_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {**narratives, "followup_bank_30": bank}
+
+    one_m = narratives.get("one_min") if isinstance(narratives.get("one_min"), dict) else {}
+    three_m = narratives.get("three_min") if isinstance(narratives.get("three_min"), dict) else {}
+    ten_m = narratives.get("ten_min") if isinstance(narratives.get("ten_min"), dict) else {}
+    combined_refs = list(
+        dict.fromkeys(
+            [
+                *(one_m.get("evidence_refs") or []),
+                *(three_m.get("evidence_refs") or []),
+                *(ten_m.get("evidence_refs") or []),
+            ]
+        )
+    )
+    payload = {
+        **narratives,
+        "pitch_1m": one_m.get("script") or "",
+        "narrative_3m": three_m.get("script") or "",
+        "deep_dive_10m": ten_m.get("script") or "",
+        "evidence_refs": combined_refs,
+        "followup_bank_30": bank,
+    }
+    if not (ws.is_demo or ws.slug == "demo"):
+        await _upsert_workspace_twin_cache(session, f"ws:{ws.id}:twin_latest_narratives", payload)
+        await session.commit()
+    return payload
 
 
 __all__ = ["router"]
