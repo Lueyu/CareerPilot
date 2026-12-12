@@ -12,6 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
+from app.entrypoints import personal_startup as _personal_startup  # noqa: F401, I001 (preflight before runtime imports)
 from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.ai.rag.knowledge_indexer import (
     recover_interrupted_knowledge_jobs,
@@ -92,7 +93,6 @@ from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
 from app.domains.study.chat import shutdown_active_generations
-from app.entrypoints import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.platform.i18n.core import LanguageMiddleware
 from app.platform.runtime import ensure_oss_local_bootstrap

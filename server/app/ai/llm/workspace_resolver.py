@@ -70,7 +70,24 @@ class WorkspaceBoundAdapter:
         schema: type[Any],
         **kwargs: Any,
     ) -> Any:
-        eff_cfg = kwargs.pop("cfg", None) or dict(self.cfg)
+        eff_cfg = dict(kwargs.pop("cfg", None) or self.cfg)
+        caller_max = kwargs.pop("max_tokens", None)
+        raw_limit = (
+            caller_max
+            if (isinstance(caller_max, int) and not isinstance(caller_max, bool) and caller_max > 0)
+            else eff_cfg.get("output_limit")
+        )
+        base_limit = raw_limit if (isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and raw_limit > 0) else 4096
+        eff_cfg["output_limit"] = min(32000, max(2048, base_limit))
+        if (
+            "thinking" not in eff_cfg
+            and "thinking_mode" not in eff_cfg
+            and "reasoning_effort" not in kwargs
+            and "flash" in str(eff_cfg.get("model") or "").lower()
+        ):
+            eff_cfg["thinking"] = "disabled"
+        kwargs.setdefault("timeout", 90.0)
+        kwargs.setdefault("inject_schema_hint", True)
         op = str(kwargs.get("span_name") or f"structured:{getattr(schema, '__name__', 'schema')}")
         scope = kwargs.pop("billing_scope", None) or self._default_scope(op)
         return await self._inner.complete_structured(messages, schema, cfg=eff_cfg, billing_scope=scope, **kwargs)

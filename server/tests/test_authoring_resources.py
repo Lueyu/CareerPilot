@@ -112,7 +112,7 @@ def test_authoring_plugin_registration_and_policy_tiers() -> None:
     reg = bootstrap_all_plugins(reset=True)
     plugin_ids = {p.id for p in reg.list_plugins()}
     assert "authoring" in plugin_ids
-    assert len(plugin_ids) == 9
+    assert len(plugin_ids) == 10
     assert AUTHORING_PLUGIN.id == "authoring"
 
     engine = PolicyEngine()
