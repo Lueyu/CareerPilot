@@ -454,7 +454,7 @@ class DeviceAgentWorker:
 
         self.state_db.upsert_task_mirror(task)
         policy = load_device_policy(self.ib_home)
-        decision = evaluate_task_policy(task, policy=policy, state_db=self.state_db)
+        decision = evaluate_task_policy(task, policy=policy, state_db=self.state_db, ib_home=self.ib_home)
         lease_body = {"lease_token": task["lease_token"], "fencing_token": task["fencing_token"]}
 
         if decision.action == "reject" or not decision.allowed:

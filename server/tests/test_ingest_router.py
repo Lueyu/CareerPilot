@@ -382,27 +382,37 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
         "branch": "dev",
     }
 
-    # 6. Offline cloud-reachable GitHub repo -> shallow card + queued offline
+    # 6. Offline code_repo MUST fail closed with ZERO cloud HTTP calls and ZERO Project rows persisted (Decision #2 / P0-2)
+    from app.models import Project
+
     dev.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=15)
     await db_session.flush()
-    def _gh_shallow_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/repos/Lueyu/demo":
-            return httpx.Response(200, json={"name": "demo", "description": "Shallow demo", "language": "Python", "default_branch": "main"})
-        if request.url.path == "/repos/Lueyu/demo/readme":
-            return httpx.Response(200, text="# Demo\nHybrid RAG system.")
-        return httpx.Response(404)
+    gh_calls = 0
 
-    monkeypatch.setattr(ingest_wf, "_TEST_TRANSPORT", httpx.MockTransport(_gh_shallow_handler), raising=False)
+    def _forbid_gh_repo_cloud_fetch(request: httpx.Request) -> httpx.Response:
+        nonlocal gh_calls
+        gh_calls += 1
+        raise AssertionError(f"Offline code_repo ingest MUST NOT hit cloud GitHub API: {request.url}")
+
+    monkeypatch.setattr(ingest_wf, "_TEST_TRANSPORT", httpx.MockTransport(_forbid_gh_repo_cloud_fetch), raising=False)
     monkeypatch.setattr(source_ingest, "_resolve_github_token", lambda **_kw: _async_str(""))
     off_res = await run_workflow_tool(
         db_session,
         ctx,
         RunWorkflowArgs(workflow="ingest", action="start", params={"url": "https://github.com/Lueyu/demo"}),
     )
-    assert off_res["ok"] is True
-    assert off_res["card"]["stage"] == "shallow_ready"
-    assert off_res["card"]["queued_offline"] is True
-    assert isinstance(off_res["task_id"], str) and off_res["task_id"].startswith("dt_")
+    assert off_res["ok"] is False
+    assert off_res["status"] == "failed"
+    assert off_res["error_code"] == "DEVICE_OFFLINE"
+    assert off_res["ui_navigate"] == "/settings?tab=devices"
+    assert off_res["card"]["stage"] == "failed"
+    assert gh_calls == 0
+    demo_projs = (
+        await db_session.scalars(
+            select(Project).where(Project.workspace_id == test_workspace.id, Project.repo_url == "https://github.com/Lueyu/demo")
+        )
+    ).all()
+    assert demo_projs == []
 
     # 7. Poll maps real DB DeviceTask awaiting_user_auth progress_json -> verification_uri + user_code
     task_row.status = "awaiting_user_auth"
@@ -449,17 +459,58 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
     assert prof_res["ok"] is True
     assert len(prof_res["card"]["repo_choices"]) == 3
 
-    sel_res = await run_workflow_tool(
-        db_session,
-        ctx,
-        RunWorkflowArgs(
-            workflow="ingest",
-            action="select_repos",
-            params={"urls": ["https://github.com/Lueyu/r1"], "profile_url": "https://github.com/Lueyu"},
-        ),
-    )
-    assert sel_res["ok"] is True
-    assert len(sel_res["task_ids"]) == 1 and str(sel_res["task_ids"][0]).startswith("dt_")
+    from app.domains.devices.ws_hub import get_edge_ws_hub
+
+    hub = get_edge_ws_hub()
+    hub.clear()
+
+    async def _sel_send_json(frame: dict) -> None:
+        if frame.get("type") == "rpc_request" and frame.get("method") == "repo_resolve_or_fetch":
+            hub.handle_rpc_frame(
+                dev.id,
+                {
+                    "type": "rpc_result",
+                    "request_id": frame["request_id"],
+                    "result": {
+                        "repo_alias": "r1",
+                        "name": "r1",
+                        "branch": "main",
+                        "commit_sha": "abc1234",
+                        "file_tree": ["app.py"],
+                        "stack_hints": ["Python"],
+                        "summary": "Repo 1",
+                    },
+                },
+            )
+
+    async def _sel_close(_c: int, _r: str) -> None:
+        return None
+
+    try:
+        conn = await hub.register_connection(
+            device_id=dev.id,
+            workspace_id=test_workspace.id,
+            account_id=None,
+            device_name=dev.name,
+            send_json=_sel_send_json,
+            close_ws=_sel_close,
+        )
+        await hub.handle_hello(dev.id, {"protocol_version": 2, "rpc_methods": ["repo_resolve_or_fetch"]})
+        sel_res = await run_workflow_tool(
+            db_session,
+            ctx,
+            RunWorkflowArgs(
+                workflow="ingest",
+                action="select_repos",
+                params={"urls": ["https://github.com/Lueyu/r1"], "profile_url": "https://github.com/Lueyu"},
+            ),
+        )
+        assert sel_res["ok"] is True
+        assert len(sel_res["project_ids"]) == 1
+        assert sel_res["card"]["stage"] == "done"
+        hub.unregister_connection(dev.id, conn.conn_token)
+    finally:
+        hub.clear()
 
     # 9. Undo support for jd & profile_experience T1 create
     from app.domains.ingest.plugin import undo_create_jd, undo_create_profile_experience

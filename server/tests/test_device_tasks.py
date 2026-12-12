@@ -462,11 +462,37 @@ async def test_offline_degradation_across_turn_loader_code_bridge_and_sandbox(
         v_body = r_verify_on.json()
         assert v_body["kind"] == "sandbox.verify_code" and v_body["task_id"]
 
-        # CodeSourceBridge routes online device via knowledge.search task
+        # CodeSourceBridge routes over live WSS only (no silent mailbox ok=True lie without live WSS)
+        from app.domains.devices.ws_hub import get_edge_ws_hub
+
+        hub = get_edge_ws_hub()
+        hub.clear()
         bridge = ProjectCodeSourceBridge()
         ctx = SimpleNamespace(workspace_id=test_workspace.id, session_id=None, project_id=None, account_id=None)
+
+        async def _ws_send(frame: dict) -> None:
+            if frame.get("type") == "rpc_request" and frame.get("method") == "search_text":
+                hub.handle_rpc_frame(
+                    dev_row.id,
+                    {
+                        "type": "rpc_result",
+                        "request_id": frame["request_id"],
+                        "result": {"matches": [{"path": "app/main.py", "line": 1, "excerpt": "def main():"}]},
+                    },
+                )
+
+        async def _ws_close(_c: int, _r: str) -> None:
+            return None
+
+        conn = await hub.register_connection(
+            device_id=dev_row.id, workspace_id=test_workspace.id, account_id=None,
+            device_name=dev_row.name, send_json=_ws_send, close_ws=_ws_close,
+        )
+        await hub.handle_hello(dev_row.id, {"protocol_version": 2, "rpc_methods": ["search_text", "list_tree"]})
         cb_on = await bridge.search_text(db_session, ctx, repo="demo", query="main")
-        assert cb_on["ok"] is True and cb_on["transport"] == "device_mailbox" and cb_on["task_id"]
+        assert cb_on["ok"] is True and cb_on["transport"] == "wss" and len(cb_on["matches"]) == 1
+        hub.unregister_connection(dev_row.id, conn.conn_token)
+        hub.clear()
 
         # 2. Mark device offline (>60s ago)
         dev_row.last_seen_at = datetime.now(timezone.utc) - timedelta(seconds=180)
@@ -484,9 +510,9 @@ async def test_offline_degradation_across_turn_loader_code_bridge_and_sandbox(
         )
         assert r_verify_q.status_code == 202 and r_verify_q.json()["queued"] is True
 
-        # CodeSourceBridge offline -> structured DEVICE_OFFLINE + queue option
+        # CodeSourceBridge offline -> strict fail-closed DEVICE_OFFLINE
         cb_off = await bridge.list_tree(db_session, ctx, repo="demo")
-        assert cb_off["ok"] is False and cb_off["error_code"] == "DEVICE_OFFLINE" and cb_off["queue_supported"] is True
+        assert cb_off["ok"] is False and cb_off["error_code"] == "DEVICE_OFFLINE" and cb_off["entries"] == []
 
         # turn_loader + prompt_composer inject offline status into dynamic tail ONLY (stable prefix untouched!)
         sess = StudySession(

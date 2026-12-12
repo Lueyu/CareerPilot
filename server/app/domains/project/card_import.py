@@ -143,6 +143,8 @@ async def import_project_card(
     raw_card: dict[str, Any],
     *,
     device_id: int | None = None,
+    project: Project | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """Validate, secondary-scrub, and idempotently upsert a ProjectCard v1 payload."""
     if workspace.is_demo or workspace.slug == "demo":
@@ -161,7 +163,21 @@ async def import_project_card(
         scrubbed_card["redaction_report"] = report
 
     await session.execute(text("SELECT pg_advisory_xact_lock(20261210, :ws)"), {"ws": workspace.id})
-    project = await _find_or_create_project(session, workspace.id, parsed)
+    if project is not None:
+        now = datetime.now(timezone.utc)
+        project.branch = parsed.repo.branch or project.branch
+        project.last_commit_sha = parsed.repo.commit_sha or project.last_commit_sha
+        project.last_scanned_at = now
+        existing_meta = dict(project.meta or {})
+        project.meta = {
+            **existing_meta,
+            "languages": list(parsed.repo.languages or existing_meta.get("languages") or []),
+            "latest_card_id": parsed.card_id,
+            "latest_card_phase": parsed.phase,
+        }
+        await session.flush()
+    else:
+        project = await _find_or_create_project(session, workspace.id, parsed)
 
     existing = await session.scalar(
         select(ProjectCard)
@@ -239,8 +255,11 @@ async def import_project_card(
             meta={"card_id": row.card_id, "mtype": mem_row.mtype},
         )
 
-    await session.commit()
-    await session.refresh(row)
+    if commit:
+        await session.commit()
+        await session.refresh(row)
+    else:
+        await session.flush()
 
     return {
         "id": row.id,

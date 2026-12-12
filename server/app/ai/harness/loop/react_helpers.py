@@ -16,6 +16,7 @@ from app.ai.harness.context.untrusted_envelope import source_json
 from app.ai.harness.loop.trajectory import build_tool_observation_entry
 from app.ai.harness.tools import AgentToolContext, AgentToolSpec, validate_tool_arguments
 from app.ai.llm.adapter.types import LLMCallResult
+from app.platform.security.chat_secret_guard import scrub_chat_secrets
 
 _READ_ONLY_REPEAT_CAPPED_TOOLS = frozenset(
     {
@@ -75,6 +76,7 @@ class ReActStepRecord:
     arguments_preview: str = ""
     memory_event: dict[str, Any] | None = None
     project_import: dict[str, Any] | None = None
+    imported_project_id: int | None = None
     config_cards: list[dict[str, Any]] = field(default_factory=list)
     client_effects: list[dict[str, Any]] = field(default_factory=list)
     visual_blocks: list[dict[str, Any]] = field(default_factory=list)
@@ -224,12 +226,14 @@ async def execute_single_agent_tool(
         )
     except Exception as exc:
         elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+        clean_msg = scrub_chat_secrets(str(exc)).scrubbed_text[:300]
         err_obs = {
             "ok": False,
             "status": "error",
             "error_code": "tool_execution_failed",
             "tool": tc_name,
             "reason": type(exc).__name__,
+            "message": clean_msg or type(exc).__name__,
             "recovery_hint": "Adjust parameters or continue with existing context.",
         }
         return (
@@ -268,6 +272,22 @@ async def execute_single_agent_tool(
     )
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
+    raw_pid = raw_out.get("project_id") if isinstance(raw_out, Mapping) else None
+    imported_pid = (
+        int(raw_pid)
+        if (
+            isinstance(raw_out, Mapping)
+            and raw_out.get("ok", True)
+            and isinstance(raw_pid, int)
+            and not isinstance(raw_pid, bool)
+            and raw_pid > 0
+            and (
+                (tc_name == "propose_resource_change" and raw_out.get("kind") == "project")
+                or (tc_name == "run_workflow" and raw_out.get("workflow") == "ingest")
+            )
+        )
+        else None
+    )
 
     serialized = source_json(raw_out)
     bounded = bound_tool_output(
@@ -293,6 +313,7 @@ async def execute_single_agent_tool(
             arguments_preview=arg_preview,
             memory_event=memory_event if isinstance(memory_event, dict) else None,
             project_import=project_import_payload if isinstance(project_import_payload, dict) else None,
+            imported_project_id=imported_pid,
             config_cards=cfg_cards,
             client_effects=client_effects,
             visual_blocks=visual_blocks,

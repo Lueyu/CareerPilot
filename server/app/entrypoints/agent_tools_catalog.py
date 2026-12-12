@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.ai.harness.registry import ensure_plugins_bootstrapped
+from app.ai.harness.tools.generic.exec_tools import register_exec_wss_gateway
 from app.ai.harness.tools.generic.local_plugin_tool import (
     CALL_LOCAL_PLUGIN_SPEC,
     register_local_plugin_gateway,
@@ -27,6 +28,10 @@ def register_default_agent_tools() -> None:
     register_local_plugin_gateway(
         invoke_fn=hub.invoke_workspace_local_plugin,
         describe_fn=hub.describe_workspace_local_plugins,
+    )
+    register_exec_wss_gateway(
+        dispatch_rpc_fn=hub.dispatch_rpc,
+        has_live_fn=hub.has_live_connection,
     )
     register_agent_tool(CALL_LOCAL_PLUGIN_SPEC)
     register_default_mcp_evidence_tools()

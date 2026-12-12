@@ -1,6 +1,7 @@
 """DeviceTask 9-kind mailbox lifecycle, 10m lease fencing, 24h TTL expiry & multi-device routing."""
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import event, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.devices.pairing import (
@@ -39,6 +40,7 @@ from app.domains.devices.task_kinds import (
     validate_and_scrub_task_result,
     validate_task_params,
 )
+from app.domains.devices.ws_hub import get_edge_ws_hub
 from app.models.device import Device, DeviceTask
 from app.platform.runtime.capabilities import resolve_runtime_capabilities
 
@@ -148,6 +150,34 @@ async def expire_stale_tasks(
     return changed
 
 
+def _queue_post_commit_drain(session: AsyncSession, workspace_id: int, device_id: int) -> None:
+    pending = session.info.setdefault("_pending_device_drain_notifications", set())
+    pending.add((int(workspace_id), int(device_id)))
+    if session.info.get("_device_drain_hooks_attached"):
+        return
+    session.info["_device_drain_hooks_attached"] = True
+    sync_sess = session.sync_session
+
+    def _on_after_commit(s: Any) -> None:
+        targets = list(s.info.pop("_pending_device_drain_notifications", ()) or ())
+        if not targets:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        hub = get_edge_ws_hub()
+        for ws_id, dev_id in targets:
+            if hub.has_live_connection(ws_id):
+                loop.create_task(hub.notify_drain_tasks(ws_id, device_id=dev_id))
+
+    def _on_after_rollback(s: Any) -> None:
+        s.info.pop("_pending_device_drain_notifications", None)
+
+    event.listen(sync_sess, "after_commit", _on_after_commit)
+    event.listen(sync_sess, "after_rollback", _on_after_rollback)
+
+
 async def enqueue_device_task(
     session: AsyncSession,
     *,
@@ -196,6 +226,10 @@ async def enqueue_device_task(
     )
     session.add(row)
     await session.flush()
+    try:
+        _queue_post_commit_drain(session, workspace_id, target.id)
+    except Exception:
+        pass
     return row
 
 
@@ -409,16 +443,40 @@ async def load_turn_device_context(
     is_demo: bool,
     sess_ctx: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Read-only snapshot of paired/online devices, capabilities, spend fuse, and queued task count."""
+    """Read-only snapshot of paired/online devices, live WSS telemetry, capabilities, spend fuse, and queued task count."""
     fallback_paired = tuple(str(d) for d in (sess_ctx.get("paired_devices") or []) if d)
+    try:
+        live_telem = get_edge_ws_hub().get_workspace_live_telemetry(workspace_id)
+    except Exception:
+        live_telem = {
+            "online_wss": False,
+            "online_device_ids": [],
+            "policy_mode": "workspace",
+            "authorized_roots": [],
+            "managed_repos": [],
+            "rpc_methods": [],
+            "local_plugins": [],
+        }
+    live_ids = tuple(str(d) for d in (live_telem.get("online_device_ids") or ()) if d)
+    telem_fields = {
+        "online_wss": bool(live_telem.get("online_wss", False)),
+        "authorized_roots": list(live_telem.get("authorized_roots") or ()),
+        "managed_repos": list(live_telem.get("managed_repos") or ()),
+        "policy_mode": str(live_telem.get("policy_mode") or "workspace"),
+        "rpc_methods": list(live_telem.get("rpc_methods") or ()),
+        "local_plugins": list(live_telem.get("local_plugins") or ()),
+    }
     try:
         caps = await resolve_runtime_capabilities(
             session, workspace_id=workspace_id, account_id=account_id, is_demo=is_demo
         )
-        paired = tuple(dict.fromkeys([*caps.paired_devices, *fallback_paired]))
-        online = caps.online_devices if caps.paired_devices else (
-            tuple(str(d) for d in (sess_ctx.get("online_devices") or []) if d) if "online_devices" in sess_ctx else None
-        )
+        paired = tuple(dict.fromkeys([*caps.paired_devices, *fallback_paired, *live_ids]))
+        if caps.paired_devices or live_ids:
+            online: tuple[str, ...] | None = tuple(dict.fromkeys([*(caps.online_devices or ()), *live_ids]))
+        elif "online_devices" in sess_ctx:
+            online = tuple(str(d) for d in (sess_ctx.get("online_devices") or []) if d)
+        else:
+            online = None
         now = utcnow()
         queued_count = int(
             (
@@ -439,15 +497,17 @@ async def load_turn_device_context(
             "devices_snapshot": caps.devices,
             "queued_device_tasks_count": queued_count,
             "spend_fuse_tripped": caps.spend_fuse_tripped,
+            **telem_fields,
         }
     except Exception:
         return {
-            "paired_devices": fallback_paired,
-            "online_devices": None,
+            "paired_devices": tuple(dict.fromkeys([*fallback_paired, *live_ids])),
+            "online_devices": live_ids if live_ids else None,
             "device_capabilities": frozenset(),
             "devices_snapshot": (),
             "queued_device_tasks_count": 0,
             "spend_fuse_tripped": False,
+            **telem_fields,
         }
 
 

@@ -311,9 +311,9 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     assert row is not None and row.status == "completed"
     assert "KV Cache" in row.content
     expected_tools = get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False)
-    assert len(received_tools) == 1 and len(received_tools[0]) == len(expected_tools) == 11
+    assert len(received_tools) == 1 and len(received_tools[0]) == len(expected_tools) == 16
     tool_names = {(t.get("function") or {}).get("name") for t in received_tools[0]}
-    assert not any(n.startswith("code_") for n in tool_names)
+    assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text", "run_readonly_command"} <= tool_names
     assert "render_visual" in tool_names
     blocks = (row.coach or {}).get("blocks") or []
     assert len(blocks) == 1
@@ -437,7 +437,7 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
     assert row is not None and row.status == "completed"
     expected_tool_count = len(get_study_chat_native_tools(include_project_tools=False, include_web_search_tools=False))
-    assert expected_tool_count == 11
+    assert expected_tool_count == 16
     assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "auto")]
     calls = (row.coach or {}).get("trace", {}).get("calls", [])
     assert len(calls) == 2
@@ -542,16 +542,26 @@ async def test_llm_adapter_tools_rejected_settles_before_execution_zero_cost(mon
 
 
 def test_project_code_tools_and_guidance_gated_when_no_project_bound():
-    """Unbound sessions omit code_* primitives from both tool schemas and ReAct prompt guidance."""
+    """Code-capable packs keep 16 constant tools (including code_* + run_readonly_command); non-code packs gate them off."""
+    from app.ai.harness.contracts import PackContract
     from app.ai.harness.tools import agent_tools_prompt
 
     full_tools = get_study_chat_native_tools(include_project_tools=True)
-    gated_tools = get_study_chat_native_tools(include_project_tools=False)
+    cold_start_tools = get_study_chat_native_tools(include_project_tools=False)
+    consulting_pack = PackContract(
+        id="management-consulting",
+        capabilities=frozenset(),
+        ui_capabilities={"repo_scan": False},
+    )
+    gated_tools = get_study_chat_native_tools(include_project_tools=False, pack=consulting_pack)
     full_names = {(t.get("function") or {}).get("name") for t in full_tools}
+    cold_names = {(t.get("function") or {}).get("name") for t in cold_start_tools}
     gated_names = {(t.get("function") or {}).get("name") for t in gated_tools}
-    assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text"} <= full_names
+    assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text", "run_readonly_command"} <= full_names
+    assert full_names == cold_names
     assert not any(n.startswith("code_") for n in gated_names)
-    assert len(full_tools) - len(gated_tools) == 4
+    assert "run_readonly_command" not in gated_names
+    assert len(full_tools) - len(gated_tools) == 5
 
     prompt_full = agent_tools_prompt("zh-CN", include_project_tools=True)
     prompt_gated = agent_tools_prompt("zh-CN", include_project_tools=False)

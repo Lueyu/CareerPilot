@@ -138,7 +138,7 @@ DEVICES_PLUGIN = CapabilityPlugin(
                     handler=create_device_task_op,
                     undo=undo_create_device_task,
                     ui_navigate="/settings?tab=devices",
-                    description="创建并排队一条类型化设备任务，由本地设备 Agent 出站长轮询领取并按本地策略裁决执行。",
+                    description="创建并排队一条类型化设备任务，由本地守护进程（interviewbuddy daemon start）按本地策略领取并裁决执行。",
                 ),
                 "cancel": OpSpec(
                     name="cancel",

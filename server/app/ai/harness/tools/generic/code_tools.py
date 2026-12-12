@@ -53,39 +53,33 @@ class CodeSearchTextArgs(StrictToolArgs):
 def _resolve_bridge_or_error(ctx: AgentToolContext) -> tuple[Any | None, dict[str, Any] | None]:
     reg = resolve_harness_registry()
     bridge = reg.get_code_bridge()
+    if bridge is not None:
+        return bridge, None
     rt = build_runtime_capabilities(ctx)
-
-    if (
-        rt.paired_devices
-        and rt.online_devices is not None
-        and len(rt.online_devices) == 0
-        and not rt.has_ephemeral_code_upload
-        and ctx.project_id is None
-    ):
+    if rt.paired_devices and rt.online_devices is not None and len(rt.online_devices) == 0:
         return None, teaching_error(
             "DEVICE_OFFLINE",
-            "已配对的本地设备当前离线，请启动本地设备 Agent 或上传临时代码压缩包后重试。",
-            expected_schema={"paired_devices": list(rt.paired_devices)},
-            suggestions=["启动本地设备 Agent 后重试", "或在界面上传临时源码包"],
-            ui_navigate="/settings/devices",
+            "本地守护进程当前离线且无临时代码包可用，请启动本地守护进程（interviewbuddy daemon start）后重试。",
+            suggestions=["启动本地守护进程（interviewbuddy daemon start）", "前往 /settings?tab=devices 检查设备状态"],
+            ui_navigate="/settings?tab=devices",
         )
+    return None, teaching_error(
+        "NO_CODE_SOURCE",
+        "当前会话尚未连接可用的代码源（未绑定项目仓库、无临时代码包且无在线配对设备）。",
+        suggestions=["前往 /library/projects 绑定项目或上传源码包", "前往 /settings?tab=devices 配对本地设备并运行 interviewbuddy daemon start"],
+        ui_navigate="/settings?tab=devices",
+    )
 
-    if bridge is None:
-        if rt.paired_devices and rt.online_devices is not None and len(rt.online_devices) == 0:
-            return None, teaching_error(
-                "DEVICE_OFFLINE",
-                "本地设备当前离线且无临时代码包可用，请启动本地设备 Agent 后重试。",
-                suggestions=["启动本地设备 Agent", "前往 /settings/devices 检查设备状态"],
-                ui_navigate="/settings/devices",
-            )
-        return None, teaching_error(
-            "NO_CODE_SOURCE",
-            "当前会话尚未连接可用的代码源（未绑定项目仓库、无临时代码包且无在线配对设备）。",
-            suggestions=["前往 /library/projects 绑定项目或上传源码包", "前往 /settings/devices 配对本地设备"],
-            ui_navigate="/settings/devices",
-        )
 
-    return bridge, None
+def _invalid_code_path_error(exc: ValueError) -> dict[str, Any]:
+    return teaching_error(
+        "INVALID_CODE_PATH",
+        str(exc),
+        suggestions=[
+            "请提供仓库内的安全相对路径（禁止 `..`、绝对路径或敏感/隐藏路径）",
+            "先调用 `code_list_tree` 获取可访问的安全源码路径列表",
+        ],
+    )
 
 
 def _finalize_bridge_result(raw: Any) -> dict[str, Any]:
@@ -110,7 +104,10 @@ async def code_list_tree_tool(
     bridge, err = _resolve_bridge_or_error(ctx)
     if err is not None:
         return err
-    raw = await bridge.list_tree(session, ctx, repo=args.repo, path=args.path, max_depth=args.max_depth, limit=args.limit)
+    try:
+        raw = await bridge.list_tree(session, ctx, repo=args.repo, path=args.path, max_depth=args.max_depth, limit=args.limit)
+    except ValueError as exc:
+        return _invalid_code_path_error(exc)
     return _finalize_bridge_result(raw)
 
 
@@ -122,7 +119,10 @@ async def code_read_skeletons_tool(
     bridge, err = _resolve_bridge_or_error(ctx)
     if err is not None:
         return err
-    raw = await bridge.read_skeletons(session, ctx, repo=args.repo, paths=args.paths)
+    try:
+        raw = await bridge.read_skeletons(session, ctx, repo=args.repo, paths=args.paths)
+    except ValueError as exc:
+        return _invalid_code_path_error(exc)
     return _finalize_bridge_result(raw)
 
 
@@ -134,12 +134,15 @@ async def code_read_slices_tool(
     bridge, err = _resolve_bridge_or_error(ctx)
     if err is not None:
         return err
-    raw = await bridge.read_slices(
-        session,
-        ctx,
-        repo=args.repo,
-        slices=[s.model_dump(mode="json") for s in args.slices],
-    )
+    try:
+        raw = await bridge.read_slices(
+            session,
+            ctx,
+            repo=args.repo,
+            slices=[s.model_dump(mode="json") for s in args.slices],
+        )
+    except ValueError as exc:
+        return _invalid_code_path_error(exc)
     return _finalize_bridge_result(raw)
 
 
@@ -151,14 +154,17 @@ async def code_search_text_tool(
     bridge, err = _resolve_bridge_or_error(ctx)
     if err is not None:
         return err
-    raw = await bridge.search_text(
-        session,
-        ctx,
-        repo=args.repo,
-        query=args.query,
-        path_prefix=args.path_prefix,
-        limit=args.limit,
-    )
+    try:
+        raw = await bridge.search_text(
+            session,
+            ctx,
+            repo=args.repo,
+            query=args.query,
+            path_prefix=args.path_prefix,
+            limit=args.limit,
+        )
+    except ValueError as exc:
+        return _invalid_code_path_error(exc)
     return _finalize_bridge_result(raw)
 
 
@@ -168,6 +174,7 @@ CODE_LIST_TREE_SPEC = AgentToolSpec(
     args_model=CodeListTreeArgs,
     side_effect_level="READ_ONLY",
     handler=code_list_tree_tool,
+    timeout_seconds=75.0,
 )
 
 CODE_READ_SKELETONS_SPEC = AgentToolSpec(
@@ -176,6 +183,7 @@ CODE_READ_SKELETONS_SPEC = AgentToolSpec(
     args_model=CodeReadSkeletonsArgs,
     side_effect_level="READ_ONLY",
     handler=code_read_skeletons_tool,
+    timeout_seconds=75.0,
 )
 
 CODE_READ_SLICES_SPEC = AgentToolSpec(
@@ -184,6 +192,7 @@ CODE_READ_SLICES_SPEC = AgentToolSpec(
     args_model=CodeReadSlicesArgs,
     side_effect_level="READ_ONLY",
     handler=code_read_slices_tool,
+    timeout_seconds=75.0,
 )
 
 CODE_SEARCH_TEXT_SPEC = AgentToolSpec(
@@ -192,4 +201,5 @@ CODE_SEARCH_TEXT_SPEC = AgentToolSpec(
     args_model=CodeSearchTextArgs,
     side_effect_level="READ_ONLY",
     handler=code_search_text_tool,
+    timeout_seconds=75.0,
 )

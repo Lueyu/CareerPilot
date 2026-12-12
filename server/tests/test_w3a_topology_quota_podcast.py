@@ -420,25 +420,27 @@ async def test_runtime_capabilities_hook_and_endpoints(
 ) -> None:
     from app.main import app
     from app.platform.runtime.capabilities import (
+        get_device_lookup_hook,
         resolve_runtime_capabilities,
         set_device_lookup_hook,
     )
 
-    set_device_lookup_hook(None)
-    caps0 = await resolve_runtime_capabilities(db_session, workspace_id=test_workspace.id)
-    assert caps0.paired_devices == ()
-    assert caps0.server_exec_enabled is False
-
-    async def _fake_hook(_session, _ws_id, _acct_id):
-        return {
-            "paired_devices": ("dev-1",),
-            "online_devices": ("dev-1",),
-            "device_capabilities": frozenset({"git", "docker"}),
-            "devices": [{"device_id": "dev-1", "name": "MacBook", "online": True, "capabilities": ["git", "docker"]}],
-        }
-
-    set_device_lookup_hook(_fake_hook)
+    prev_hook = get_device_lookup_hook()
     try:
+        set_device_lookup_hook(None)
+        caps0 = await resolve_runtime_capabilities(db_session, workspace_id=test_workspace.id)
+        assert caps0.paired_devices == ()
+        assert caps0.server_exec_enabled is False
+
+        async def _fake_hook(_session, _ws_id, _acct_id):
+            return {
+                "paired_devices": ("dev-1",),
+                "online_devices": ("dev-1",),
+                "device_capabilities": frozenset({"git", "docker"}),
+                "devices": [{"device_id": "dev-1", "name": "MacBook", "online": True, "capabilities": ["git", "docker"]}],
+            }
+
+        set_device_lookup_hook(_fake_hook)
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://test",
@@ -461,7 +463,7 @@ async def test_runtime_capabilities_hook_and_endpoints(
             assert r_arch.status_code == 200
             assert "quota" in r_arch.json()
     finally:
-        set_device_lookup_hook(None)
+        set_device_lookup_hook(prev_hook)
 
 
 @pytest.mark.asyncio

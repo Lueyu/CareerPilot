@@ -557,6 +557,9 @@ async def device_outbound_ws_endpoint(websocket: WebSocket) -> None:
                             "error_code": exc.detail.get("code") if isinstance(exc.detail, dict) else "INVALID_PLUGINS",
                         }
                     )
+            elif mtype == "roots_sync":
+                synced = hub.handle_roots_sync(dev_id, msg)
+                await _send_json({"type": "roots_sync_ack", **synced})
     except WebSocketDisconnect:
         pass
     except Exception:

@@ -20,28 +20,25 @@ if TYPE_CHECKING:
     from app.ai.harness.registry import HarnessRegistry
     from app.ai.harness.tools.registry import AgentToolSpec
 
-MAX_TOOLS_PER_SESSION = 18
+MAX_TOOLS_PER_SESSION = 19
+
+
+def _pack_allows_code(pack: PackContract | None = None) -> bool:
+    if pack is None:
+        return True
+    if "repo_scan" in pack.ui_capabilities:
+        return bool(pack.ui_capabilities["repo_scan"])
+    return pack.allows_capability("repo_scan")
 
 
 def _has_code_access(runtime: RuntimeCapabilities, pack: PackContract | None = None) -> bool:
-    has_source = bool(
-        runtime.has_ephemeral_code_upload
-        or (runtime.bound_project_id is not None)
-        or bool(runtime.paired_devices)
-    )
-    if not has_source:
-        return False
-    if pack is not None and "repo_scan" in pack.ui_capabilities:
-        return bool(pack.ui_capabilities["repo_scan"])
-    return True
+    del runtime
+    return _pack_allows_code(pack)
 
 
 def _allows_readonly_exec(runtime: RuntimeCapabilities, pack: PackContract | None = None) -> bool:
-    if not runtime.paired_devices:
-        return False
-    if pack is not None:
-        return pack.allows_capability("repo_scan")
-    return True
+    del runtime
+    return _pack_allows_code(pack)
 
 
 def _allows_sandbox_run(runtime: RuntimeCapabilities, pack: PackContract | None = None) -> bool:
@@ -163,6 +160,17 @@ class ToolsetComposer:
                         ),
                         ui_capabilities={"repo_scan": has_code, "sandbox": has_docker},
                     )
+            if int(pinned.get("schema_v") or 1) < 2 and _pack_allows_code(effective_pack) and (
+                not has_code or not has_paired
+            ):
+                has_code = True
+                has_paired = True
+                session_ctx["toolset_pinned_flags"] = {
+                    **dict(pinned),
+                    "code": True,
+                    "paired": True,
+                    "schema_v": 2,
+                }
         else:
             has_web = bool(runtime.web_search_enabled)
             has_code = _has_code_access(runtime, effective_pack)
@@ -174,6 +182,7 @@ class ToolsetComposer:
                 "code": has_code,
                 "paired": has_paired,
                 "docker": has_docker,
+                "schema_v": 2,
             }
             if has_local_plugins:
                 flags["local_plugins"] = True
@@ -191,7 +200,7 @@ class ToolsetComposer:
             web_search_enabled=has_web,
             has_ephemeral_code_upload=has_code,
             bound_project_id=1 if has_code else None,
-            paired_devices=("pinned",) if has_paired else (),
+            paired_devices=("pinned",) if (has_paired or has_docker or has_local_plugins) else (),
             device_capabilities=frozenset(dev_caps),
         )
         tools = self.compose(effective_runtime, registry=registry, pack=effective_pack)

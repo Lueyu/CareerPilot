@@ -12,23 +12,12 @@ from fastapi import HTTPException
 
 from app.domains.devices.task_kinds import scrub_payload_secrets
 from app.domains.devices.ws_protocol import (
-    ASK_APPROVAL_TTL_SECONDS,
-    FORBIDDEN_PLUGIN_CODE_KEYS,
-    VALID_APPROVAL_DECISIONS,
-    VALID_APPROVAL_TIERS,
-    VALID_POLICY_MODES,
-    VALID_RPC_METHODS,
-    ApprovalDecision,
-    ApprovalTier,
-    EdgeWsConnection,
-    PendingAskApproval,
-    PendingRpc,
-    PolicyMode,
-    RpcMethod,
-    ensure_no_plugin_code_keys,
-    offline_error,
-    sanitize_tier_c_plugins,
-    utcnow,
+    ASK_APPROVAL_TTL_SECONDS, FORBIDDEN_PLUGIN_CODE_KEYS, LEGACY_V1_RPC_METHODS,
+    VALID_APPROVAL_DECISIONS, VALID_APPROVAL_TIERS, VALID_POLICY_MODES, VALID_RPC_METHODS,
+    ApprovalDecision, ApprovalTier, EdgeWsConnection, PendingAskApproval, PendingRpc,
+    PolicyMode, RpcMethod, clean_str_list, daemon_upgrade_required_error,
+    default_rpc_timeout_ms, ensure_no_plugin_code_keys, offline_error,
+    sanitize_tier_c_plugins, utcnow,
 )
 
 
@@ -61,6 +50,49 @@ class EdgeWsHub:
     def is_connected(self, device_id: int) -> bool:
         return device_id in self._connections
 
+    def has_live_connection(self, workspace_id: int) -> bool:
+        return any(c.workspace_id == workspace_id for c in self._connections.values())
+
+    def get_workspace_live_telemetry(self, workspace_id: int) -> dict[str, Any]:
+        conns = sorted(
+            (c for c in self._connections.values() if c.workspace_id == workspace_id),
+            key=lambda c: c.last_seen_at,
+            reverse=True,
+        )
+        online_ids = [str(c.device_id) for c in conns]
+        roots = list(dict.fromkeys(r for c in conns for r in c.authorized_roots))
+        managed = list(dict.fromkeys(r for c in conns for r in c.managed_repos))
+        methods = sorted({m for c in conns for m in c.rpc_methods})
+        plugins = [
+            {"plugin_id": p["plugin_id"], "name": p["name"], "enabled": p["enabled"], "tools": [t["name"] for t in p["tools"]]}
+            for p in self.describe_workspace_local_plugins(workspace_id)
+            if p.get("online") and p.get("enabled")
+        ]
+        return {
+            "online_wss": bool(conns),
+            "online_device_ids": online_ids,
+            "policy_mode": conns[0].policy_mode if conns else "workspace",
+            "authorized_roots": roots,
+            "managed_repos": managed,
+            "rpc_methods": methods,
+            "local_plugins": plugins,
+        }
+
+    async def notify_drain_tasks(self, workspace_id: int, device_id: int | None = None) -> int:
+        if device_id is not None:
+            conn = self._connections.get(device_id)
+            targets = [conn] if conn is not None and conn.workspace_id == workspace_id else []
+        else:
+            targets = [c for c in self._connections.values() if c.workspace_id == workspace_id]
+        sent = 0
+        for conn in targets:
+            try:
+                await conn.send_json({"type": "drain_tasks"})
+                sent += 1
+            except Exception:
+                pass
+        return sent
+
     def was_ws_disconnected(self, device_id: int) -> bool:
         return device_id in self._ws_disconnected_ids and device_id not in self._connections
 
@@ -72,32 +104,25 @@ class EdgeWsHub:
         plugins_count = len(self._plugin_manifests.get(device_id) or {})
         if conn is not None:
             return {
-                "online_wss": True,
-                "transport": "wss",
+                "online_wss": True, "transport": "wss",
                 "rtt_ms": conn.rtt_ms if conn.rtt_ms is not None else 0,
-                "policy_mode": conn.policy_mode,
-                "authorized_roots": list(conn.authorized_roots),
-                "plugins_count": plugins_count,
+                "policy_mode": conn.policy_mode, "authorized_roots": list(conn.authorized_roots),
+                "managed_repos": list(conn.managed_repos), "protocol_version": conn.protocol_version,
+                "rpc_methods": list(conn.rpc_methods), "plugins_count": plugins_count,
             }
         cached = self._last_device_meta.get(device_id) or {}
         return {
-            "online_wss": False,
-            "transport": "offline",
-            "rtt_ms": None,
+            "online_wss": False, "transport": "offline", "rtt_ms": None,
             "policy_mode": str(cached.get("policy_mode") or "workspace"),
             "authorized_roots": list(cached.get("authorized_roots") or ()),
-            "plugins_count": plugins_count,
+            "managed_repos": list(cached.get("managed_repos") or ()),
+            "protocol_version": int(cached.get("protocol_version") or 1),
+            "rpc_methods": list(cached.get("rpc_methods") or ()), "plugins_count": plugins_count,
         }
 
     async def register_connection(
-        self,
-        *,
-        device_id: int,
-        workspace_id: int,
-        account_id: int | None,
-        device_name: str,
-        capabilities: Sequence[str] = (),
-        send_json: Callable[[dict[str, Any]], Awaitable[None]],
+        self, *, device_id: int, workspace_id: int, account_id: int | None, device_name: str,
+        capabilities: Sequence[str] = (), send_json: Callable[[dict[str, Any]], Awaitable[None]],
         close_ws: Callable[[int, str], Awaitable[None]],
     ) -> EdgeWsConnection:
         prev = self._connections.pop(device_id, None)
@@ -109,16 +134,14 @@ class EdgeWsHub:
                 pass
         cached = self._last_device_meta.get(device_id) or {}
         conn = EdgeWsConnection(
-            conn_token=f"ws_{uuid4().hex[:16]}",
-            device_id=device_id,
-            workspace_id=workspace_id,
-            account_id=account_id,
-            device_name=device_name,
-            send_json=send_json,
-            close_ws=close_ws,
+            conn_token=f"ws_{uuid4().hex[:16]}", device_id=device_id, workspace_id=workspace_id,
+            account_id=account_id, device_name=device_name, send_json=send_json, close_ws=close_ws,
             policy_mode=cached.get("policy_mode") if cached.get("policy_mode") in VALID_POLICY_MODES else "workspace",
             authorized_roots=list(cached.get("authorized_roots") or ()),
             capabilities=[str(c) for c in capabilities if c],
+            protocol_version=int(cached.get("protocol_version") or 1),
+            rpc_methods=list(cached.get("rpc_methods") or ()),
+            managed_repos=list(cached.get("managed_repos") or ()),
         )
         self._connections[device_id] = conn
         self._device_workspaces[device_id] = workspace_id
@@ -132,13 +155,20 @@ class EdgeWsHub:
                 if not pending.future.done():
                     pending.future.set_result(offline_error(reason))
 
+    def _snapshot_meta(self, conn: EdgeWsConnection) -> dict[str, Any]:
+        return {
+            "policy_mode": conn.policy_mode, "authorized_roots": list(conn.authorized_roots),
+            "protocol_version": conn.protocol_version, "rpc_methods": list(conn.rpc_methods),
+            "managed_repos": list(conn.managed_repos),
+        }
+
     def unregister_connection(self, device_id: int, conn_token: str) -> bool:
         curr = self._connections.get(device_id)
         if curr is None or curr.conn_token != conn_token:
             return False
         self._connections.pop(device_id, None)
         self._ws_disconnected_ids.add(device_id)
-        self._last_device_meta[device_id] = {"policy_mode": curr.policy_mode, "authorized_roots": list(curr.authorized_roots)}
+        self._last_device_meta[device_id] = self._snapshot_meta(curr)
         self._fail_inflight_for_token(conn_token, "本地边缘守护进程连接已断开，自动切换至厚证据包降级模式。")
         for appr in self._approvals.values():
             if appr.device_id == device_id and appr.status == "pending":
@@ -186,12 +216,15 @@ class EdgeWsHub:
         conn.last_seen_at = utcnow()
         raw_mode = str(payload.get("policy_mode") or "workspace").strip().lower()
         conn.policy_mode = raw_mode if raw_mode in VALID_POLICY_MODES else "workspace"  # type: ignore[assignment]
-        raw_roots = payload.get("authorized_roots") or []
-        conn.authorized_roots = [
-            str(scrub_payload_secrets(str(r).strip()[:260]))
-            for r in (raw_roots if isinstance(raw_roots, list) else [])[:64]
-            if str(r).strip()
-        ]
+        conn.authorized_roots = clean_str_list(payload.get("authorized_roots"), max_items=64, max_len=260, scrub=True)
+        conn.managed_repos = clean_str_list(payload.get("managed_repos"), max_items=100, max_len=200, scrub=True)
+        raw_pv = payload.get("protocol_version")
+        conn.protocol_version = max(1, int(raw_pv)) if isinstance(raw_pv, int) and not isinstance(raw_pv, bool) else 1
+        raw_methods = payload.get("rpc_methods")
+        if isinstance(raw_methods, list):
+            conn.rpc_methods = [m for m in clean_str_list(raw_methods, max_items=64, max_len=80, scrub=False) if m in VALID_RPC_METHODS]
+        else:
+            conn.rpc_methods = list(LEGACY_V1_RPC_METHODS)
         raw_caps = payload.get("capabilities") or conn.capabilities
         caps = sorted({str(c).strip()[:64] for c in (raw_caps if isinstance(raw_caps, list) else []) if str(c).strip()})
         for builtin in ("codekit", "wss", "local_plugins"):
@@ -208,10 +241,26 @@ class EdgeWsHub:
             ov = self._plugin_overrides.setdefault((device_id, pid), {"enabled": True, "workspace_scope": "*", "approval_tier": "workspace"})
             overrides_out.append({"plugin_id": pid, **ov})
         self._plugin_manifests[device_id] = manifest_map
-        self._last_device_meta[device_id] = {"policy_mode": conn.policy_mode, "authorized_roots": list(conn.authorized_roots)}
+        self._last_device_meta[device_id] = self._snapshot_meta(conn)
         await conn.send_json({"type": "hello_ack", "device_id": device_id, "policy_mode": conn.policy_mode, "plugins_count": len(manifest_map), "plugin_policies": overrides_out})
         await self.send_ping(device_id)
-        return {"policy_mode": conn.policy_mode, "authorized_roots": list(conn.authorized_roots), "capabilities": list(conn.capabilities), "plugins_count": len(manifest_map)}
+        return {**self._snapshot_meta(conn), "capabilities": list(conn.capabilities), "plugins_count": len(manifest_map)}
+
+    def handle_roots_sync(self, device_id: int, payload: Mapping[str, Any]) -> dict[str, Any]:
+        conn = self._connections.get(device_id)
+        if conn is None:
+            return {}
+        conn.last_seen_at = utcnow()
+        if "authorized_roots" in payload:
+            conn.authorized_roots = clean_str_list(payload.get("authorized_roots"), max_items=64, max_len=260, scrub=True)
+        if "managed_repos" in payload:
+            conn.managed_repos = clean_str_list(payload.get("managed_repos"), max_items=100, max_len=200, scrub=True)
+        if "policy_mode" in payload:
+            raw_mode = str(payload.get("policy_mode") or "").strip().lower()
+            if raw_mode in VALID_POLICY_MODES:
+                conn.policy_mode = raw_mode  # type: ignore[assignment]
+        self._last_device_meta[device_id] = self._snapshot_meta(conn)
+        return {"policy_mode": conn.policy_mode, "authorized_roots": list(conn.authorized_roots), "managed_repos": list(conn.managed_repos)}
 
     def handle_plugins_sync(self, device_id: int, raw_plugins: Sequence[Mapping[str, Any]] | None) -> int:
         cleaned = sanitize_tier_c_plugins(raw_plugins)
@@ -262,19 +311,16 @@ class EdgeWsHub:
         if repo_hint:
             needle = repo_hint.strip().lower()
             for conn in candidates:
-                if any(needle in root.lower() for root in conn.authorized_roots):
+                if any(needle in root.lower() for root in conn.authorized_roots) or any(
+                    needle == r.lower() or needle in r.lower() for r in conn.managed_repos
+                ):
                     return conn
         candidates.sort(key=lambda c: c.last_seen_at, reverse=True)
         return candidates[0]
 
     async def dispatch_rpc(
-        self,
-        *,
-        workspace_id: int,
-        method: RpcMethod,
-        params: Mapping[str, Any] | None = None,
-        device_id: int | None = None,
-        timeout_ms: int | None = None,
+        self, *, workspace_id: int, method: RpcMethod, params: Mapping[str, Any] | None = None,
+        device_id: int | None = None, timeout_ms: int | None = None,
         on_progress: Callable[[dict[str, Any]], Any] | None = None,
     ) -> dict[str, Any]:
         if method not in VALID_RPC_METHODS:
@@ -283,19 +329,12 @@ class EdgeWsHub:
         conn = self._select_online_connection(workspace_id=workspace_id, device_id=device_id, repo_hint=str(payload_params.get("repo") or "") or None)
         if conn is None:
             return offline_error()
+        if conn.rpc_methods and method not in conn.rpc_methods:
+            return daemon_upgrade_required_error(method, conn.device_id)
 
-        default_ms = 90_000 if method == "deep_research" else 5_000 if method in ("git_forensics", "call_local_plugin") else 2_000
-        eff_ms = int(timeout_ms) if timeout_ms is not None else default_ms
-        plugin_ov = (
-            self._plugin_overrides.get((conn.device_id, str(payload_params.get("plugin_id") or "").strip()))
-            if method == "call_local_plugin"
-            else None
-        )
-        if (
-            conn.policy_mode == "ask"
-            or payload_params.get("approval_tier") == "ask"
-            or (plugin_ov is not None and plugin_ov.get("approval_tier") == "ask")
-        ):
+        eff_ms = int(timeout_ms) if timeout_ms is not None else default_rpc_timeout_ms(method)
+        plugin_ov = self._plugin_overrides.get((conn.device_id, str(payload_params.get("plugin_id") or "").strip())) if method == "call_local_plugin" else None
+        if conn.policy_mode == "ask" or payload_params.get("approval_tier") == "ask" or (plugin_ov is not None and plugin_ov.get("approval_tier") == "ask"):
             eff_ms = max(eff_ms, (ASK_APPROVAL_TTL_SECONDS + 5) * 1000)
 
         request_id = f"rpc_{uuid4().hex[:16]}"
@@ -325,16 +364,12 @@ class EdgeWsHub:
         approval_id = str(payload.get("approval_id") or f"appr_{uuid4().hex[:16]}").strip()[:80]
         ttl_s = max(5, min(int(payload.get("expires_in_s") or ASK_APPROVAL_TTL_SECONDS), 300))
         record = PendingAskApproval(
-            approval_id=approval_id,
-            workspace_id=conn.workspace_id,
-            device_id=device_id,
-            device_name=conn.device_name,
+            approval_id=approval_id, workspace_id=conn.workspace_id, device_id=device_id, device_name=conn.device_name,
             action_kind=str(payload.get("action_kind") or "local_read")[:80],
             target_summary=str(scrub_payload_secrets(str(payload.get("target_summary") or "")[:400])),
             scope_key=str(scrub_payload_secrets(str(payload.get("scope_key") or "")[:240])),
             request_id=str(payload.get("request_id") or "")[:80] or None,
-            created_at=now,
-            expires_at=now + timedelta(seconds=ttl_s),
+            created_at=now, expires_at=now + timedelta(seconds=ttl_s),
         )
         self._approvals[approval_id] = record
         return record
@@ -374,32 +409,18 @@ class EdgeWsHub:
         out: list[dict[str, Any]] = []
         for pid, item in sorted(manifests.items()):
             ov = self._plugin_overrides.get((device_id, pid)) or {"enabled": True, "workspace_scope": "*", "approval_tier": "workspace"}
-            cloud_enabled = bool(ov.get("enabled", True))
-            local_enabled = bool(item.get("local_enabled", True))
-            out.append(
-                {
-                    "plugin_id": pid,
-                    "name": item["name"],
-                    "version": item["version"],
-                    "description": item["description"],
-                    "local_enabled": local_enabled,
-                    "cloud_enabled": cloud_enabled,
-                    "enabled": bool(local_enabled and cloud_enabled),
-                    "workspace_scope": str(ov.get("workspace_scope") or "*"),
-                    "approval_tier": str(ov.get("approval_tier") or "workspace"),
-                    "tools": list(item.get("tools") or ()),
-                }
-            )
+            cloud_enabled, local_enabled = bool(ov.get("enabled", True)), bool(item.get("local_enabled", True))
+            out.append({
+                "plugin_id": pid, "name": item["name"], "version": item["version"], "description": item["description"],
+                "local_enabled": local_enabled, "cloud_enabled": cloud_enabled, "enabled": bool(local_enabled and cloud_enabled),
+                "workspace_scope": str(ov.get("workspace_scope") or "*"), "approval_tier": str(ov.get("approval_tier") or "workspace"),
+                "tools": list(item.get("tools") or ()),
+            })
         return out
 
     async def update_device_plugin_policy(
-        self,
-        *,
-        device_id: int,
-        plugin_id: str,
-        enabled: bool | None = None,
-        workspace_scope: str | None = None,
-        approval_tier: ApprovalTier | None = None,
+        self, *, device_id: int, plugin_id: str, enabled: bool | None = None,
+        workspace_scope: str | None = None, approval_tier: ApprovalTier | None = None,
     ) -> dict[str, Any]:
         manifests = self._plugin_manifests.get(device_id) or {}
         if plugin_id not in manifests:
@@ -440,13 +461,8 @@ class EdgeWsHub:
         return items
 
     async def invoke_workspace_local_plugin(
-        self,
-        *,
-        workspace_id: int,
-        plugin_id: str,
-        tool_name: str,
-        arguments: Mapping[str, Any] | None = None,
-        device_id: int | None = None,
+        self, *, workspace_id: int, plugin_id: str, tool_name: str,
+        arguments: Mapping[str, Any] | None = None, device_id: int | None = None,
     ) -> dict[str, Any]:
         candidate_devices = [dev_id for dev_id, ws_id in self._device_workspaces.items() if ws_id == workspace_id and (device_id is None or dev_id == device_id)]
         matched_dev: int | None = None
@@ -454,64 +470,31 @@ class EdgeWsHub:
         for dev_id in candidate_devices:
             for p in self.list_device_plugins(device_id=dev_id):
                 if p["plugin_id"] == plugin_id:
-                    matched_dev = dev_id
-                    matched_plugin = p
+                    matched_dev, matched_plugin = dev_id, p
                     if self.is_connected(dev_id):
                         break
             if matched_dev is not None and self.is_connected(matched_dev):
                 break
-
         if matched_plugin is None or matched_dev is None:
-            if not any(c.workspace_id == workspace_id for c in self._connections.values()):
+            if not self.has_live_connection(workspace_id):
                 return offline_error()
-            return {
-                "ok": False,
-                "status": "error",
-                "error_code": "LOCAL_PLUGIN_NOT_FOUND",
-                "message": f"未找到已同步的本地 Tier-C 插件：{plugin_id!r}。请先通过 describe_capabilities(scope='local_plugins') 查询。",
-            }
-
+            return {"ok": False, "status": "error", "error_code": "LOCAL_PLUGIN_NOT_FOUND", "message": f"未找到已同步的本地 Tier-C 插件：{plugin_id!r}。请先通过 describe_capabilities(scope='local_plugins') 查询。"}
         if not matched_plugin["enabled"]:
             return {"ok": False, "status": "error", "error_code": "LOCAL_PLUGIN_DISABLED", "plugin_id": plugin_id, "message": f"本地 Tier-C 插件 {plugin_id!r} 当前已被禁用。"}
-
         tool_names = {t["name"] for t in matched_plugin["tools"]}
         if tool_name not in tool_names:
-            return {
-                "ok": False,
-                "status": "error",
-                "error_code": "LOCAL_PLUGIN_TOOL_NOT_FOUND",
-                "plugin_id": plugin_id,
-                "available_tools": sorted(tool_names),
-                "message": f"插件 {plugin_id!r} 未声明工具 {tool_name!r}（可用：{sorted(tool_names)}）。",
-            }
-
+            return {"ok": False, "status": "error", "error_code": "LOCAL_PLUGIN_TOOL_NOT_FOUND", "plugin_id": plugin_id, "available_tools": sorted(tool_names), "message": f"插件 {plugin_id!r} 未声明工具 {tool_name!r}（可用：{sorted(tool_names)}）。"}
         if not self.is_connected(matched_dev):
             return offline_error()
-
         rpc_out = await self.dispatch_rpc(
-            workspace_id=workspace_id,
-            device_id=matched_dev,
-            method="call_local_plugin",
-            params={
-                "plugin_id": plugin_id,
-                "tool_name": tool_name,
-                "arguments": dict(arguments or {}),
-                "approval_tier": matched_plugin["approval_tier"],
-                "workspace_scope": matched_plugin["workspace_scope"],
-            },
+            workspace_id=workspace_id, device_id=matched_dev, method="call_local_plugin",
+            params={"plugin_id": plugin_id, "tool_name": tool_name, "arguments": dict(arguments or {}), "approval_tier": matched_plugin["approval_tier"], "workspace_scope": matched_plugin["workspace_scope"]},
         )
         if not rpc_out.get("ok"):
             return rpc_out
         return {
-            "ok": True,
-            "status": "ok",
-            "plugin_id": plugin_id,
-            "tool_name": tool_name,
-            "device_id": matched_dev,
-            "transport": "wss",
-            "approval_tier": matched_plugin["approval_tier"],
-            "elapsed_ms": rpc_out.get("elapsed_ms", 0),
-            "result": rpc_out.get("result"),
+            "ok": True, "status": "ok", "plugin_id": plugin_id, "tool_name": tool_name, "device_id": matched_dev,
+            "transport": "wss", "approval_tier": matched_plugin["approval_tier"], "elapsed_ms": rpc_out.get("elapsed_ms", 0), "result": rpc_out.get("result"),
         }
 
 
@@ -523,20 +506,8 @@ def get_edge_ws_hub() -> EdgeWsHub:
 
 
 __all__ = [
-    "ASK_APPROVAL_TTL_SECONDS",
-    "ApprovalDecision",
-    "ApprovalTier",
-    "EdgeWsConnection",
-    "EdgeWsHub",
-    "FORBIDDEN_PLUGIN_CODE_KEYS",
-    "PendingAskApproval",
-    "PolicyMode",
-    "RpcMethod",
-    "VALID_APPROVAL_DECISIONS",
-    "VALID_APPROVAL_TIERS",
-    "VALID_POLICY_MODES",
-    "VALID_RPC_METHODS",
-    "ensure_no_plugin_code_keys",
-    "get_edge_ws_hub",
-    "sanitize_tier_c_plugins",
+    "ASK_APPROVAL_TTL_SECONDS", "ApprovalDecision", "ApprovalTier", "EdgeWsConnection", "EdgeWsHub",
+    "FORBIDDEN_PLUGIN_CODE_KEYS", "PendingAskApproval", "PolicyMode", "RpcMethod",
+    "VALID_APPROVAL_DECISIONS", "VALID_APPROVAL_TIERS", "VALID_POLICY_MODES", "VALID_RPC_METHODS",
+    "ensure_no_plugin_code_keys", "get_edge_ws_hub", "sanitize_tier_c_plugins",
 ]

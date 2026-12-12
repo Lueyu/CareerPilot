@@ -39,3 +39,10 @@ InterviewBuddy 帮助 AI 工程师在本地用真实作答找出差距，按失�
 - **双角色隔离（`standard` vs `developer`/`owner`）**：任何涉及 UI、鉴权或诊断的新能力，不得向 `standard` 账号暴露开发者调试界面或在挂载时无条件探测特权接口（如 `/ops/*`、`/dev/telemetry`）。
 - **私有与教学产物严禁入库**：`docs/known-issues/tutorials/`、`index.html`、`timeline.html`、`STUDY_GUIDE.md` 及 `personal/` 默认仅保存本地，严禁 `git add`、提交或推送到 GitHub（除非用户当次明确要求入库）。
 - **夜间/无人值守边界确认**：执行前明确本次授权终点是“仅本地分支验证”还是“CI 绿后自动合 `dev`/`master`/部署 ECS”，避免因默认边界误停在半路。
+
+## 聊天 Agent 与边缘设备架构不变量（已拍板）
+
+- **Edge WSS 单通道优先（Offline Mailbox 仅作断线兜底）**：所有交互式本地源码读取（`list_tree` / `read_skeletons` / `read_slices` / `search_text`）、仓库拉取解析（`repo_resolve_or_fetch`）、只读命令执行（`run_readonly_command`）与断网沙箱执行（`sandbox_run`）在线时一律走 Edge WSS 实时同步 RPC；`device_tasks` 表仅作离线缓冲邮箱，设备 WSS 重连或新任务入队时通过 `{"type": "drain_tasks"}` 主动唤醒排空，禁止再向 `interviewbuddy agent` 或轮询链路写新生产者。
+- **严守零源码上云与离线 Fail-Closed**：导入或读取代码仓库（GitHub/Gitee/GitLab/GitCode/Bitbucket 等）时，若无在线 Edge WSS 设备，云端严禁直拉仓库源码或元数据，也严禁落库 `status="SUCCESS"` 的空壳 `Project`；必须显式返回 fail-closed 错误（`DEVICE_OFFLINE` / `DEVICE_REQUIRED`）并给出 `interviewbuddy daemon start` 与 `/settings?tab=devices` 恢复引导。有在线 WSS 设备时直接经 `repo_resolve_or_fetch` 自动匹配/托管拉取，无需手工 `policy add`。
+- **常量工具集 + 动态尾注（冷启动不锁死 × Prefix KV-Cache 稳定）**：对具备 `repo_scan` 能力的行业包，`CODE_TOOL_ORDER`（4 个 `code_*` 工具）与 `run_readonly_command` 在会话首轮即无条件纳入会话固定工具集（即使 0 绑定项目、0 配对设备），彻底消除“先开聊后导库/上线设备被永久锁死”问题，同时保持工具 Schema 与系统前缀跨轮 100% 字节一致；实时设备遥测（`online_wss`、`policy_mode`、`authorized_roots`、`managed_repos`、`rpc_methods`、`local_plugins`）仅注入每轮动态尾注 `request_data["device_status"]` 与 `turn_directives["device_status_notice"]`。
+- **工具诚实度与内外超时对齐（No Silent Tool Lies）**：严禁未完成入队返回 `ok=True` + 空结果冒充同步成功、严禁吞掉异常伪造成功或只返异常类名丢弃原因、严禁 `file_tree_sample=[]` 短路降级、严禁外层 `AgentToolSpec.timeout_seconds` 小于内层子代理/RPC 墙钟预算（`deep_dive_project_source >= 95s`、`propose_resource_change / run_workflow >= 100s`、`sandbox_run >= 35s`）。
