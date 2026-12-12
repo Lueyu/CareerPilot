@@ -623,6 +623,8 @@ async def test_skill_visual_navigate_search_and_code_bridge_tools(
     assert st_res["ok"] is True and st_res["matches"][0]["path"] == "src/app.py"
 
     # 7. Device offline / no code source teaching errors
+    # With a registered CodeSourceBridge, code_* always delegates to the live bridge
+    # (never short-circuiting on potentially stale turn-start ctx.online_devices).
     ctx_offline = AgentToolContext(
         workspace_id=test_workspace.id,
         paired_devices=("mbp-1",),
@@ -630,11 +632,14 @@ async def test_skill_visual_navigate_search_and_code_bridge_tools(
         has_ephemeral_code_upload=False,
         project_id=None,
     )
-    off_res = await code_list_tree_tool(db_session, ctx_offline, CodeListTreeArgs())
-    assert off_res["ok"] is False and off_res["error_code"] == "DEVICE_OFFLINE"
-    assert off_res["ui_navigate"] == "/settings/devices"
+    delegated_res = await code_list_tree_tool(db_session, ctx_offline, CodeListTreeArgs())
+    assert delegated_res["ok"] is True
 
     fake_harness["registry"]._code_bridge = None
     fake_harness["registry"]._code_bridge_owner = None
+    off_res = await code_list_tree_tool(db_session, ctx_offline, CodeListTreeArgs())
+    assert off_res["ok"] is False and off_res["error_code"] == "DEVICE_OFFLINE"
+    assert off_res["ui_navigate"] == "/settings?tab=devices"
+
     no_src = await code_list_tree_tool(db_session, AgentToolContext(workspace_id=test_workspace.id), CodeListTreeArgs())
     assert no_src["ok"] is False and no_src["error_code"] == "NO_CODE_SOURCE"

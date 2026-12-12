@@ -70,10 +70,14 @@ def bootstrap_all_plugins(
     from app.ai.harness.tools.generic.exec_tools import register_exec_wss_gateway
     from app.ai.harness.tools.generic.local_plugin_tool import register_local_plugin_gateway
     from app.ai.memory.long_term import ensure_dreaming_hitl_committer
+    from app.domains.devices.service import lookup_workspace_devices
     from app.domains.devices.ws_hub import get_edge_ws_hub
     from app.domains.project.debrief_workflow import register_debrief_runtime_hooks
     from app.domains.study.voice_mock_workflow import register_voice_mock_runtime_hooks
+    from app.platform.runtime.capabilities import set_device_lookup_hook
 
+    if reset:
+        set_device_lookup_hook(lookup_workspace_devices)
     hub = get_edge_ws_hub()
     register_local_plugin_gateway(
         invoke_fn=hub.invoke_workspace_local_plugin,
