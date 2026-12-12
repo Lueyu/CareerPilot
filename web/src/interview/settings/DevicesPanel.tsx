@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { normalizeError } from "../../api/client";
 import {
+  buildVerifiedPairingCommands,
   devicesApi,
   notifyDevicesChanged,
   type DeviceTaskItem,
@@ -8,6 +9,10 @@ import {
   type StartPairingResponse,
 } from "../../api/devices";
 import { useLocale } from "../../i18n";
+import { OsCommandTerminal } from "../../public/PublicChrome";
+import { resolveServerOrigin } from "../../public/editorialTheme";
+import "../../public/public.css";
+import { humanizeInternalEnum } from "../kit/EditorialProvenance";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon } from "../kit/Icon";
 import { HardwareToggle, TactileButton } from "../kit/TactileControls";
@@ -22,7 +27,6 @@ export function DevicesPanel() {
   const [busy, setBusy] = useState(false);
   const [byokConsent, setByokConsent] = useState(true);
   const [pairing, setPairing] = useState<StartPairingResponse | null>(null);
-  const [copied, setCopied] = useState(false);
   const [pendingRevokeId, setPendingRevokeId] = useState<number | null>(null);
   const [error, setError] = useState<ErrorLike>(null);
 
@@ -57,7 +61,6 @@ export function DevicesPanel() {
   async function handleStartPairing() {
     setBusy(true);
     setError(null);
-    setCopied(false);
     try {
       const res = await devicesApi.startPairing(byokConsent);
       setPairing(res);
@@ -65,17 +68,6 @@ export function DevicesPanel() {
       setError(normalizeError(err));
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function handleCopyCli() {
-    if (!pairing) return;
-    const cmd = `pip install interviewbuddy-cli && ${pairing.cli_command}`;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopied(true);
-    } catch {
-      setCopied(false);
     }
   }
 
@@ -122,6 +114,9 @@ export function DevicesPanel() {
     }
   }
 
+  const origin = resolveServerOrigin();
+  const cmdPair = pairing ? buildVerifiedPairingCommands(pairing, origin) : null;
+
   return (
     <div className="ia-settings-panel-stack cp-device-panel" data-testid="devices-panel">
       <section className="ia-settings-card" data-section="devices">
@@ -131,12 +126,12 @@ export function DevicesPanel() {
           </span>
           <div className="ia-settings-card-title">
             <div className="ia-settings-card-title-row">
-              <h2>{label("连接本地 CLI 设备", "Pair Local CLI Device")}</h2>
+              <h2>{label("连接本地常驻台式机 (Edge-WSS 守护进程)", "Pair Local Edge Desktop (Outbound WSS)")}</h2>
             </div>
             <p>
               {label(
-                "代码只在本机 CLI 与隔离沙箱运行，源码与私钥不离开设备；云端通过 9 类设备任务信箱下发分析与验证。",
-                "Code and sandboxes run strictly on your local CLI machine; the cloud dispatches typed DeviceTasks via outbound long-poll.",
+                "免 Docker · 源码与 .env 私钥 0 字节上云；本机通过出站 WebSocket (/api/v1/devices/ws) 提供 <=300ms 源码实证与 Tier-C 插件网关。",
+                "Zero Docker · 0 bytes source/secrets uploaded; connects via outbound WebSocket (/api/v1/devices/ws) for <=300ms code proof and Tier-C local plugins.",
               )}
             </p>
           </div>
@@ -161,8 +156,8 @@ export function DevicesPanel() {
             </label>
             <p>
               {label(
-                "开启后设备获得 byok:read 权限并直连模型厂商，分析源码不经云端中转；吊销设备后立即失效。",
-                "Grants byok:read scope so your device calls model providers directly without routing code through the cloud; cleared on revoke.",
+                "开启后设备获得 byok:read 权限并直连 OpenAI 兼容模型网关，分析源码不经云端中转；吊销设备后立即失效。",
+                "Grants byok:read scope so your device calls your OpenAI-compatible gateway directly without routing code through the cloud.",
               )}
             </p>
           </div>
@@ -175,24 +170,21 @@ export function DevicesPanel() {
           />
         </div>
 
-        {pairing && (
+        {pairing && cmdPair && (
           <div className="cp-device-code-box" data-testid="devices-pairing-box">
             <div className="cp-device-code-header">
               <span className="cp-device-code-label">
-                {label("6 位配对码（10 分钟内有效）", "6-digit pairing code (valid 10m)")}
+                {label("6 位配对码（10 分钟内有效 · 自动匹配 OS 终端语法）", "6-digit pairing code (valid 10m · OS-verified syntax)")}
               </span>
               <strong className="cp-device-code-value cp-tabular" data-testid="devices-pairing-code">
                 {pairing.pairing_code}
               </strong>
             </div>
-            <pre className="cp-device-cli-cmd">
-              <code>{`pip install interviewbuddy-cli && ${pairing.cli_command}`}</code>
-            </pre>
-            <div className="ia-settings-actions">
-              <TactileButton variant="secondary" onClick={() => void handleCopyCli()}>
-                {copied ? label("已复制 CLI 命令", "Copied command") : label("复制 CLI 命令", "Copy CLI command")}
-              </TactileButton>
-            </div>
+            <OsCommandTerminal
+              testIdPrefix="devices-os-cmd"
+              powershell={cmdPair.powershell}
+              posix={cmdPair.posix}
+            />
           </div>
         )}
       </section>
@@ -208,8 +200,8 @@ export function DevicesPanel() {
             </div>
             <p>
               {label(
-                "在线状态以最近 60 秒心跳为准；吊销后设备令牌与 BYOK 同步权限立即失效。",
-                "Online status reflects heartbeats within 60s; revoking immediately invalidates tokens and BYOK sync.",
+                "在线状态反映出站 WebSocket 心跳与实时 RTT；离线时自动降级读取最近同步的项目厚证据包。",
+                "Online status reflects live WebSocket RTT; offline sessions fall back seamlessly to thick ProjectCard evidence.",
               )}
             </p>
           </div>
@@ -247,9 +239,17 @@ export function DevicesPanel() {
                         {revoked
                           ? label("已吊销", "Revoked")
                           : dev.online
-                            ? label("在线", "Online")
-                            : label("离线", "Offline")}
+                            ? label(
+                                `在线${dev.rtt_ms != null ? ` · ${dev.rtt_ms}ms` : ""}`,
+                                `Online${dev.rtt_ms != null ? ` · ${dev.rtt_ms}ms` : ""}`,
+                              )
+                            : label("离线 · 厚证据包", "Offline · Thick Card")}
                       </span>
+                      {dev.policy_mode && !revoked && (
+                        <span className="cp-device-cap-pill">
+                          {humanizeInternalEnum(dev.policy_mode, english)}
+                        </span>
+                      )}
                       {dev.queued_tasks_count > 0 && !revoked && (
                         <span className="cp-device-queued cp-tabular">
                           {label(`${dev.queued_tasks_count} 个排队任务`, `${dev.queued_tasks_count} queued`)}
@@ -259,9 +259,14 @@ export function DevicesPanel() {
                     <div className="cp-device-caps">
                       {(dev.capabilities ?? []).map((cap) => (
                         <span key={cap} className="cp-device-cap-pill">
-                          {cap}
+                          {humanizeInternalEnum(cap, english)}
                         </span>
                       ))}
+                      {typeof dev.plugins_count === "number" && dev.plugins_count > 0 && (
+                        <span className="cp-device-cap-pill">
+                          {label(`${dev.plugins_count} 个 Tier-C 本地插件`, `${dev.plugins_count} Tier-C plugins`)}
+                        </span>
+                      )}
                       {dev.repos?.length > 0 && (
                         <span className="cp-device-cap-pill">
                           {label(`${dev.repos.length} 个仓库`, `${dev.repos.length} repos`)}
@@ -334,8 +339,8 @@ export function DevicesPanel() {
               return (
                 <li key={task.id} className="cp-device-task-row">
                   <div className="cp-device-task-meta">
-                    <span className="cp-device-task-kind cp-tabular">{task.kind}</span>
-                    <span className="cp-device-task-status">{task.status}</span>
+                    <span className="cp-device-task-kind cp-tabular">{humanizeInternalEnum(task.kind, english)}</span>
+                    <span className="cp-device-task-status">{humanizeInternalEnum(task.status, english)}</span>
                   </div>
                   {active && (
                     <TactileButton

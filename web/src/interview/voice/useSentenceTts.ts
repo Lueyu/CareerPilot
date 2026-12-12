@@ -1,5 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, synthesizeSpeechAudio } from "../../api/client";
+import { ApiError, fetchAudioCapabilities, getWorkspace, synthesizeSpeechAudio } from "../../api/client";
+
+let lastProbedFetch: unknown = null;
+const serverTtsCapCache = new Map<string, Promise<boolean>>();
+
+function probeServerTtsAvailable(): Promise<boolean> {
+  const ws = getWorkspace();
+  if (ws === "demo") return Promise.resolve(false);
+  if (lastProbedFetch !== globalThis.fetch) {
+    serverTtsCapCache.clear();
+    lastProbedFetch = globalThis.fetch;
+  }
+  const existing = serverTtsCapCache.get(ws);
+  if (existing) return existing;
+  const probe = fetchAudioCapabilities()
+    .then((cap) => {
+      if (cap && typeof cap.tts_configured === "boolean") {
+        return cap.tts_configured;
+      }
+      return true;
+    })
+    .catch(() => false);
+  serverTtsCapCache.set(ws, probe);
+  return probe;
+}
 
 export const DEFAULT_TTS_TIMEOUT_MS = 3000;
 export const DEFAULT_TTS_PREFETCH_AHEAD = 2;
@@ -145,6 +169,7 @@ export class SentenceTtsController {
   private voice?: string;
   private readonly timeoutMs: number;
   private readonly prefetchAhead: number;
+  private readonly usesDefaultServerTts: boolean;
   private readonly synthesize: SynthesizeFn;
   private readonly onStateChange?: (state: SentenceTtsState) => void;
 
@@ -164,6 +189,7 @@ export class SentenceTtsController {
     this.voice = options.voice;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TTS_TIMEOUT_MS;
     this.prefetchAhead = Math.max(1, options.prefetchAhead ?? DEFAULT_TTS_PREFETCH_AHEAD);
+    this.usesDefaultServerTts = !options.synthesize;
     this.synthesize =
       options.synthesize ??
       ((text, { speed, signal }) =>
@@ -327,9 +353,38 @@ export class SentenceTtsController {
     }
   }
 
+  private degradeAllPendingToBrowser(reason: string, myEpoch: number): void {
+    for (let i = 0; i < this.queue.length; i += 1) {
+      const q = this.queue[i];
+      if (q.status === "queued" || q.status === "fetching") {
+        if (q.timer) {
+          clearTimeout(q.timer);
+          q.timer = undefined;
+        }
+        if (q.controller) {
+          try {
+            q.controller.abort();
+          } catch {
+            /* ignore */
+          }
+          q.controller = undefined;
+        }
+        q.status = "fallback";
+      }
+    }
+    this.updateState({ degradedToBrowser: true, degradeReason: reason });
+    if (myEpoch === this.epoch && !this.isPlaying) {
+      void this.playCurrentItem(myEpoch);
+    }
+  }
+
   private startSynthesis(index: number, item: QueueItem, myEpoch: number): void {
     if (this.state.degradedToBrowser) {
       item.status = "fallback";
+      return;
+    }
+    if (this.usesDefaultServerTts && getWorkspace() === "demo") {
+      this.degradeAllPendingToBrowser("DEMO_BROWSER_TTS", myEpoch);
       return;
     }
     item.status = "fetching";
@@ -341,7 +396,29 @@ export class SentenceTtsController {
       ctrl.abort();
     }, this.timeoutMs);
 
-    void this.synthesize(item.text, { speed: this.speed, signal: ctrl.signal })
+    const runSynthesis = async () => {
+      if (this.usesDefaultServerTts) {
+        const available = await probeServerTtsAvailable();
+        if (!available) {
+          throw new ApiError(503, "TTS_UNAVAILABLE", {
+            code: "TTS_UNAVAILABLE",
+            category: "service",
+            title: "TTS_UNAVAILABLE",
+            message: "Browser speech fallback active",
+            hint: "",
+            action: null,
+            retryable: false,
+            retry_after: null,
+            status: 503,
+            details: {},
+            request_id: null,
+          });
+        }
+      }
+      return await this.synthesize(item.text, { speed: this.speed, signal: ctrl.signal });
+    };
+
+    void runSynthesis()
       .then((blob) => {
         if (item.timer) {
           clearTimeout(item.timer);
@@ -367,11 +444,7 @@ export class SentenceTtsController {
           : err instanceof ApiError
             ? err.code
             : "TTS_SYNTHESIS_FAILED";
-        item.status = "fallback";
-        this.updateState({ degradedToBrowser: true, degradeReason: code });
-        if (index === this.playIndex && !this.isPlaying) {
-          void this.playCurrentItem(myEpoch);
-        }
+        this.degradeAllPendingToBrowser(code, myEpoch);
       });
   }
 

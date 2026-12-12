@@ -27,6 +27,13 @@ from app.ai.llm.adapter.types import (
 from app.ai.llm.billing import BillingScope, BudgetPolicyError, reserve, settle
 from app.ai.llm.endpoint_config import resolve_llm_config
 from app.ai.llm.prompts import resolve_call_fingerprint
+from app.ai.llm.workspace_resolver import (
+    ResolvedWorkspaceLLM,
+    WorkspaceBoundAdapter,
+    build_generation_provenance,
+    extract_usage_total_tokens,
+    resolve_workspace_llm_adapter,
+)
 from app.config import get_settings
 from app.platform.security.outbound import ModelOutboundPolicy, model_client
 
@@ -40,12 +47,16 @@ __all__ = [
     "LLM_SHARING_SETTING_KEY",
     "MessageRole",
     "ModelOutboundPolicy",
+    "ResolvedWorkspaceLLM",
     "ToolCallItem",
+    "WorkspaceBoundAdapter",
     "_CACHE",
     "_DEFAULT_ADAPTER_EFFECTIVE",
     "_normalize_tool_call",
     "_parse_response_tool_calls",
     "adapter",
+    "build_generation_provenance",
+    "extract_usage_total_tokens",
     "get_llm_config",
     "get_llm_sharing_config",
     "get_settings",
@@ -58,6 +69,7 @@ __all__ = [
     "reserve",
     "resolve_call_fingerprint",
     "resolve_llm_config",
+    "resolve_workspace_llm_adapter",
     "set_llm_config_cache",
     "settle",
     "workspace_llm_setting_key",

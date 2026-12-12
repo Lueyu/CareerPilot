@@ -1,13 +1,346 @@
-"""Local `interviewbuddy grill` ProjectCard v1 builder and explicit-confirm cloud uploader."""
+"""Docker-free `interviewbuddy research` (with `grill` alias), heterogeneous doc streaming & ProjectCard push."""
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
+import re
+import shutil
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from codekit import build_deep_card, build_fast_card, validate_project_card_v1
 import httpx
+from codekit import build_deep_card, build_fast_card, validate_project_card_v1
+from codekit.git_fetch import hardened_git_clone
+from codekit.local_library import extract_heterogeneous_document
+
+from interviewbuddy_cli.byok_sync import NoModelKeyError, resolve_model_execution_plan
+from interviewbuddy_cli.host_policy import evaluate_host_policy
+from interviewbuddy_cli.keychain import KeychainStore
+from interviewbuddy_cli.privacy_guard import (
+    PrivacyBlocklistError,
+    check_privacy_blocklist,
+    scrub_outbound_payload,
+)
+from interviewbuddy_cli.state_db import ensure_ib_layout
+
+
+def _verify_repo_evidence_refs(repo_root: Path, card: dict[str, Any], attached_names: set[str]) -> dict[str, int]:
+    """Verify every `path:line` citation in `decisions` & `weak_points` points to an existing line on disk."""
+    verified = 0
+    dropped = 0
+
+    def _filter_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        nonlocal verified, dropped
+        kept: list[dict[str, Any]] = []
+        for ref in refs:
+            rel = str(ref.get("path") or "").strip()
+            if not rel:
+                dropped += 1
+                continue
+            if rel in attached_names:
+                verified += 1
+                kept.append(ref)
+                continue
+            full = (repo_root / rel).resolve(strict=False)
+            if not full.is_file() or (repo_root != full and repo_root not in full.parents):
+                dropped += 1
+                continue
+            try:
+                total_lines = max(1, len(full.read_text(encoding="utf-8", errors="ignore").splitlines()))
+            except OSError:
+                dropped += 1
+                continue
+            ls = int(ref.get("line_start") or 1)
+            le = int(ref.get("line_end") or ls)
+            if ls < 1 or ls > total_lines:
+                dropped += 1
+                continue
+            ref["line_end"] = min(max(ls, le), total_lines)
+            verified += 1
+            kept.append(ref)
+        return kept
+
+    for dec in card.get("decisions") or []:
+        if isinstance(dec, dict) and isinstance(dec.get("citations"), list):
+            dec["citations"] = _filter_refs(dec["citations"])
+    for wp in card.get("weak_points") or []:
+        if isinstance(wp, dict) and isinstance(wp.get("evidence"), list):
+            wp["evidence"] = _filter_refs(wp["evidence"])
+    return {"verified_refs": verified, "dropped_hallucinated_refs": dropped}
+
+
+def _synthesize_deep_report_via_byok(
+    *,
+    ib_home: Path,
+    repo_root: Path,
+    fast_card: dict[str, Any],
+    attachments: list[dict[str, Any]],
+    http_client: httpx.Client | None = None,
+) -> tuple[dict[str, Any] | None, str, int]:
+    """Run real OpenAI-compatible BYOK synthesis (`max_tokens >= 2048`), or explicitly return `degraded_no_llm`."""
+    kc = KeychainStore(fallback_path=ib_home / ".credentials")
+    try:
+        plan = resolve_model_execution_plan(ib_home, kc)
+    except NoModelKeyError:
+        return None, "degraded_no_llm", 0
+
+    if not plan.direct_vendor_call or not plan.api_key or not plan.base_url:
+        return None, "degraded_no_llm", 0
+
+    sample_files: list[dict[str, Any]] = []
+    for mod in (fast_card.get("modules") or [])[:6]:
+        for rel in (mod.get("paths") or [])[:3]:
+            fp = repo_root / rel
+            if fp.is_file():
+                lines = fp.read_text(encoding="utf-8", errors="ignore").splitlines()[:80]
+                sample_files.append(
+                    {
+                        "path": rel,
+                        "total_lines": len(lines),
+                        "numbered_head": "\n".join(f"{i}: {ln}" for i, ln in enumerate(lines[:40], start=1)),
+                    }
+                )
+            if len(sample_files) >= 8:
+                break
+
+    att_digest = [
+        {"name": a["name"], "format": a["format"], "preview": a["text"][:1500]}
+        for a in attachments[:5]
+    ]
+    prompt_payload = scrub_outbound_payload(
+        {
+            "repo": fast_card.get("repo"),
+            "files": sample_files,
+            "attachments": att_digest,
+        }
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an AI systems architect auditing a real codebase for technical interviews. "
+                "Return strict JSON ONLY with keys: "
+                '{"summary": "...", "decisions": [{"title": "...", "rationale": "...", "tradeoff": "...", '
+                '"citations": [{"path": "existing/file.py", "line_start": 1, "line_end": 10}]}], '
+                '"issues": [{"title": "...", "detail": "...", "status": "observed", "followups": ["..."], '
+                '"evidence": [{"path": "existing/file.py", "line_start": 1, "line_end": 10}]}]}. '
+                "Cite ONLY real paths and line numbers present in the input."
+            ),
+        },
+        {"role": "user", "content": json.dumps(prompt_payload, ensure_ascii=False)},
+    ]
+
+    url = plan.base_url.rstrip("/") + "/chat/completions"
+    own_client = http_client is None
+    if http_client is not None:
+        client = http_client
+    else:
+        import urllib.parse
+        import urllib.request
+
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        raw_no = urllib.request.getproxies().get("no", "")
+        no_suffixes = tuple(
+            s.strip().lstrip("*.").lower()
+            for s in raw_no.replace(";", ",").split(",")
+            if s.strip()
+        ) + ("127.0.0.1", "localhost", "volceapi.com", "aliyuncs.com", "deepseek.com")
+        bypass_proxy = any(host == suf or host.endswith(f".{suf}") for suf in no_suffixes if suf)
+        client = httpx.Client(timeout=60.0, trust_env=not bypass_proxy)
+    try:
+        req_body: dict[str, Any] = {
+            "model": plan.model,
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 8192,
+        }
+        if "deepseek" in (plan.model or "").lower() or "volceapi.com" in url.lower():
+            req_body["thinking"] = {"type": "disabled"}
+        resp = client.post(
+            url,
+            headers={"Authorization": f"Bearer {plan.api_key}", "Content-Type": "application/json"},
+            json=req_body,
+        )
+        if resp.status_code == 400 and "thinking" in req_body:
+            req_body.pop("thinking", None)
+            resp = client.post(
+                url,
+                headers={"Authorization": f"Bearer {plan.api_key}", "Content-Type": "application/json"},
+                json=req_body,
+            )
+        resp.raise_for_status()
+        body = resp.json()
+        usage = body.get("usage") or {}
+        tokens = int(usage.get("total_tokens") or 0)
+        msg = ((body.get("choices") or [{}])[0].get("message") or {})
+        raw_content = str(msg.get("content") or "").strip()
+        raw_content = re.sub(r"^\s*<think>.*?</think>\s*", "", raw_content, flags=re.DOTALL | re.IGNORECASE).strip()
+        fenced = re.search(r"```(?:json)?\s*\n?(\{.*?\})\n?```", raw_content, flags=re.DOTALL | re.IGNORECASE)
+        candidates = ([fenced.group(1).strip()] if fenced else []) + [raw_content]
+        decoder = json.JSONDecoder()
+        for cand in candidates:
+            pos = 0
+            while True:
+                brace_idx = cand.find("{", pos)
+                if brace_idx < 0:
+                    break
+                try:
+                    parsed, _end = decoder.raw_decode(cand, brace_idx)
+                    if isinstance(parsed, dict) and ("summary" in parsed or "decisions" in parsed):
+                        return parsed, "llm", max(tokens, 1)
+                except ValueError:
+                    pass
+                pos = brace_idx + 1
+    except Exception:
+        return None, "degraded_no_llm", 0
+    finally:
+        if own_client:
+            client.close()
+    return None, "degraded_no_llm", 0
+
+
+def run_research(
+    target_path_or_url: Path | str,
+    *,
+    ib_home: Path | str | None = None,
+    attach_files: Sequence[Path | str] = (),
+    deep: bool = False,
+    allow_excerpts: bool = False,
+    export_card_path: Path | str | None = None,
+    index_db_path: Path | str | None = None,
+    home_dir: Path | None = None,
+    llm_http_client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Execute Docker-free host-native repository + heterogeneous document research."""
+    started = time.perf_counter()
+    resolved_ib = ensure_ib_layout(ib_home)
+    run_id = f"res_{uuid4().hex[:12]}"
+    scratch_dir = resolved_ib / "scratch" / run_id
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_target = str(target_path_or_url).strip()
+    is_url = raw_target.startswith(("https://", "http://", "ssh://", "git@"))
+    cloned_temp: Path | None = None
+
+    try:
+        if is_url:
+            host_dec = evaluate_host_policy(raw_target)
+            if not host_dec.allowed:
+                raise PermissionError(f"{host_dec.reason_code}: {host_dec.message}")
+            cloned_temp = scratch_dir / "cloned_repo"
+            hardened_git_clone(raw_target, cloned_temp)
+            root = cloned_temp
+        else:
+            chk = check_privacy_blocklist(raw_target, home_dir=home_dir)
+            if not chk.allowed:
+                raise PrivacyBlocklistError(chk.reason, rule=chk.matched_rule or "privacy_blocklist")
+            root = Path(raw_target).expanduser().resolve()
+            chk_resolved = check_privacy_blocklist(root, home_dir=home_dir)
+            if not chk_resolved.allowed:
+                raise PrivacyBlocklistError(chk_resolved.reason, rule=chk_resolved.matched_rule or "privacy_blocklist")
+            if not root.is_dir():
+                raise ValueError(f"Repository directory does not exist: {target_path_or_url}")
+
+        extracted_attachments: list[dict[str, Any]] = []
+        for att in attach_files:
+            att_chk = check_privacy_blocklist(att, home_dir=home_dir)
+            if not att_chk.allowed:
+                raise PrivacyBlocklistError(att_chk.reason, rule=att_chk.matched_rule or "privacy_blocklist")
+            att_path = Path(att).expanduser().resolve()
+            att_chk2 = check_privacy_blocklist(att_path, home_dir=home_dir)
+            if not att_chk2.allowed:
+                raise PrivacyBlocklistError(att_chk2.reason, rule=att_chk2.matched_rule or "privacy_blocklist")
+            if not att_path.is_file():
+                raise ValueError(f"Attached file does not exist: {att}")
+            doc_info = extract_heterogeneous_document(att_path, scratch_dir=scratch_dir)
+            doc_info["text"] = scrub_outbound_payload(doc_info["text"])
+            extracted_attachments.append(doc_info)
+
+        idx_path = (
+            Path(index_db_path)
+            if index_db_path is not None
+            else (resolved_ib / "index" / f"{root.name}.sqlite")
+        )
+        fast_card = build_fast_card(root, allow_excerpts=allow_excerpts, index_db_path=idx_path)
+
+        generation_mode = "deterministic_fast"
+        tokens_used = 0
+        if deep:
+            rep, generation_mode, tokens_used = _synthesize_deep_report_via_byok(
+                ib_home=resolved_ib,
+                repo_root=root,
+                fast_card=fast_card,
+                attachments=extracted_attachments,
+                http_client=llm_http_client,
+            )
+            card = build_deep_card(
+                root,
+                autopilot_report=rep,
+                allow_excerpts=allow_excerpts,
+                index_db_path=idx_path,
+            )
+        else:
+            card = fast_card
+
+        attached_names = {a["name"] for a in extracted_attachments}
+        if extracted_attachments:
+            att_purpose = "; ".join(
+                f"{a['name']} ({a['format']}, {a['line_count']}L): {a['text'][:180].replace(chr(10), ' ')}"
+                for a in extracted_attachments[:6]
+            )
+            card["modules"] = list(card.get("modules") or []) + [
+                {
+                    "key": "m_attached_docs",
+                    "name": "attached_documents",
+                    "purpose": scrub_outbound_payload(att_purpose)[:1800] or "Attached technical specifications",
+                    "paths": [a["name"] for a in extracted_attachments[:20]],
+                    "dependencies": [],
+                }
+            ]
+            for a in extracted_attachments[:5]:
+                snippet_head = (a["text"].splitlines() or [a["name"]])[0][:240]
+                card["weak_points"] = list(card.get("weak_points") or []) + [
+                    {
+                        "claim": scrub_outbound_payload(f"[{a['name']}] {snippet_head}"),
+                        "kind": "DOC_CLAIM",
+                        "followups": [f"结合附件 {a['name']} 与代码实现，验证该设计声明在极端边界下是否成立？"],
+                        "evidence": [{"path": a["name"], "line_start": 1, "line_end": max(1, min(a["line_count"], 10))}],
+                        "provenance": "repository_observation",
+                    }
+                ]
+
+        grounding = _verify_repo_evidence_refs(root, card, attached_names)
+        card = scrub_outbound_payload(card)
+        card["redaction_report"]["byte_size"] = 1
+        card["redaction_report"]["byte_size"] = len(json.dumps(card, ensure_ascii=False).encode("utf-8"))
+        validate_project_card_v1(card)
+
+        exported_path: Path | None = None
+        if export_card_path is not None:
+            target = Path(export_card_path).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+            exported_path = target
+
+        elapsed_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
+        return {
+            "card": card,
+            "exported_path": str(exported_path) if exported_path else None,
+            "preview": build_redaction_preview(card),
+            "attachments": [
+                {"name": a["name"], "format": a["format"], "size_bytes": a["size_bytes"], "line_count": a["line_count"], "preview": a["text"][:300]}
+                for a in extracted_attachments
+            ],
+            "grounding": grounding,
+            "generation_mode": generation_mode,
+            "tokens_used": tokens_used,
+            "scratch_dir": str(scratch_dir),
+            "elapsed_ms": elapsed_ms,
+        }
+    finally:
+        shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
 def run_grill(
@@ -18,30 +351,13 @@ def run_grill(
     export_card_path: Path | str | None = None,
     index_db_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    root = Path(repo_path).expanduser().resolve()
-    if not root.is_dir():
-        raise ValueError(f"Repository directory does not exist: {repo_path}")
-
-    builder = build_deep_card if deep else build_fast_card
-    card = builder(
-        root,
+    return run_research(
+        repo_path,
+        deep=deep,
         allow_excerpts=allow_excerpts,
+        export_card_path=export_card_path,
         index_db_path=index_db_path,
     )
-    validate_project_card_v1(card)
-
-    exported_path: Path | None = None
-    if export_card_path is not None:
-        target = Path(export_card_path).expanduser().resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
-        exported_path = target
-
-    return {
-        "card": card,
-        "exported_path": str(exported_path) if exported_path else None,
-        "preview": build_redaction_preview(card),
-    }
 
 
 def build_redaction_preview(card: dict[str, Any]) -> dict[str, Any]:
@@ -71,8 +387,11 @@ def push_project_card(
     confirm_fn: Callable[[dict[str, Any]], bool],
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
-    validate_project_card_v1(card)
-    preview = build_redaction_preview(card)
+    scrubbed_card = scrub_outbound_payload(card)
+    scrubbed_card["redaction_report"]["byte_size"] = 1
+    scrubbed_card["redaction_report"]["byte_size"] = len(json.dumps(scrubbed_card, ensure_ascii=False).encode("utf-8"))
+    validate_project_card_v1(scrubbed_card)
+    preview = build_redaction_preview(scrubbed_card)
     if not confirm_fn(preview):
         return {"pushed": False, "reason": "cancelled_by_user", "preview": preview}
 
@@ -82,7 +401,7 @@ def push_project_card(
         resp = http.post(
             "/api/v1/project-cards/import",
             headers={"Authorization": f"Bearer {device_token}"},
-            json=card,
+            json=scrubbed_card,
         )
         resp.raise_for_status()
         return {"pushed": True, "preview": preview, "response": resp.json()}
@@ -91,4 +410,4 @@ def push_project_card(
             http.close()
 
 
-__all__ = ["build_redaction_preview", "push_project_card", "run_grill"]
+__all__ = ["build_redaction_preview", "push_project_card", "run_grill", "run_research"]

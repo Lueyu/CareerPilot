@@ -20,18 +20,20 @@ import { BrandEmblem } from "./kit/BrandEmblem";
 import { Icon } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
 import GettingStartedChecklist from "./onboarding/GettingStartedChecklist";
-import { DeviceStatusBar } from "./layout/DeviceStatusBar";
+import { EdgeStatusCapsule } from "./layout/EdgeStatusCapsule";
 import { useOnboarding } from "./onboarding/OnboardingContext";
 import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
 import { TaskCenterDrawer } from "./tasks/TaskCenterDrawer";
 import { MobileBottomSheet } from "./mobile/MobileBottomSheet";
 import { useIsMobile, useMobileKeyboardOpen } from "./mobile/useMobileViewport";
+import { MoonIcon, SunIcon } from "../public/EditorialArtwork";
 
 const destinations = [
-  { to: "/chat", icon: "chat", zh: "聊天工作台", en: "Chat workspace" },
-  { to: "/library", icon: "folder", zh: "资料库", en: "Library" },
-  { to: "/competency", icon: "target", zh: "能力对标", en: "Competency" },
-  { to: "/settings", icon: "settings", zh: "设置", en: "Settings" },
+  { to: "/chat", icon: "chat", zh: "费曼伴学台", mobileZh: "对话", en: "Feynman Companion", mobileEn: "Chat" },
+  { to: "/exam", icon: "target", zh: "严肃考核场", mobileZh: "考核", en: "Assessment Arena", mobileEn: "Exam" },
+  { to: "/twin", icon: "user", zh: "数字分身 & JD", mobileZh: "分身", en: "Digital Twin & JD", mobileEn: "Twin" },
+  { to: "/library", icon: "folder", zh: "题库 · 笔记 · 播客", mobileZh: "资料库", en: "Bank · Notes · Podcast", mobileEn: "Library" },
+  { to: "/plugins", icon: "settings", zh: "插件与本地边缘", mobileZh: "插件", en: "Plugins & Edge", mobileEn: "Plugins" },
 ] as const;
 
 const FOCUSABLE_SELECTOR =
@@ -55,6 +57,38 @@ function readRailCollapsed(storageKey: string): boolean {
 }
 
 function matchDestinationIndex(pathname: string): number {
+  if (
+    pathname === "/exam" ||
+    pathname.startsWith("/exam/") ||
+    pathname === "/chat/exam" ||
+    pathname.startsWith("/chat/exam/") ||
+    pathname === "/competency" ||
+    pathname.startsWith("/competency/")
+  ) {
+    return 1;
+  }
+  if (
+    pathname === "/twin" ||
+    pathname.startsWith("/twin/") ||
+    pathname === "/settings/twin" ||
+    pathname.startsWith("/settings/twin/")
+  ) {
+    return 2;
+  }
+  if (pathname === "/library" || pathname.startsWith("/library/")) {
+    return 3;
+  }
+  if (
+    pathname === "/plugins" ||
+    pathname.startsWith("/plugins/") ||
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/")
+  ) {
+    return 4;
+  }
+  if (pathname === "/chat" || pathname.startsWith("/chat/")) {
+    return 0;
+  }
   return destinations.findIndex((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
 }
 
@@ -146,6 +180,7 @@ function SlidingSidebarNav({
       />
       {destinations.map((item, idx) => {
         const fullLabel = label(item.zh, item.en);
+        const isMatched = idx === activeIndex;
         return (
           <NavLink
             key={item.to}
@@ -153,6 +188,8 @@ function SlidingSidebarNav({
               linkRefs.current[idx] = node;
             }}
             to={item.to}
+            className={({ isActive }) => (isActive || isMatched ? "active" : undefined)}
+            data-testid={`hub-nav-${item.to.slice(1)}`}
             title={fullLabel}
             aria-label={fullLabel}
             onMouseEnter={(e) => handleItemHover(idx, e.currentTarget)}
@@ -273,11 +310,17 @@ function InterviewShellInner() {
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
 
-  const page = destinations.find(
-    (item) => location.pathname === item.to || location.pathname.startsWith(item.to + "/"),
-  );
-  const currentTitle = page ? label(page.zh, page.en) : label("聊天工作台", "Chat workspace");
-  const isChat = page?.to === "/chat";
+  const matchedHubIdx = matchDestinationIndex(location.pathname);
+  const page = matchedHubIdx >= 0 ? destinations[matchedHubIdx] : undefined;
+  const currentTitle =
+    location.pathname === "/settings" || location.pathname === "/settings/account"
+      ? label("插件与系统设置", "Plugins & Settings")
+      : location.pathname === "/competency"
+        ? label("严肃考核场 · 能力雷达", "Assessment · Competency Radar")
+        : page
+          ? label(page.zh, page.en)
+          : label("费曼伴学台", "Feynman Companion");
+  const isChat = matchedHubIdx === 0;
   const displayName =
     account?.display_name ||
     account?.username ||
@@ -617,13 +660,16 @@ function InterviewShellInner() {
         data-tour-id={options?.tourId}
         aria-label={label("工作区导航", "Workspace navigation")}
       >
-        {destinations.map((item) => {
+        {destinations.map((item, idx) => {
           const fullLabel = label(item.zh, item.en);
-          const text = item.to === "/chat" ? label("对话", "Chat") : fullLabel;
+          const text = label(item.mobileZh, item.mobileEn);
+          const isMatched = idx === matchedHubIdx;
           return (
             <NavLink
               key={item.to}
               to={item.to}
+              className={({ isActive }) => (isActive || isMatched ? "active" : undefined)}
+              data-testid={`mobile-hub-nav-${item.to.slice(1)}`}
               title={fullLabel}
               aria-label={text}
               onClick={options?.onNavigate}
@@ -691,6 +737,29 @@ function InterviewShellInner() {
         )}
 
         {!railCollapsed && <GettingStartedChecklist />}
+
+        {!railCollapsed && (
+          <div className="ib-v5-rail-pack-card" data-testid="rail-active-pack-card">
+            <span className="ib-v5-rail-pack-kicker">ACTIVE PACK · TIER B</span>
+            <strong className="ib-v5-rail-pack-title">
+              {label("ai-engineering 官方旗舰包", "ai-engineering Flagship Pack")}
+            </strong>
+            <span className="ib-v5-rail-pack-sub">
+              {label(
+                "夜间记忆整理：静默自动整理记忆（仅重大事实/风格变更时提醒）",
+                "Nightly Dreaming: Silent memory consolidation active",
+              )}
+            </span>
+            <div className="ib-v5-rail-links">
+              <Link to="/docs" className="ib-v5-rail-link" data-testid="rail-docs-link">
+                {label("架构文档 /docs", "Docs /docs")}
+              </Link>
+              <Link to="/welcome" className="ib-v5-rail-link" data-testid="rail-welcome-link">
+                {label("产品首页", "Product Home")}
+              </Link>
+            </div>
+          </div>
+        )}
 
         <div className="ia-account">
           {isOwner && (
@@ -793,11 +862,17 @@ function InterviewShellInner() {
                   data-testid="shell-pack-menu"
                   aria-label={label("可用行业能力包", "Available domain packs")}
                 >
-                  {packCatalog.packs.map((pack) => {
+                  {packCatalog.packs
+                    .filter(
+                      (pack) =>
+                        (pack as { promoted?: boolean }).promoted !== false ||
+                        pack.id === activePack.id,
+                    )
+                    .map((pack) => {
                     const selected = pack.id === activePack.id;
                     const capTag = pack.ui_capabilities.case_exhibit
                       ? label("Case · PPTX脱敏", "Case · NDA Redaction")
-                      : label("代码沙箱 · 仓库深扫", "Code IDE · Repo Scan");
+                      : label("代码实证 · Edge-WSS", "Code Proof · Edge-WSS");
                     return (
                       <button
                         key={pack.id}
@@ -827,6 +902,34 @@ function InterviewShellInner() {
             </div>
           </div>
           <div className="ia-top-tools">
+            <EdgeStatusCapsule isDemo={isDemoWorkspace || workspace === "demo"} />
+            <div
+              className="ib-v5-theme-pill"
+              role="group"
+              data-testid="workspace-theme-pill"
+              aria-label={label("宣纸与松烟主题切换", "Xuan-Paper Day & Pine-Soot Night switch")}
+            >
+              <button
+                type="button"
+                className={`ib-v5-theme-seg${!dark ? " is-active" : ""}`}
+                data-testid="workspace-theme-day"
+                aria-pressed={!dark}
+                onClick={() => setPreference("light")}
+              >
+                <SunIcon size={12} />
+                <span>{label("宣纸", "Paper")}</span>
+              </button>
+              <button
+                type="button"
+                className={`ib-v5-theme-seg${dark ? " is-active" : ""}`}
+                data-testid="workspace-theme-night"
+                aria-pressed={dark}
+                onClick={() => setPreference("dark")}
+              >
+                <MoonIcon size={12} />
+                <span>{label("松烟", "Soot")}</span>
+              </button>
+            </div>
             {canInspectPrompt && isChat && location.pathname !== "/chat/exam" && (
               <button
                 type="button"
@@ -930,24 +1033,9 @@ function InterviewShellInner() {
               >
                 <Icon name="more" size={20} />
               </button>
-              <button
-                type="button"
-                className="ia-theme"
-                onClick={toggleTheme}
-                aria-label={label(
-                  dark ? "切换到浅色" : "切换到深色",
-                  dark ? "Switch to light" : "Switch to dark",
-                )}
-              >
-                <Icon name={dark ? "sun" : "moon"} size={16} />
-                <span className="ia-theme-label">
-                  {dark ? label("浅色", "Light") : label("深色", "Dark")}
-                </span>
-              </button>
             </div>
           </div>
         </header>
-        <DeviceStatusBar />
         <main className="ia-stage" data-page={page?.icon}>
           <Outlet />
         </main>
@@ -1174,7 +1262,9 @@ function InterviewShellInner() {
             <span className="cp-m-more-row-left">
               <Icon name={dark ? "sun" : "moon"} size={18} />
               <span>
-                {dark ? label("切换浅色主题 (Ceramic Light)", "Switch to Ceramic Light") : label("切换深色主题 (Smoked Obsidian)", "Switch to Smoked Obsidian")}
+                {dark
+                  ? label("切换宣纸日间主题 (Warm Xuan-Paper)", "Switch to Warm Xuan-Paper Day")
+                  : label("切换松烟夜间主题 (Pine-Soot Chalk)", "Switch to Pine-Soot Chalk Night")}
               </span>
             </span>
           </button>
@@ -1209,6 +1299,30 @@ function InterviewShellInner() {
               <span>{label("重播界面导览", "Replay product tour")}</span>
             </span>
           </button>
+
+          <Link
+            to="/docs"
+            className="cp-m-more-row"
+            data-testid="mobile-more-docs"
+            onClick={() => setMobileMoreOpen(false)}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="book" size={18} />
+              <span>{label("架构与 CLI 文档中心 (/docs)", "Architecture & CLI Docs (/docs)")}</span>
+            </span>
+          </Link>
+
+          <Link
+            to="/welcome"
+            className="cp-m-more-row"
+            data-testid="mobile-more-welcome"
+            onClick={() => setMobileMoreOpen(false)}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="globe" size={18} />
+              <span>{label("返回产品介绍首页 (/welcome)", "Product Landing (/welcome)")}</span>
+            </span>
+          </Link>
 
           {isOwner && (
             <Link

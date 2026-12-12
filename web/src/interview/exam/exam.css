@@ -79,14 +79,15 @@
 }
 
 .interview-app .ia-exam-primary {
-  background: var(--cp-accent-gradient);
-  border-color: var(--cp-accent-solid);
-  color: var(--cp-text-on-accent);
+  background: var(--bg-cta-primary, #1c1a17);
+  border-color: var(--bg-cta-primary, #1c1a17);
+  color: var(--text-on-primary, #fffefa);
 }
 
 .interview-app .ia-exam-primary:hover:not(:disabled) {
-  background: var(--cp-accent-gradient);
-  filter: brightness(1.05);
+  background: var(--cp-accent-hover, #2e2b26);
+  border-color: var(--cp-accent-hover, #2e2b26);
+  color: var(--text-on-primary, #fffefa);
 }
 
 .interview-app .ia-exam-text-button {
@@ -438,49 +439,28 @@
 }
 
 /* -------------------------------------------------------------------------- */
-/* Smoked Obsidian Exam Cockpit                                               */
+/* Warm Xuan-Paper Day & Pine-Soot Chalk Night Exam Cockpit                   */
 /* -------------------------------------------------------------------------- */
+
+.interview-app .cp-active-frozen-exam-card {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1.5px solid var(--text-seal, #a8382b);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  box-shadow: var(--cp-shadow-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
 
 .interview-app .cp-exam-cockpit {
   min-height: 100dvh;
-  color-scheme: dark;
-  --cp-text-primary: #f4f4f6;
-  --cp-text-secondary: #b4b4c0;
-  --cp-text-muted: #848494;
-  --cp-bg-elevated: #1a1a25;
-  --cp-bg-surface: rgba(22, 22, 31, 0.72);
-  --cp-bg-hover: rgba(255, 255, 255, 0.06);
-  --cp-bg-well: rgba(10, 10, 15, 0.62);
-  --cp-border-subtle: rgba(255, 255, 255, 0.05);
-  --cp-border-default: rgba(255, 255, 255, 0.1);
-  --cp-border-strong: rgba(255, 255, 255, 0.18);
-  --cp-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --cp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --cp-shadow-keycap: 0 1px 0 rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --cp-accent-solid: #5852d6;
-  --cp-accent-hover: #6e68ea;
-  --cp-accent-gradient: linear-gradient(180deg, #5852d6 0%, #4842c4 100%);
-  --cp-accent-text: #9e9af9;
-  --cp-accent-tint: rgba(92, 86, 220, 0.18);
-  --cp-accent-border: rgba(158, 154, 249, 0.28);
-  --cp-status-pass-fg: #6ee7b7;
-  --cp-status-pass-bg: rgba(16, 185, 129, 0.14);
-  --cp-status-pass-border: rgba(110, 231, 183, 0.25);
-  --cp-status-partial-fg: #fcd34d;
-  --cp-status-partial-bg: rgba(245, 158, 11, 0.14);
-  --cp-status-partial-border: rgba(252, 211, 77, 0.25);
-  --cp-status-gap-fg: #fca5a5;
-  --cp-status-gap-bg: rgba(239, 68, 68, 0.14);
-  --cp-status-gap-border: rgba(252, 165, 165, 0.25);
-  --ia-ink: var(--cp-text-primary);
-  --ia-muted: var(--cp-text-muted);
-  --ia-line: var(--cp-border-default);
-  --ia-surface: var(--cp-bg-elevated);
-  --ia-accent: var(--cp-accent-text);
-  background:
-    radial-gradient(64% 48% at 18% 0%, rgba(92, 86, 220, 0.16), transparent 60%),
-    radial-gradient(48% 36% at 88% 4%, rgba(20, 184, 166, 0.08), transparent 55%), #101016;
-  color: #f4f4f6;
+  background-color: var(--bg-paper, #f6f3ec);
+  color: var(--text-primary, #1c1a17);
 }
 
 .interview-app .cp-exam-topbar {
@@ -490,9 +470,8 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 12px clamp(16px, 2.5vw, 32px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(16, 16, 24, 0.78);
-  backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
 }
 
 .interview-app .cp-exam-topgroup {
@@ -505,7 +484,7 @@
 .interview-app .cp-exam-title-wrap h1 {
   font-size: 16px;
   font-weight: 600;
-  color: #f4f4f6;
+  color: var(--text-primary, #1c1a17);
 }
 
 .interview-app .cp-exam-title-meta {
@@ -522,22 +501,22 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--cp-radius-full);
-  background: rgba(92, 86, 220, 0.2);
-  border: 1px solid rgba(158, 154, 249, 0.28);
-  color: #b8b5ff;
+  background-color: var(--text-accent-bg, #e6eff2);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--text-accent, #2a5568);
   font-size: 11px;
   font-weight: 600;
 }
 
 .interview-app .cp-exam-meta-pill.is-live {
-  background: rgba(20, 184, 166, 0.16);
-  border-color: rgba(45, 212, 191, 0.3);
-  color: #5eead4;
+  background-color: var(--text-online-bg, #e6f2ec);
+  border-color: var(--cp-status-pass-border);
+  color: var(--text-online, #216e4e);
 }
 
 .interview-app .cp-exam-save-state {
   font-size: 12px;
-  color: rgba(244, 244, 246, 0.62);
+  color: var(--text-secondary, #57524a);
 }
 
 .interview-app .cp-exam-layout {
@@ -556,11 +535,10 @@
   gap: 18px;
   padding: 18px;
   border-radius: var(--cp-radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(22, 22, 31, 0.78);
-  box-shadow:
-    0 18px 40px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  box-shadow: var(--cp-shadow-sm);
 }
 
 .interview-app .cp-exam-chrono-wrap {
@@ -571,7 +549,7 @@
 .interview-app .cp-exam-group-list h3 {
   font-size: 11.5px;
   font-weight: 600;
-  color: rgba(244, 244, 246, 0.56);
+  color: var(--text-muted, #666057);
   margin-bottom: 8px;
 }
 
@@ -593,24 +571,25 @@
   border-radius: var(--cp-radius-xs);
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(244, 244, 246, 0.78);
+  color: var(--text-secondary, #57524a);
   font-size: 12.5px;
   cursor: pointer;
 }
 
 .interview-app .cp-exam-group-list li.is-active button {
-  background: rgba(92, 86, 220, 0.18);
-  border-color: rgba(158, 154, 249, 0.25);
-  color: #f4f4f6;
+  background-color: var(--text-accent-bg, #e6eff2);
+  border-color: var(--cp-accent-border);
+  color: var(--text-accent, #2a5568);
+  font-weight: 600;
 }
 
 .interview-app .cp-exam-group-stat {
   font-size: 11.5px;
-  color: rgba(244, 244, 246, 0.55);
+  color: var(--text-muted, #666057);
 }
 
 .interview-app .cp-exam-group-stat.is-done {
-  color: #4ade80;
+  color: var(--text-online, #216e4e);
 }
 
 .interview-app .cp-exam-matrix {
@@ -626,15 +605,13 @@
   justify-content: center;
   height: 36px;
   border-radius: var(--cp-radius-xs);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(30, 32, 46, 0.85);
-  color: rgba(244, 244, 246, 0.86);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 2px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: var(--cp-shadow-keycap);
   transition:
     transform 90ms var(--cp-spring),
     border-color 140ms var(--cp-ease-out);
@@ -645,9 +622,9 @@
 }
 
 .interview-app button.cp-matrix-key.is-current {
-  background: #5852d6;
-  border-color: #9e9af9;
-  color: #ffffff;
+  background-color: var(--bg-cta-primary, #1c1a17);
+  border-color: var(--bg-cta-primary, #1c1a17);
+  color: var(--text-on-primary, #fffefa);
 }
 
 .interview-app button.cp-matrix-key .cp-matrix-led {
@@ -657,17 +634,15 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
+  background-color: var(--border-strong, #c5bda9);
 }
 
 .interview-app button.cp-matrix-key.is-done .cp-matrix-led {
-  background: #4ade80;
-  box-shadow: 0 0 6px #4ade80;
+  background-color: var(--text-online, #216e4e);
 }
 
 .interview-app button.cp-matrix-key.is-flagged .cp-matrix-led {
-  background: #fbbf24;
-  box-shadow: 0 0 6px #fbbf24;
+  background-color: var(--text-seal, #a8382b);
 }
 
 .interview-app .cp-exam-hotkeys {
@@ -675,9 +650,9 @@
   flex-wrap: wrap;
   gap: 10px;
   padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--border-hairline, #ddd7c8);
   font-size: 11px;
-  color: rgba(244, 244, 246, 0.56);
+  color: var(--text-muted, #666057);
 }
 
 .interview-app .cp-exam-hotkeys > span {
@@ -696,11 +671,10 @@
 .interview-app .cp-exam-question-card {
   padding: 24px;
   border-radius: var(--cp-radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(22, 22, 31, 0.78);
-  box-shadow:
-    0 18px 40px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
+  box-shadow: var(--cp-shadow-ceramic);
 }
 
 .interview-app .cp-exam-q-head {
@@ -723,9 +697,9 @@
 .interview-app .cp-exam-q-badge {
   padding: 4px 10px;
   border-radius: var(--cp-radius-full);
-  background: rgba(92, 86, 220, 0.22);
-  border: 1px solid rgba(158, 154, 249, 0.28);
-  color: #c7c4ff;
+  background-color: var(--text-accent-bg, #e6eff2);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--text-accent, #2a5568);
   font-size: 12px;
   font-weight: 600;
 }
@@ -733,19 +707,20 @@
 .interview-app .cp-exam-q-rule,
 .interview-app .cp-exam-q-meta {
   font-size: 12px;
-  color: rgba(244, 244, 246, 0.58);
+  color: var(--text-muted, #666057);
 }
 
 .interview-app .cp-exam-picked-count {
   font-size: 12px;
   font-weight: 600;
-  color: #9e9af9;
+  color: var(--text-accent, #2a5568);
 }
 
 .interview-app .cp-exam-q-title {
+  font-family: var(--font-serif);
   font-size: clamp(18px, 1.9vw, 22px);
-  line-height: 1.5;
-  color: #f8f8fc;
+  line-height: 1.55;
+  color: var(--text-primary, #1c1a17);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -753,7 +728,7 @@
 .interview-app .cp-blank-sentence {
   font-size: 17px;
   line-height: 2.15;
-  color: #f4f4f6;
+  color: var(--text-primary, #1c1a17);
 }
 
 .interview-app .cp-blank-slot {
@@ -763,12 +738,12 @@
   margin: 0 6px;
   padding: 3px 10px;
   border-radius: var(--cp-radius-xs);
-  border: 1px solid rgba(158, 154, 249, 0.45);
-  background: rgba(10, 10, 16, 0.8);
-  color: #f4f4f6;
+  border: 1px solid var(--border-strong, #c5bda9);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
   font-family: var(--cp-font-mono);
   font-size: 14px;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--cp-shadow-well);
   transition:
     border-color 140ms var(--cp-ease-out),
     box-shadow 140ms var(--cp-ease-out);
@@ -776,25 +751,23 @@
 
 .interview-app .cp-blank-slot:focus {
   outline: none;
-  border-color: #9e9af9;
-  box-shadow:
-    0 0 0 3px rgba(92, 86, 220, 0.28),
-    inset 0 2px 4px rgba(0, 0, 0, 0.45);
+  border-color: var(--text-accent, #2a5568);
+  box-shadow: 0 0 0 3px var(--text-accent-bg, #e6eff2);
 }
 
 .interview-app .cp-blank-slot.is-filled {
-  border-color: rgba(74, 222, 128, 0.55);
-  background: rgba(20, 83, 45, 0.28);
-  color: #86efac;
+  border-color: var(--cp-status-pass-border);
+  background-color: var(--text-online-bg, #e6f2ec);
+  color: var(--text-online, #216e4e);
 }
 
 .interview-app .cp-exam-snippet {
   margin: 14px 0 0;
   padding: 14px 16px;
   border-radius: var(--cp-radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #0d0d12;
-  color: #e4e4e7;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
   font-family: var(--cp-font-mono);
   font-size: 13px;
   line-height: 1.6;
@@ -805,7 +778,7 @@
   border: 0;
   margin: 18px 0 0;
   padding: 18px 0 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid var(--border-hairline, #ddd7c8);
 }
 
 .interview-app .cp-exam-options {
@@ -821,9 +794,9 @@
   gap: 12px;
   padding: 12px 14px;
   border-radius: var(--cp-radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(15, 16, 24, 0.72);
-  color: #f4f4f6;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
   cursor: pointer;
   transition:
     background-color var(--cp-dur-fast) var(--cp-ease-out),
@@ -831,18 +804,17 @@
 }
 
 .interview-app .cp-exam-option:hover {
-  border-color: rgba(158, 154, 249, 0.35);
-  background: rgba(34, 34, 52, 0.8);
+  border-color: var(--border-strong, #c5bda9);
+  background-color: var(--bg-subtle, #eae4d7);
 }
 
 .interview-app .cp-exam-option.is-selected {
-  background: rgba(88, 82, 214, 0.22);
-  border-color: #8b87f5;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background-color: var(--text-accent-bg, #e6eff2);
+  border-color: var(--text-accent, #2a5568);
 }
 
 .interview-app .cp-exam-option:has(:focus-visible) {
-  outline: 2px solid #9e9af9;
+  outline: 2px solid var(--text-accent, #2a5568);
   outline-offset: 2px;
 }
 
@@ -858,12 +830,12 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 2px solid rgba(244, 244, 246, 0.36);
+  border: 2px solid var(--border-strong, #c5bda9);
 }
 
 .interview-app .cp-exam-option.is-selected .cp-exam-option-radio {
-  border-color: #9e9af9;
-  background: radial-gradient(circle, #9e9af9 42%, transparent 48%);
+  border-color: var(--text-accent, #2a5568);
+  background: radial-gradient(circle, var(--text-accent, #2a5568) 42%, transparent 48%);
 }
 
 .interview-app .cp-exam-option-box {
@@ -873,14 +845,14 @@
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  border: 1.5px solid rgba(244, 244, 246, 0.34);
-  background: rgba(10, 10, 15, 0.65);
-  color: #ffffff;
+  border: 1.5px solid var(--border-strong, #c5bda9);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-on-primary, #fffefa);
 }
 
 .interview-app .cp-exam-option-box.is-checked {
-  background: #5852d6;
-  border-color: #9e9af9;
+  background-color: var(--bg-cta-primary, #1c1a17);
+  border-color: var(--bg-cta-primary, #1c1a17);
 }
 
 .interview-app .cp-spot-bug-wrap {
@@ -894,9 +866,9 @@
   box-sizing: border-box;
   padding: 12px 14px;
   border-radius: var(--cp-radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #0d0d12;
-  color: #f4f4f6;
+  border: 1px solid var(--border-strong, #c5bda9);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
   font: inherit;
   line-height: 1.6;
   resize: vertical;
@@ -904,8 +876,8 @@
 
 .interview-app .cp-exam-textarea:focus {
   outline: none;
-  border-color: #8b87f5;
-  box-shadow: 0 0 0 3px rgba(92, 86, 220, 0.24);
+  border-color: var(--text-accent, #2a5568);
+  box-shadow: 0 0 0 3px var(--text-accent-bg, #e6eff2);
 }
 
 .interview-app .cp-exam-stage-foot {
@@ -2045,11 +2017,11 @@
 .interview-app .cp-exam-code-guide {
   font-size: 12px;
   line-height: 1.55;
-  color: rgba(244, 244, 246, 0.65);
+  color: var(--text-secondary, #57524a);
   padding: 10px 12px;
   border-radius: var(--cp-radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(10, 10, 15, 0.45);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-canvas, #faf8f3);
 }
 
 .interview-app .cp-exam-code-ide-col {
@@ -2071,17 +2043,17 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  color: rgba(244, 244, 246, 0.72);
+  color: var(--text-secondary, #57524a);
 }
 
 .cp-mini-ide {
   display: flex;
   flex-direction: column;
   border-radius: var(--cp-radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #0c0c12;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-code, #191815);
   overflow: hidden;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--cp-shadow-sm);
 }
 
 .cp-mini-ide.is-fullscreen {
@@ -2089,7 +2061,7 @@
   inset: 16px;
   z-index: 80;
   border-radius: var(--cp-radius-lg);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  box-shadow: var(--cp-shadow-popover);
 }
 
 .cp-mini-ide-toolbar {
@@ -2099,8 +2071,9 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
-  background: #14141f;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-primary, #1c1a17);
+  border-bottom: 1px solid var(--border-hairline, #ddd7c8);
 }
 
 .cp-mini-ide-toolbar-left,
@@ -2119,22 +2092,22 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
+  background-color: var(--border-strong, #c5bda9);
 }
 
 .cp-mini-ide-lang {
   padding: 4px 8px;
   border-radius: var(--cp-radius-xs);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #1b1b28;
-  color: #f4f4f6;
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
   font-size: 12px;
   font-weight: 600;
 }
 
 .cp-mini-ide-shortcut-hint {
   font-size: 11px;
-  color: rgba(244, 244, 246, 0.48);
+  color: var(--text-muted, #666057);
   font-family: var(--cp-font-mono);
 }
 
@@ -2144,18 +2117,18 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: var(--cp-radius-xs);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(244, 244, 246, 0.84);
+  border: 1px solid var(--border-hairline, #ddd7c8);
+  background-color: var(--bg-surface, #fffefa);
+  color: var(--text-primary, #1c1a17);
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .cp-mini-ide-tool-btn:not(:disabled):hover {
-  background: rgba(92, 86, 220, 0.2);
-  border-color: rgba(158, 154, 249, 0.35);
-  color: #ffffff;
+  background-color: var(--text-accent-bg, #e6eff2);
+  border-color: var(--text-accent, #2a5568);
+  color: var(--text-accent, #2a5568);
 }
 
 .cp-mini-ide-surface {
@@ -2183,8 +2156,8 @@
   box-sizing: border-box;
   padding: 12px 14px;
   border: 0;
-  background: #0c0c12;
-  color: #f4f4f6;
+  background-color: var(--bg-code, #191815);
+  color: #f2efe9;
   font-family: var(--cp-font-mono);
   font-size: 13.5px;
   line-height: 1.6;
@@ -2198,18 +2171,19 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 7px 12px;
-  background: #14141f;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--bg-canvas, #faf8f3);
+  color: var(--text-secondary, #57524a);
+  border-top: 1px solid var(--border-hairline, #ddd7c8);
   font-size: 11px;
 }
 
 .cp-mini-ide-honest-badge {
-  color: #fcd34d;
+  color: var(--text-amber, #7a4e14);
   font-weight: 600;
 }
 
 .cp-mini-ide-cursor {
-  color: rgba(244, 244, 246, 0.6);
+  color: var(--text-muted, #666057);
 }
 
 @media (max-width: 1024px) {

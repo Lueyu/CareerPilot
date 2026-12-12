@@ -47,8 +47,9 @@ EXEC_TOOL_ORDER: tuple[str, ...] = (
     "run_readonly_command",
     "sandbox_run",
 )
+LOCAL_PLUGIN_TOOL_NAME = "call_local_plugin"
 VALID_TIER_A_TOOL_NAMES: frozenset[str] = frozenset(
-    (*CORE_TOOL_ORDER, WEB_TOOL_NAME, *CODE_TOOL_ORDER, *EXEC_TOOL_ORDER)
+    (*CORE_TOOL_ORDER, WEB_TOOL_NAME, *CODE_TOOL_ORDER, *EXEC_TOOL_ORDER, LOCAL_PLUGIN_TOOL_NAME)
 )
 
 LEGACY_SKILL_ALIAS_DEFAULTS: Mapping[str, Mapping[str, Any]] = {

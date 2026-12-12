@@ -1,15 +1,23 @@
 """Local `device.yaml` policy evaluator across all 9 DeviceTask kinds, repo aliases, excerpts & approvals."""
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from interviewbuddy_cli.state_db import DeviceStateDB
+from interviewbuddy_cli.privacy_guard import (
+    PRIVACY_BLOCKLIST_ERROR_CODE,
+    VALID_POLICY_MODES,
+    PolicyMode,
+    PrivacyBlocklistError,
+    check_privacy_blocklist,
+    scrub_outbound_payload,
+)
+from interviewbuddy_cli.state_db import DeviceStateDB, load_device_policy, save_device_policy
 
 NINE_TASK_KINDS: frozenset[str] = frozenset(
     {
@@ -343,10 +351,278 @@ def evaluate_task_policy(
     )
 
 
+@dataclass(frozen=True)
+class EdgeAccessDecision:
+    allowed: bool
+    requires_ask_approval: bool
+    error_code: str | None
+    message: str
+    resolved_path: Path | None = None
+    scope_key: str = ""
+    policy_mode: PolicyMode = "workspace"
+
+
+def get_policy_mode(policy: Mapping[str, Any]) -> PolicyMode:
+    raw = str(policy.get("policy_mode") or "workspace").strip().lower()
+    return raw if raw in VALID_POLICY_MODES else "workspace"  # type: ignore[return-value]
+
+
+def set_policy_mode(ib_home: Path | str | None, mode: str) -> dict[str, Any]:
+    clean = str(mode or "").strip().lower()
+    if clean not in VALID_POLICY_MODES:
+        raise ValueError(f"Invalid policy mode {mode!r}; expected ask | workspace | global")
+    pol = load_device_policy(ib_home)
+    pol["policy_mode"] = clean
+    save_device_policy(ib_home, pol)
+    return get_policy_status(ib_home)
+
+
+def add_policy_root(ib_home: Path | str | None, target_path: Path | str, *, alias: str | None = None) -> dict[str, Any]:
+    chk = check_privacy_blocklist(target_path)
+    if not chk.allowed:
+        raise PrivacyBlocklistError(chk.reason, rule=chk.matched_rule or "privacy_blocklist")
+    resolved = Path(target_path).expanduser().resolve()
+    if not resolved.exists() or not resolved.is_dir():
+        raise ValueError(f"Authorized workspace directory does not exist: {target_path}")
+    chosen_alias = (alias or resolved.name or "workspace").strip()
+    if not _ALIAS_RE.fullmatch(chosen_alias):
+        chosen_alias = re.sub(r"[^A-Za-z0-9._-]", "-", chosen_alias).strip("-") or "workspace"
+    pol = load_device_policy(ib_home)
+    repos = dict(pol.get("repos") or {})
+    repos[chosen_alias] = {"path": str(resolved), "allow_excerpts": True}
+    pol["repos"] = repos
+    save_device_policy(ib_home, pol)
+    db = DeviceStateDB(Path(ib_home) / "device.sqlite") if ib_home else None
+    if db is not None:
+        db.register_repo(chosen_alias, resolved, allow_excerpts=True)
+    return get_policy_status(ib_home)
+
+
+def remove_policy_root(ib_home: Path | str | None, path_or_alias: str) -> dict[str, Any]:
+    pol = load_device_policy(ib_home)
+    repos = dict(pol.get("repos") or {})
+    key = path_or_alias.strip()
+    removed = False
+    if key in repos:
+        repos.pop(key, None)
+        removed = True
+    else:
+        try:
+            norm_target = str(Path(key).expanduser().resolve())
+        except OSError:
+            norm_target = key
+        for alias, entry in list(repos.items()):
+            if isinstance(entry, Mapping) and str(entry.get("path") or "") == norm_target:
+                repos.pop(alias, None)
+                removed = True
+    if not removed:
+        raise KeyError(f"Authorized root not found: {path_or_alias!r}")
+    pol["repos"] = repos
+    save_device_policy(ib_home, pol)
+    return get_policy_status(ib_home)
+
+
+def get_policy_status(ib_home: Path | str | None) -> dict[str, Any]:
+    pol = load_device_policy(ib_home)
+    mode = get_policy_mode(pol)
+    roots: list[dict[str, Any]] = []
+    repos = pol.get("repos") or {}
+    if isinstance(repos, Mapping):
+        for alias, entry in sorted(repos.items()):
+            if isinstance(entry, Mapping) and entry.get("path"):
+                roots.append(
+                    {
+                        "alias": str(alias),
+                        "path": str(entry["path"]),
+                        "allow_excerpts": bool(entry.get("allow_excerpts", True)),
+                    }
+                )
+    return {
+        "policy_mode": mode,
+        "authorized_roots": roots,
+        "privacy_blocklist_active": True,
+    }
+
+
+def _resolve_candidate_target(
+    policy: Mapping[str, Any],
+    *,
+    repo: str | None = None,
+    rel_path: str | None = None,
+    home_dir: Path | None = None,
+) -> tuple[Path | None, str]:
+    repos = policy.get("repos") or {}
+    base_dir: Path | None = None
+    scope_label = ""
+    if repo:
+        clean_repo = repo.strip()
+        if isinstance(repos, Mapping) and clean_repo in repos and isinstance(repos[clean_repo], Mapping):
+            raw_p = str(repos[clean_repo].get("path") or "")
+            if raw_p:
+                base_dir = Path(raw_p).expanduser().resolve(strict=False)
+                scope_label = clean_repo
+        if base_dir is None:
+            raw_repo_path = clean_repo
+            if home_dir is not None and (raw_repo_path == "~" or raw_repo_path.startswith(("~/", "~\\"))):
+                base_dir = (home_dir.resolve() / raw_repo_path[2:]).resolve(strict=False)
+            else:
+                p_cand = Path(raw_repo_path).expanduser()
+                if p_cand.is_absolute() or p_cand.exists():
+                    base_dir = p_cand.resolve(strict=False)
+                elif isinstance(repos, Mapping):
+                    for alias, entry in repos.items():
+                        if isinstance(entry, Mapping) and alias.lower() == clean_repo.lower():
+                            base_dir = Path(str(entry["path"])).expanduser().resolve(strict=False)
+                            scope_label = str(alias)
+                            break
+            if not scope_label and base_dir is not None:
+                scope_label = base_dir.name or str(base_dir)
+    elif isinstance(repos, Mapping) and len(repos) == 1:
+        only_alias, only_entry = next(iter(repos.items()))
+        if isinstance(only_entry, Mapping) and only_entry.get("path"):
+            base_dir = Path(str(only_entry["path"])).expanduser().resolve(strict=False)
+            scope_label = str(only_alias)
+
+    if rel_path:
+        rp_str = rel_path.strip()
+        if home_dir is not None and (rp_str == "~" or rp_str.startswith(("~/", "~\\"))):
+            target = (home_dir.resolve() / rp_str[2:]).resolve(strict=False)
+            return target, scope_label or str(target)
+        rp = Path(rp_str).expanduser()
+        if rp.is_absolute():
+            resolved = rp.resolve(strict=False)
+            return resolved, scope_label or str(resolved)
+        if base_dir is not None:
+            resolved = (base_dir / rp_str).resolve(strict=False)
+            return resolved, f"{scope_label}:{rp_str}" if scope_label else str(resolved)
+        resolved = rp.resolve(strict=False)
+        return resolved, rp_str
+    return base_dir, scope_label
+
+
+def evaluate_edge_path_access(
+    policy: Mapping[str, Any],
+    *,
+    repo: str | None = None,
+    path: str | None = None,
+    home_dir: Path | None = None,
+) -> EdgeAccessDecision:
+    """Evaluate WSS Edge RPC access across `ask | workspace | global` + hardcoded privacy blocklist."""
+    mode = get_policy_mode(policy)
+    for raw_val in (repo, path):
+        if raw_val:
+            chk_raw = check_privacy_blocklist(raw_val, home_dir=home_dir)
+            if not chk_raw.allowed:
+                return EdgeAccessDecision(
+                    allowed=False,
+                    requires_ask_approval=False,
+                    error_code=PRIVACY_BLOCKLIST_ERROR_CODE,
+                    message=chk_raw.reason,
+                    policy_mode=mode,
+                )
+
+    target, scope_key = _resolve_candidate_target(policy, repo=repo, rel_path=path, home_dir=home_dir)
+    if target is None:
+        return EdgeAccessDecision(
+            allowed=False,
+            requires_ask_approval=False,
+            error_code="WORKSPACE_NOT_AUTHORIZED",
+            message="未匹配到本地已授权的代码目录，请先运行 `interviewbuddy policy add <path>`。",
+            policy_mode=mode,
+        )
+
+    chk_resolved = check_privacy_blocklist(target, home_dir=home_dir)
+    if not chk_resolved.allowed:
+        return EdgeAccessDecision(
+            allowed=False,
+            requires_ask_approval=False,
+            error_code=PRIVACY_BLOCKLIST_ERROR_CODE,
+            message=chk_resolved.reason,
+            resolved_path=target,
+            scope_key=scope_key,
+            policy_mode=mode,
+        )
+
+    repos = policy.get("repos") or {}
+    authorized_dirs: list[Path] = []
+    if isinstance(repos, Mapping):
+        for entry in repos.values():
+            if isinstance(entry, Mapping) and entry.get("path"):
+                authorized_dirs.append(Path(str(entry["path"])).expanduser().resolve(strict=False))
+
+    in_authorized = any(target == root or root in target.parents for root in authorized_dirs)
+
+    if mode == "workspace":
+        if not in_authorized:
+            return EdgeAccessDecision(
+                allowed=False,
+                requires_ask_approval=False,
+                error_code="OUTSIDE_AUTHORIZED_WORKSPACE",
+                message=f"路径 {target} 不在本地 `workspace` 授权白名单内。",
+                resolved_path=target,
+                scope_key=scope_key,
+                policy_mode=mode,
+            )
+        return EdgeAccessDecision(
+            allowed=True,
+            requires_ask_approval=False,
+            error_code=None,
+            message="Allowed under workspace policy",
+            resolved_path=target,
+            scope_key=scope_key,
+            policy_mode=mode,
+        )
+
+    if mode == "ask":
+        if authorized_dirs and not in_authorized and not (repo and Path(repo).expanduser().is_absolute()):
+            return EdgeAccessDecision(
+                allowed=False,
+                requires_ask_approval=False,
+                error_code="OUTSIDE_AUTHORIZED_WORKSPACE",
+                message=f"路径 {target} 不在本地已登记目录中。",
+                resolved_path=target,
+                scope_key=scope_key,
+                policy_mode=mode,
+            )
+        return EdgeAccessDecision(
+            allowed=True,
+            requires_ask_approval=True,
+            error_code=None,
+            message="Requires real-time cross-device user approval",
+            resolved_path=target,
+            scope_key=scope_key or str(target),
+            policy_mode=mode,
+        )
+
+    # mode == "global": non-blocklisted local paths allowed, privacy blocklist already enforced above!
+    return EdgeAccessDecision(
+        allowed=True,
+        requires_ask_approval=False,
+        error_code=None,
+        message="Allowed under global policy (privacy blocklist enforced)",
+        resolved_path=target,
+        scope_key=scope_key or str(target),
+        policy_mode=mode,
+    )
+
+
 __all__ = [
     "BUILTIN_CODE_HOSTS",
     "DEFAULT_APPROVAL_MODES",
+    "EdgeAccessDecision",
     "LocalPolicyDecision",
     "NINE_TASK_KINDS",
+    "PRIVACY_BLOCKLIST_ERROR_CODE",
+    "PolicyMode",
+    "PrivacyBlocklistError",
+    "VALID_POLICY_MODES",
+    "add_policy_root",
+    "check_privacy_blocklist",
+    "evaluate_edge_path_access",
     "evaluate_task_policy",
+    "get_policy_mode",
+    "get_policy_status",
+    "remove_policy_root",
+    "scrub_outbound_payload",
+    "set_policy_mode",
 ]

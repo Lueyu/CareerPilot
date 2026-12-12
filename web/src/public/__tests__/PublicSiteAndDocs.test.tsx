@@ -1,0 +1,566 @@
+import React from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import App from '../../App';
+import TelemetryTracker from '../../components/TelemetryTracker';
+import { setLocale } from '../../i18n';
+import { DOC_GUIDES } from '../docsContent';
+import {
+  IB_OS_TAB_STORAGE_KEY,
+  IB_THEME_STORAGE_KEY,
+  setEditorialTheme,
+  setPersistedOsTab,
+} from '../editorialTheme';
+
+export interface TestAssert {
+  ok(value: unknown, message?: string): void;
+  equal(actual: unknown, expected: unknown, message?: string): void;
+  match(value: string, regExp: RegExp, message?: string): void;
+  doesNotMatch(value: string, regExp: RegExp, message?: string): void;
+}
+
+export interface TestHarness {
+  test(name: string, fn: () => void | Promise<void>): void;
+  assert: TestAssert;
+}
+
+interface MockStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  clear(): void;
+}
+
+function createMemoryStorage(initial: Record<string, string> = {}): MockStorage {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (key) => (store.has(key) ? (store.get(key) ?? null) : null),
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+}
+
+function collectText(node: unknown): string {
+  if (node == null) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join(' ');
+  if (typeof node === 'object' && 'children' in (node as Record<string, unknown>)) {
+    return collectText((node as { children?: unknown }).children);
+  }
+  return '';
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function withMockPublicBrowser(
+  options: {
+    origin?: string;
+    userAgent?: string;
+    localInit?: Record<string, string>;
+    sessionInit?: Record<string, string>;
+  },
+  fn: (ctx: {
+    localStorage: MockStorage;
+    sessionStorage: MockStorage;
+    apiCalls: string[];
+    copiedTexts: string[];
+    dispatchKeyDown: (init: { key: string; ctrlKey?: boolean; metaKey?: boolean }) => void;
+    documentElement: { dataset: Record<string, string>; lang: string; style: Record<string, string> };
+  }) => Promise<void>,
+): Promise<void> {
+  const g = globalThis as Record<string, unknown>;
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of ['window', 'document', 'navigator', 'localStorage', 'sessionStorage', 'fetch']) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+
+  const localStorage = createMemoryStorage(options.localInit);
+  const sessionStorage = createMemoryStorage(options.sessionInit);
+  const apiCalls: string[] = [];
+  const copiedTexts: string[] = [];
+  const listeners = new Map<string, Set<(ev: unknown) => void>>();
+
+  const documentElement = {
+    dataset: {} as Record<string, string>,
+    lang: 'zh-CN',
+    style: {} as Record<string, string>,
+  };
+
+  const mockNavigator = {
+    userAgent: options.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+    language: 'zh-CN',
+    languages: ['zh-CN'],
+    clipboard: {
+      writeText: async (txt: string) => {
+        copiedTexts.push(txt);
+      },
+    },
+    sendBeacon: (url: string) => {
+      apiCalls.push(`BEACON:${url}`);
+      return true;
+    },
+  };
+
+  const origin = options.origin ?? 'https://edge.interview-buddy.test';
+  const mockWindow = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    localStorage,
+    sessionStorage,
+    navigator: mockNavigator,
+    location: {
+      origin,
+      pathname: '/',
+      search: '',
+      hash: '',
+      assign: () => {},
+    },
+    matchMedia: () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }),
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    addEventListener: (type: string, cb: (ev: unknown) => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)?.add(cb);
+    },
+    removeEventListener: (type: string, cb: (ev: unknown) => void) => {
+      listeners.get(type)?.delete(cb);
+    },
+    dispatchEvent: (ev: { type?: string }) => {
+      if (ev?.type) {
+        for (const cb of listeners.get(ev.type) ?? []) cb(ev);
+      }
+      return true;
+    },
+  };
+
+  const mockDocument = {
+    title: '',
+    documentElement,
+    querySelector: () => ({
+      setAttribute: () => {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 300, right: 600, bottom: 300 }),
+    }),
+  };
+
+  const mockFetch = async (input: unknown) => {
+    const url = String(input);
+    apiCalls.push(url);
+    if (url.includes('/auth/me') && !sessionStorage.getItem('cp-login-token')) {
+      return new Response(JSON.stringify({ detail: 'unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/auth/providers')) {
+      return new Response(
+        JSON.stringify({
+          registration_enabled: true,
+          has_any_account: true,
+          oauth: [],
+          password_rules: { min_length: 8, max_length: 128, require_mixed_classes: false },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  Object.defineProperty(globalThis, 'window', { value: mockWindow, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: mockDocument, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: mockNavigator, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'localStorage', { value: localStorage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: sessionStorage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'fetch', { value: mockFetch, configurable: true, writable: true });
+
+  const dispatchKeyDown = (init: { key: string; ctrlKey?: boolean; metaKey?: boolean }) => {
+    const ev = {
+      key: init.key,
+      ctrlKey: Boolean(init.ctrlKey),
+      metaKey: Boolean(init.metaKey),
+      preventDefault: () => {},
+    };
+    for (const cb of listeners.get('keydown') ?? []) {
+      cb(ev);
+    }
+  };
+
+  try {
+    setLocale('zh-CN');
+    setEditorialTheme('day');
+    setPersistedOsTab('powershell');
+    localStorage.clear();
+    await fn({
+      localStorage,
+      sessionStorage,
+      apiCalls,
+      copiedTexts,
+      dispatchKeyDown,
+      documentElement,
+    });
+  } finally {
+    setLocale('zh-CN');
+    for (const [key, desc] of savedDescriptors.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete g[key];
+      }
+    }
+  }
+}
+
+function LocationProbe({ onLocation }: { onLocation: (loc: string) => void }) {
+  const loc = useLocation();
+  onLocation(`${loc.pathname}${loc.search}${loc.hash}`);
+  return null;
+}
+
+export function runPublicSiteAndDocsSuite({ test, assert }: TestHarness): void {
+  test('unauthenticated /, /welcome, and /docs/:slug render zero-cost public views with 0 /api/v1/* calls', async () => {
+    await withMockPublicBrowser({}, async ({ apiCalls, sessionStorage }) => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/']}>
+            <TelemetryTracker />
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+
+      assert.equal(
+        renderer.root.findAllByProps({ 'data-testid': 'ib-public-landing' }).length,
+        1,
+        'Unauthenticated / must render PublicLandingPage directly',
+      );
+      assert.equal(apiCalls.length, 0, 'Unauthenticated / must trigger ZERO /api/v1/* calls');
+      act(() => renderer.unmount());
+
+      // Even when user has a stored auth token, /docs/cli-edge and /welcome remain zero-API static views
+      sessionStorage.setItem('cp-login-token', 'pat_test_123');
+      sessionStorage.setItem('cp-login-account', 'pat');
+
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/docs/cli-edge']}>
+            <TelemetryTracker />
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+      assert.equal(renderer.root.findAllByProps({ 'data-testid': 'ib-docs-center' }).length, 1);
+      assert.equal(apiCalls.length, 0, '/docs/cli-edge must make 0 API fetches even when logged in');
+      act(() => renderer.unmount());
+
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/welcome']}>
+            <TelemetryTracker />
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+      assert.equal(renderer.root.findAllByProps({ 'data-testid': 'ib-public-landing' }).length, 1);
+      assert.equal(apiCalls.length, 0, '/welcome must make 0 API fetches');
+      act(() => renderer.unmount());
+    });
+  });
+
+  test('all 5 interactive Bento sandboxes and 4-slide Hero scrubber respond accurately to user clicks', async () => {
+    await withMockPublicBrowser({}, async () => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/']}>
+            <App />
+          </MemoryRouter>,
+        );
+      });
+
+      // Hero 4-slide workbench scrubber
+      const slide2Btn = renderer.root.findByProps({ 'data-testid': 'ib-scrubber-tab-2' });
+      act(() => slide2Btn.props.onClick());
+      const scrubberText = collectText(renderer.root.findByProps({ 'data-testid': 'ib-scrubber-stage' }).children);
+      assert.match(scrubberText, /Pyodide/);
+
+      // Bento 1: Feynman spoken -> 22ms ws_hub.py:L142 -> <=25-line micro-lesson + audio toggle
+      const step0 = renderer.root.findByProps({ 'data-testid': 'ib-feynman-step-0' });
+      act(() => step0.props.onClick());
+      assert.match(
+        collectText(renderer.root.findByProps({ 'data-testid': 'ib-feynman-panel' }).children),
+        /长事务/,
+      );
+      const step2 = renderer.root.findByProps({ 'data-testid': 'ib-feynman-step-2' });
+      act(() => step2.props.onClick());
+      assert.match(
+        collectText(renderer.root.findByProps({ 'data-testid': 'ib-feynman-panel' }).children),
+        /300ms/,
+      );
+      const audioBtn = renderer.root.findByProps({ 'data-testid': 'ib-feynman-audio-btn' });
+      act(() => audioBtn.props.onClick());
+      assert.match(collectText(audioBtn.children), /停止/);
+
+      // Bento 2: Physical -2deg / -9deg Twin card-deck flip
+      const card0 = renderer.root.findByProps({ 'data-testid': 'ib-deck-card-0' });
+      const card1 = renderer.root.findByProps({ 'data-testid': 'ib-deck-card-1' });
+      assert.equal(card0.props['data-pos'], 'front');
+      assert.equal(card1.props['data-pos'], 'mid');
+      const flipBtn = renderer.root.findByProps({ 'data-testid': 'ib-deck-flip-btn' });
+      act(() => flipBtn.props.onClick());
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-deck-card-1' }).props['data-pos'], 'front');
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-deck-card-0' }).props['data-pos'], 'back');
+
+      // Bento 3: Privacy tier switch & hardcoded physical blocklist even in Global mode
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-privacy-tier-global' }).props.onClick());
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-privacy-probe-env' }).props.onClick());
+      const envBlockedText = collectText(renderer.root.findByProps({ 'data-testid': 'ib-privacy-telemetry' }).children);
+      assert.match(envBlockedText, /PRIVACY_BLOCKLIST_DENIED · 0 Bytes Uploaded/);
+
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-privacy-tier-ask' }).props.onClick());
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-privacy-probe-repo' }).props.onClick());
+      assert.match(
+        collectText(renderer.root.findByProps({ 'data-testid': 'ib-privacy-telemetry' }).children),
+        /ASK_APPROVAL_REQUIRED/,
+      );
+
+      // Bento 4: 1/3/7d retention & frosted blind-listening veil toggle
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-retest-node-feynman' }).props.onClick());
+      assert.match(
+        collectText(renderer.root.findByProps({ 'data-testid': 'ib-retest-readout' }).children),
+        /SkillState \+0\.00/,
+      );
+      const veilBox = renderer.root.findByProps({ 'data-testid': 'ib-blind-veil-box' });
+      assert.equal(veilBox.props['data-unveiled'], 'false');
+      act(() => veilBox.props.onClick());
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-blind-veil-box' }).props['data-unveiled'], 'true');
+
+      // Bento 5: Tier-C local plugin toggle preserves constant call_local_plugin hash ab7019bd & 94.2% KV cache
+      const beforeKv = collectText(renderer.root.findByProps({ 'data-testid': 'ib-plugin-kv-telemetry' }).children);
+      assert.match(beforeKv, /2\s*\/3 plugins/);
+      assert.match(beforeKv, /ab7019bd/);
+      assert.match(beforeKv, /94\.2%/);
+
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-plugin-toggle-pptx-arch-reader' }).props.onClick());
+      const afterKv = collectText(renderer.root.findByProps({ 'data-testid': 'ib-plugin-kv-telemetry' }).children);
+      assert.match(afterKv, /3\s*\/3 plugins/);
+      assert.match(afterKv, /ab7019bd/);
+      assert.match(afterKv, /94\.2%/);
+
+      act(() => renderer.unmount());
+    });
+  });
+
+  test('/docs/cli-edge enforces pure PowerShell 5.1 syntax (zero &&), persists OS tabs, copies dynamic origin commands, and navigates Cmd/Ctrl+K modal', async () => {
+    for (const guide of DOC_GUIDES) {
+      for (const sec of guide.sections) {
+        if (sec.command) {
+          assert.doesNotMatch(
+            sec.command.powershell,
+            /&&|\|\|/,
+            `PowerShell 5.1 command ${sec.command.id} must never contain && or ||`,
+          );
+        }
+      }
+    }
+
+    await withMockPublicBrowser(
+      { origin: 'https://studio.interview-buddy.com' },
+      async ({ localStorage, copiedTexts, dispatchKeyDown }) => {
+        let currentLoc = '';
+        let renderer!: ReactTestRenderer;
+        await act(async () => {
+          renderer = create(
+            <MemoryRouter initialEntries={['/docs/cli-edge']}>
+              <LocationProbe onLocation={(l) => (currentLoc = l)} />
+              <App />
+            </MemoryRouter>,
+          );
+        });
+
+        const psCodeNode = renderer.root.findByProps({ 'data-testid': 'ib-doc-cmd-cli-install-code' });
+        const psText = collectText(psCodeNode.children);
+        assert.match(psText, /https:\/\/studio\.interview-buddy\.com\/install\.ps1/);
+        assert.match(psText, /\$LASTEXITCODE/);
+        assert.doesNotMatch(psText, /&&/);
+
+        const copyBtn = renderer.root.findByProps({ 'data-testid': 'ib-doc-cmd-cli-install-copy' });
+        await act(async () => {
+          await copyBtn.props.onClick();
+        });
+        assert.equal(copiedTexts[copiedTexts.length - 1], psText);
+
+        // Switch to POSIX tab -> persists in localStorage & updates all command terminals on the page
+        const posixTab = renderer.root.findByProps({ 'data-testid': 'ib-doc-cmd-cli-install-tab-posix' });
+        act(() => posixTab.props.onClick());
+        assert.equal(localStorage.getItem(IB_OS_TAB_STORAGE_KEY), 'posix');
+
+        const posixText = collectText(
+          renderer.root.findByProps({ 'data-testid': 'ib-doc-cmd-cli-install-code' }).children,
+        );
+        assert.match(posixText, /https:\/\/studio\.interview-buddy\.com\/install\.sh/);
+        assert.match(posixText, /&&/);
+
+        // Open 100% opaque Cmd/Ctrl+K modal via keyboard shortcut, filter, ArrowDown/Enter navigate
+        act(() => {
+          dispatchKeyDown({ key: 'k', ctrlKey: true });
+        });
+        const modal = renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-modal' });
+        assert.ok(modal, 'Ctrl+K must open the documentation search modal');
+
+        const searchInput = renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-input' });
+        act(() => {
+          searchInput.props.onChange({ target: { value: 'plugin.json' } });
+        });
+
+        const firstHit = renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-hit-0' });
+        assert.match(collectText(firstHit.children), /plugin\.json|Tier-C/);
+
+        act(() => {
+          modal.props.onKeyDown({ key: 'Enter', preventDefault: () => {} });
+        });
+        assert.match(currentLoc, /^\/docs\/local-plugins/);
+        assert.equal(
+          renderer.root.findAllByProps({ 'data-testid': 'ib-docs-cmdk-modal' }).length,
+          0,
+          'Selecting a hit must close the Cmd+K modal and navigate to the target guide',
+        );
+
+        act(() => renderer.unmount());
+      },
+    );
+  });
+
+  test('[宣纸 | 松烟] theme switch and English / 简体中文 locale switch persist across /, /docs, and /login', async () => {
+    await withMockPublicBrowser({}, async ({ localStorage, documentElement }) => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/']}>
+            <App />
+          </MemoryRouter>,
+        );
+      });
+
+      const landingRoot = renderer.root.findByProps({ 'data-testid': 'ib-public-landing' });
+      assert.equal(landingRoot.props['data-ib-theme'], 'day', 'Fresh visit must default to Warm Xuan-Paper day mode');
+
+      // Switch to Pine-Soot Night & English on /
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-theme-night' }).props.onClick());
+      assert.equal(localStorage.getItem(IB_THEME_STORAGE_KEY), 'night');
+      assert.equal(localStorage.getItem('cp-theme'), 'dark');
+      assert.equal(documentElement.dataset.theme, 'dark');
+      assert.equal(documentElement.dataset.ibTheme, 'night');
+
+      act(() => renderer.root.findByProps({ 'data-testid': 'ib-locale-toggle' }).props.onClick());
+      assert.match(collectText(renderer.toJSON()), /Stop reciting canned answers/);
+      act(() => renderer.unmount());
+
+      // Mount /docs/feynman-loop -> carries Pine-Soot Night & English seamlessly
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/docs/feynman-loop']}>
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      const docsRoot = renderer.root.findByProps({ 'data-testid': 'ib-docs-center' });
+      assert.equal(docsRoot.props['data-ib-theme'], 'night');
+      assert.match(collectText(renderer.toJSON()), /Grading Isolation/);
+      act(() => renderer.unmount());
+
+      // Mount /login -> Editorial Paper & Ink AuthStage picks up persisted Pine-Soot Night & renders back/docs/demo links
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/login']}>
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+      const authStage = renderer.root.findByProps({ 'data-testid': 'cp-auth-stage' });
+      assert.equal(authStage.props['data-ib-theme'], 'night');
+      assert.ok(renderer.root.findByProps({ 'data-testid': 'cp-auth-back-home' }));
+      assert.ok(renderer.root.findByProps({ 'data-testid': 'cp-auth-open-docs' }));
+      assert.ok(renderer.root.findByProps({ 'data-testid': 'cp-auth-enter-demo' }));
+      assert.ok(renderer.root.findByProps({ 'data-testid': 'cp-auth-edge-pairing' }));
+      act(() => renderer.unmount());
+    });
+  });
+
+  test('all 5 documentation chapters render cleanly and Cmd+K supports ArrowDown/ArrowUp/Escape keyboard navigation', async () => {
+    await withMockPublicBrowser({}, async ({ dispatchKeyDown }) => {
+      const expectedChecks: Array<[string, RegExp]> = [
+        ['/docs', /2C2G/],
+        ['/docs/quickstart', /80%/],
+        ['/docs/cli-edge', /install\.ps1/],
+        ['/docs/feynman-loop', /degraded_no_llm/],
+        ['/docs/local-plugins', /call_local_plugin/],
+        ['/docs/selfhost-byok', /2048/],
+      ];
+
+      for (const [route, pattern] of expectedChecks) {
+        let renderer!: ReactTestRenderer;
+        await act(async () => {
+          renderer = create(
+            <MemoryRouter initialEntries={[route]}>
+              <App />
+            </MemoryRouter>,
+          );
+        });
+        assert.match(collectText(renderer.toJSON()), pattern, `Route ${route} must render expected guide content`);
+        act(() => renderer.unmount());
+      }
+
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter initialEntries={['/docs']}>
+            <App />
+          </MemoryRouter>,
+        );
+      });
+      act(() => dispatchKeyDown({ key: 'k', ctrlKey: true }));
+      const modal = renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-modal' });
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-hit-0' }).props['aria-selected'], true);
+
+      act(() => modal.props.onKeyDown({ key: 'ArrowDown', preventDefault: () => {} }));
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-hit-1' }).props['aria-selected'], true);
+
+      act(() => modal.props.onKeyDown({ key: 'ArrowUp', preventDefault: () => {} }));
+      assert.equal(renderer.root.findByProps({ 'data-testid': 'ib-docs-cmdk-hit-0' }).props['aria-selected'], true);
+
+      act(() => modal.props.onKeyDown({ key: 'Escape', preventDefault: () => {} }));
+      assert.equal(renderer.root.findAllByProps({ 'data-testid': 'ib-docs-cmdk-modal' }).length, 0);
+      act(() => renderer.unmount());
+    });
+  });
+}

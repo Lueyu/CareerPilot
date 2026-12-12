@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 import sys
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.responses import StreamingResponse
@@ -24,6 +24,7 @@ from app.models.podcast import (
     PodcastSource,
 )
 from app.domains.podcast import library, voice
+from app.domains.podcast.plugin import CommutePodcastSynthesizeArgs, synthesize_commute_podcast_handler
 from app.domains.bank.practice import visible_question_workspace_clause
 from app.domains.learning.exposure import record_reference_exposure
 from app.platform.runtime.spend_fuse import SpendFuseTrippedError, require_spend_fuse_clear
@@ -61,6 +62,40 @@ class PlaylistCreate(BaseModel):
 class PlaylistUpdate(BaseModel):
     name: PlaylistName | None = None
     episode_ids: EpisodeIds | None = None
+
+
+class CommuteSynthesizeBody(BaseModel):
+    topic: str = Field(default="", max_length=160)
+    host_mode: Literal["single", "dual"] = "dual"
+    duration_minutes: int = Field(default=8, ge=1, le=60)
+    language: Literal["zh", "en", "bilingual"] = "zh"
+    question_ids: list[int] = Field(default_factory=list, max_length=4)
+    series: bool = False
+
+
+@router.post("/commute")
+async def synthesize_commute_episode(
+    body: CommuteSynthesizeBody,
+    ws: WorkspaceDep,
+    session: SessionDep,
+    response: Response,
+):
+    if ws.is_demo or ws.slug == "demo":
+        raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
+    out = await synthesize_commute_podcast_handler(
+        session,
+        {"workspace_id": ws.id},
+        CommutePodcastSynthesizeArgs(
+            topic=body.topic,
+            host_mode=body.host_mode,
+            question_ids=body.question_ids,
+            series=body.series,
+            language=body.language,
+        ),
+    )
+    await session.commit()
+    response.headers.update(PRIVATE_HEADERS)
+    return out
 
 
 @router.get("")

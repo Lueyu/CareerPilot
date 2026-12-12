@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowLeftRight, Check, Mic, ShieldCheck, Sparkles, Square, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../../api/client";
 import { PrivacyRedactionModal } from "../kit/PrivacyRedactionModal";
+import { DegradedNoLlmBanner } from "../kit/EditorialProvenance";
 import { useVoiceRecorder } from "../voice/useVoiceRecorder";
 import { PolicyDecisionCard } from "./PolicyDecisionCard";
 import type { ToolProposalBlock } from "./model";
@@ -60,6 +61,11 @@ export function DebriefPanel({ sessionId, english = false, onCommitted }: Debrie
   const [auditItems, setAuditItems] = useState<DebriefAuditItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [commitProposal, setCommitProposal] = useState<ToolProposalBlock | null>(null);
+  const [auditProvenance, setAuditProvenance] = useState<{
+    generation_mode?: string | null;
+    degraded?: boolean | null;
+    degraded_reason?: string | null;
+  }>({});
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
@@ -142,10 +148,20 @@ export function DebriefPanel({ sessionId, english = false, onCommitted }: Debrie
     if (!debriefId) return;
     setBusy(true);
     try {
-      const res = (await api.post(`/debrief/${debriefId}/audit`, {})) as { audit_items?: DebriefAuditItem[] };
+      const res = (await api.post(`/debrief/${debriefId}/audit`, {})) as {
+        audit_items?: DebriefAuditItem[];
+        generation_mode?: string | null;
+        degraded?: boolean | null;
+        degraded_reason?: string | null;
+      };
       const list = res.audit_items ?? [];
       setAuditItems(list);
       setSelectedIds(list.map((it) => it.id));
+      setAuditProvenance({
+        generation_mode: res.generation_mode,
+        degraded: res.degraded,
+        degraded_reason: res.degraded_reason,
+      });
     } finally {
       setBusy(false);
     }
@@ -306,6 +322,12 @@ export function DebriefPanel({ sessionId, english = false, onCommitted }: Debrie
 
           {auditItems.length > 0 && (
             <div className="cp-debrief-panel__audit-list">
+              <DegradedNoLlmBanner
+                generationMode={auditProvenance.generation_mode}
+                degraded={auditProvenance.degraded}
+                degradedReason={auditProvenance.degraded_reason}
+                testId="debrief-degraded-banner"
+              />
               {auditItems.map((item) => (
                 <article key={item.id} data-testid={`debrief-audit-item-${item.id}`} data-color={item.color}>
                   <header>

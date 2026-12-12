@@ -106,6 +106,7 @@ def test_management_consulting_pack_bundle_and_tool_exclusions() -> None:
         "project_intake",
         "voice_mock",
         "interview_debrief",
+        "commute_podcast",
     ]
     assert pack["pack_skills"] == ["case", "pei"]
     assert pack["ui_capabilities"] == {

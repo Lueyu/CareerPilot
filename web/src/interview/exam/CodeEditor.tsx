@@ -27,7 +27,10 @@ import { java } from "@codemirror/lang-java";
 import { sql } from "@codemirror/lang-sql";
 import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
-import { Maximize2, Minimize2, RotateCcw } from "lucide-react";
+import { Maximize2, Minimize2, Play, RotateCcw } from "lucide-react";
+import { useLocale } from "../../i18n";
+import { runPythonInBrowserWasm, type PyodideRunResult } from "../../lib/pyodideRunner";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { useCopy } from "./examState";
 
 export type SupportedCodeLang =
@@ -97,23 +100,23 @@ function languageExtension(lang: SupportedCodeLang): Extension {
 }
 
 const obsidianSyntax = HighlightStyle.define([
-  { tag: tags.keyword, color: "#c084fc", fontWeight: "600" },
-  { tag: [tags.name, tags.deleted, tags.character, tags.macroName], color: "#e4e4ec" },
-  { tag: [tags.function(tags.variableName), tags.labelName], color: "#60a5fa" },
-  { tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)], color: "#f59e0b" },
-  { tag: [tags.definition(tags.name), tags.separator], color: "#f4f4f6" },
-  { tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation], color: "#34d399" },
-  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp], color: "#38bdf8" },
-  { tag: [tags.meta, tags.comment], color: "#717186", fontStyle: "italic" },
-  { tag: tags.string, color: "#fbbf24" },
-  { tag: tags.bool, color: "#fb7185" },
+  { tag: tags.keyword, color: "#7ab0c7", fontWeight: "600" },
+  { tag: [tags.name, tags.deleted, tags.character, tags.macroName], color: "#f2efe9" },
+  { tag: [tags.function(tags.variableName), tags.labelName], color: "#9dc5d8" },
+  { tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)], color: "#d9a45b" },
+  { tag: [tags.definition(tags.name), tags.separator], color: "#faf8f3" },
+  { tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation], color: "#5ec295" },
+  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp], color: "#8bb8cc" },
+  { tag: [tags.meta, tags.comment], color: "#8f887c", fontStyle: "italic" },
+  { tag: tags.string, color: "#e0b370" },
+  { tag: tags.bool, color: "#e47c70" },
 ]);
 
 const obsidianTheme = EditorView.theme(
   {
     "&": {
-      backgroundColor: "#0c0c12",
-      color: "#f4f4f6",
+      backgroundColor: "#191815",
+      color: "#f2efe9",
       fontSize: "13.5px",
       fontFamily: "var(--cp-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace)",
       height: "100%",
@@ -124,36 +127,36 @@ const obsidianTheme = EditorView.theme(
       fontFamily: "inherit",
     },
     ".cm-content": {
-      caretColor: "#9e9af9",
+      caretColor: "#7ab0c7",
       padding: "12px 0",
       minHeight: "300px",
     },
     ".cm-gutters": {
-      backgroundColor: "#11111a",
-      color: "#6b6b80",
-      borderRight: "1px solid rgba(255,255,255,0.07)",
+      backgroundColor: "#141311",
+      color: "#8f887c",
+      borderRight: "1px solid rgba(242, 239, 233, 0.08)",
       paddingRight: "6px",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "rgba(92, 86, 220, 0.16)",
-      color: "#b8b5ff",
+      backgroundColor: "rgba(122, 176, 199, 0.14)",
+      color: "#f2efe9",
     },
     ".cm-activeLine": {
-      backgroundColor: "rgba(92, 86, 220, 0.08)",
+      backgroundColor: "rgba(122, 176, 199, 0.08)",
     },
     "&.cm-focused .cm-cursor": {
-      borderLeftColor: "#9e9af9",
+      borderLeftColor: "#7ab0c7",
       borderLeftWidth: "2px",
     },
     "&.cm-focused .cm-selectionBackground, ::selection": {
-      backgroundColor: "rgba(92, 86, 220, 0.34)",
+      backgroundColor: "rgba(122, 176, 199, 0.28)",
     },
     ".cm-matchingBracket": {
-      backgroundColor: "rgba(92, 86, 220, 0.35)",
-      outline: "1px solid rgba(158, 154, 249, 0.55)",
+      backgroundColor: "rgba(122, 176, 199, 0.28)",
+      outline: "1px solid rgba(122, 176, 199, 0.55)",
     },
     ".cm-placeholder": {
-      color: "#66667b",
+      color: "#7a7368",
     },
   },
   { dark: true },
@@ -200,6 +203,14 @@ export function CodeEditor({
   extraToolbarSlot,
 }: CodeEditorProps) {
   const copy = useCopy();
+  const english = useLocale() === "en";
+  const mqMobile = useIsMobile();
+  const isStrictMobile =
+    mqMobile ||
+    (typeof window !== "undefined" &&
+      typeof window.innerWidth === "number" &&
+      window.innerWidth > 0 &&
+      window.innerWidth <= 768);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompartment = useRef(new Compartment());
@@ -213,7 +224,10 @@ export function CodeEditor({
 
   const [fullscreen, setFullscreen] = useState(false);
   const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1, lines: 1 });
-  const supportsCm = useMemo(() => canMountCodeMirror(), []);
+  const [wasmRunning, setWasmRunning] = useState(false);
+  const [wasmResult, setWasmResult] = useState<PyodideRunResult | null>(null);
+  const [mobileKeypoint, setMobileKeypoint] = useState("");
+  const supportsCm = useMemo(() => !isStrictMobile && canMountCodeMirror(), [isStrictMobile]);
 
   useEffect(() => {
     if (!fullscreen || typeof window === "undefined") return;
@@ -362,7 +376,74 @@ export function CodeEditor({
     onChange(`${valueRef.current}${textToInsert}`);
   }
 
+  async function handleRunLocalWasm() {
+    if (disabled || wasmRunning || language !== "python") return;
+    setWasmRunning(true);
+    try {
+      const res = await runPythonInBrowserWasm(valueRef.current, { english });
+      setWasmResult(res);
+    } finally {
+      setWasmRunning(false);
+    }
+  }
+
   const lineCount = value ? value.split("\n").length : 1;
+
+  if (isStrictMobile) {
+    return (
+      <div
+        className="ib-v5-card"
+        data-testid="mobile-spoken-reasoning-only"
+        style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
+      >
+        <div className="ib-v5-hub-toolbar">
+          <span className="ib-v5-prov-badge is-oral">
+            {copy(
+              "口述算法/架构思路、复杂度与边界追问模式",
+              "Spoken Algorithm, Complexity & Edge-Case Mode",
+            )}
+          </span>
+          {extraToolbarSlot}
+        </div>
+        <p className="ib-v5-section-sub">
+          {copy(
+            "移动端已关闭手敲代码编辑器。请按住语音口述核心数据结构、时间/空间复杂度与异常边界，或补充一行关键复杂度结论。",
+            "Mobile code editor is intentionally disabled. Speak your data structures, complexity, and edge cases.",
+          )}
+        </p>
+        <div className="ib-v5-hub-toolbar">
+          <input
+            type="text"
+            className="ib-v5-plugin-scope-input"
+            disabled={disabled}
+            aria-label={copy("关键复杂度与边界摘要", "Key complexity & boundary note")}
+            placeholder={copy("补充复杂度或边界结论，如 O(N log N) + 幂等去重键…", "e.g. O(N log N) + idempotency key…")}
+            value={mobileKeypoint}
+            onChange={(ev) => setMobileKeypoint(ev.target.value)}
+          />
+          <button
+            type="button"
+            className="ib-v5-btn ib-v5-btn--sm"
+            disabled={disabled || !mobileKeypoint.trim()}
+            onClick={() => {
+              const trimmed = mobileKeypoint.trim();
+              if (!trimmed) return;
+              const sep = value && !value.endsWith("\n") ? "\n" : "";
+              onChange(`${value}${sep}# ${trimmed}\n`);
+              setMobileKeypoint("");
+            }}
+          >
+            {copy("记入思路要点", "Add Note")}
+          </button>
+        </div>
+        {value.trim() ? (
+          <div className="ib-v5-code-card" data-testid="mobile-spoken-outline-preview">
+            {value}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -399,6 +480,26 @@ export function CodeEditor({
         </div>
 
         <div className="cp-mini-ide-toolbar-right">
+          {language === "python" ? (
+            <button
+              type="button"
+              className="cp-mini-ide-tool-btn"
+              disabled={disabled || wasmRunning || !value.trim()}
+              data-testid="pyodide-wasm-run-btn"
+              onClick={() => void handleRunLocalWasm()}
+              title={copy(
+                "在浏览器本地 Pyodide WebAssembly 运行验证（0 字节上云）",
+                "Run locally in browser Pyodide WebAssembly (0 bytes uploaded)",
+              )}
+            >
+              <Play size={12} aria-hidden="true" />
+              <span>
+                {wasmRunning
+                  ? copy("本地 WASM 运行中…", "Running WASM…")
+                  : copy("▶ 浏览器本地 WASM 运行验证", "▶ Browser Local WASM Run")}
+              </span>
+            </button>
+          ) : null}
           {extraToolbarSlot}
           {(starterCode || codeSnippet) && (
             <button
@@ -490,11 +591,39 @@ export function CodeEditor({
         </div>
       )}
 
+      {wasmResult ? (
+        <div
+          className="ib-v5-wasm-box"
+          data-testid="pyodide-wasm-output"
+          data-wasm-mode={wasmResult.mode}
+          style={{ backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
+        >
+          <div className="ib-v5-wasm-head">
+            <span className={`ib-v5-prov-badge ${wasmResult.ok ? "is-llm" : "is-oral"}`}>
+              {wasmResult.mode === "pyodide_wasm"
+                ? copy("Pyodide WebAssembly · 0 字节上云", "Pyodide WebAssembly · 0 Bytes Uploaded")
+                : copy("浏览器本地离线语法核验 · 0 字节上云", "Local Browser Syntax Guard · 0 Bytes Uploaded")}
+            </span>
+            <span className="cp-tabular">{wasmResult.summary}</span>
+          </div>
+          {wasmResult.stdout || wasmResult.stderr ? (
+            <pre className="ib-v5-wasm-out">
+              {[
+                wasmResult.stdout ? `stdout:\n${wasmResult.stdout}` : "",
+                wasmResult.stderr ? `stderr:\n${wasmResult.stderr}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n")}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
+
       <footer className="cp-mini-ide-statusbar" data-testid="ide-status-bar">
         <span className="cp-mini-ide-honest-badge">
           {copy(
-            "静态 Rubric 评审 · 不执行代码 (NOT_EXECUTED)",
-            "Static Rubric Review · Code Not Executed (NOT_EXECUTED)",
+            "服务端不执行代码 (NOT_EXECUTED) · 浏览器本地 Pyodide WASM 零上云验证",
+            "Server Static Rubric (NOT_EXECUTED) · Browser-Local Pyodide WASM Ready",
           )}
         </span>
         <span className="cp-mini-ide-cursor cp-tabular">

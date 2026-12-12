@@ -40,11 +40,11 @@
   max-height: min(86dvh, 720px);
   display: flex;
   flex-direction: column;
-  background: var(--cp-bg-elevated, #ffffff);
-  color: var(--cp-text-primary, #18181b);
-  border-radius: 22px 22px 0 0;
-  border-top: 1px solid var(--cp-border-default, rgba(24, 24, 27, 0.1));
-  box-shadow: 0 -8px 32px rgba(24, 24, 27, 0.18);
+  background-color: var(--bg-surface, var(--cp-bg-elevated));
+  color: var(--cp-text-primary, #1c1a17);
+  border-radius: 20px 20px 0 0;
+  border-top: 1px solid var(--cp-border-default, #ddd7c8);
+  box-shadow: 0 -10px 36px rgba(20, 18, 15, 0.24);
   overflow: hidden;
   padding-bottom: env(safe-area-inset-bottom, 0px);
   animation: cp-m-sheet-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -610,19 +610,24 @@
   }
 
   .interview-app .ia-mobile-menu-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
     border-radius: 9999px;
     border: 0;
     background: transparent;
   }
 
+  .interview-app .ia-location {
+    gap: 4px;
+  }
+
   .interview-app .ia-location strong {
-    font-size: 17px;
+    font-size: 14.5px;
     font-weight: 700;
     letter-spacing: -0.02em;
+    max-width: 92px;
   }
 
   /* Hide desktop-only crowded topbar tools — consolidated into More Sheet & Drawer */
@@ -644,10 +649,10 @@
     align-items: center;
     justify-content: center;
     position: relative;
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
     padding: 0;
     border: 0;
     border-radius: 9999px;
@@ -678,23 +683,30 @@
     padding: 0 4px;
   }
 
-  /* 4-Tab Bottom Bar with active indigo pill */
+  /* 5-Hub Bottom Bar with active Dai-Qing editorial pill */
   .interview-app .ia-mobile-nav {
     min-height: 58px;
-    padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
-    background: var(--cp-bg-surface);
-    border-top: 1px solid var(--cp-border-subtle);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+    background-color: var(--bg-surface, var(--cp-bg-surface));
+    border-top: 1px solid var(--cp-border-default);
     transition: transform 180ms var(--cp-ease-out), opacity 160ms ease;
   }
 
   .interview-app .ia-mobile-nav a {
     min-height: 48px;
-    gap: 3px;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    gap: 2px;
     padding: 4px 2px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
-    border-radius: var(--cp-radius-md);
+    border-radius: var(--cp-radius-sm);
     color: var(--cp-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .interview-app .ia-mobile-nav a.active {
@@ -1574,7 +1586,51 @@
     bottom: 0;
     z-index: 12;
     padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
-    background: var(--cp-bg-surface);
+    background-color: var(--bg-surface, var(--cp-bg-surface));
     border-top: 1px solid var(--cp-border-subtle);
+  }
+
+  /* --- H. Wave 5 390x844 Zero-Overflow & Zero-Code-Editor Mobile Discipline --- */
+  .interview-app .ia-main,
+  .interview-app .ia-stage,
+  .interview-app .ial-page,
+  .interview-app .ia-settings,
+  .interview-app .ia-twin-profile,
+  .interview-app .ib-v5-hub-page {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .interview-app .cp-prose-table-wrap table,
+  .interview-app .ial-page table,
+  .interview-app .ib-v5-table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .interview-app .cp-m-filter-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .interview-app .cp-m-filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .interview-app .ib-v5-pill-strip {
+    display: flex;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .interview-app .cp-mini-ide {
+    display: none !important;
   }
 }

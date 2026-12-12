@@ -1,12 +1,30 @@
 import { getLocale } from '../i18n';
 
-const base = import.meta.env?.VITE_API_BASE || 'http://127.0.0.1:8000/api/v1';
+function resolveDefaultApiBase(): string {
+  const configured = import.meta.env?.VITE_API_BASE;
+  if (configured) return configured;
+  const isNodeRuntime =
+    typeof globalThis !== 'undefined' &&
+    Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node);
+  if (
+    !isNodeRuntime &&
+    typeof window !== 'undefined' &&
+    window.location &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+    !['5173', '5174', '4173'].includes(window.location.port)
+  ) {
+    return `${window.location.origin}/api/v1`;
+  }
+  return 'http://127.0.0.1:8000/api/v1';
+}
+
+const base = resolveDefaultApiBase();
 const initialWorkspace = import.meta.env?.VITE_WORKSPACE || 'personal';
 export const workspaceLogin = import.meta.env?.VITE_AUTH_MODE === 'workspace';
 export const requiresLocalLogin = true;
 
 export function apiBaseUrl(): string {
-  return base;
+  return resolveDefaultApiBase();
 }
 
 function storedWorkspace(): string {
@@ -50,10 +68,12 @@ export function beginLocalSession(slug: string, token: string) {
   if (token) {
     globalThis.sessionStorage?.setItem?.('cp-login-token', token);
     globalThis.sessionStorage?.setItem?.('cp-login-account', 'pat');
+    globalThis.localStorage?.setItem?.('ib-has-session-v3', '1');
     browserAccount = 'pat';
   } else {
     globalThis.sessionStorage?.removeItem?.('cp-login-token');
     globalThis.sessionStorage?.removeItem?.('cp-login-account');
+    globalThis.localStorage?.removeItem?.('ib-has-session-v3');
     browserAccount = undefined;
   }
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
@@ -67,6 +87,7 @@ export function beginCookieWorkspace(slug: string, accountId?: number | string |
   globalThis.sessionStorage?.removeItem?.('cp-login-token');
   globalThis.sessionStorage?.setItem?.('cp-login-account', acct);
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
+  globalThis.localStorage?.setItem?.('ib-has-session-v3', '1');
   browserWorkspace = slug;
   browserAccount = acct;
   notifySessionChanged();
@@ -77,6 +98,7 @@ export function clearLocalSession() {
   globalThis.sessionStorage?.removeItem?.('cp-login-token');
   globalThis.sessionStorage?.removeItem?.('cp-login-account');
   globalThis.localStorage?.removeItem?.('cp-workspace');
+  globalThis.localStorage?.removeItem?.('ib-has-session-v3');
   browserWorkspace = undefined;
   browserAccount = undefined;
   notifySessionChanged();
@@ -87,26 +109,32 @@ export function selectLocalWorkspace(slug: string) {
   globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
 }
 
-export function switchLocalWorkspace(slug: string) {
+export function switchLocalWorkspace(slug: string, options?: { silent?: boolean }) {
   globalThis.localStorage?.setItem?.('cp-workspace', slug);
   globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
   browserWorkspace = slug;
-  notifySessionChanged();
+  if (!options?.silent) {
+    notifySessionChanged();
+  }
 }
 
 export function localFetch(path: string, options: RequestInit = {}) {
   const acct = localAccountScope();
+  const ws = localWorkspace();
   const isCookieSession = Boolean(acct && acct !== 'pat');
+  const rawToken = globalThis.sessionStorage?.getItem?.('cp-login-token') || '';
   const tokenHeader: Record<string, string> = isCookieSession
     ? {}
-    : { 'X-Api-Token': globalThis.sessionStorage?.getItem?.('cp-login-token') || '' };
+    : ws === 'demo' && !rawToken
+      ? {}
+      : { 'X-Api-Token': rawToken };
 
-  return fetch(base + path, {
+  return fetch(resolveDefaultApiBase() + path, {
     credentials: 'include',
     ...options,
     headers: {
       ...tokenHeader,
-      'X-Workspace': localWorkspace(),
+      'X-Workspace': ws,
       'Accept-Language': getLocale(),
       ...options.headers,
     },

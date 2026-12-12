@@ -34,42 +34,20 @@ from app.ai.llm.billing import BillingScope
 T = TypeVar("T", bound=BaseModel)
 
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL | re.IGNORECASE)
+_INNER_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(\{.*?\}|\[.*?\])\n?```", re.DOTALL | re.IGNORECASE)
+_LEADING_THINK_RE = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL | re.IGNORECASE)
 _CONTROL_WS_RE = re.compile(r"[\x00-\x1f\x7f<>]+")
+MIN_STRUCTURED_OUTPUT_TOKENS = 2048
 
-_STRIPPED_STRICT_CONSTRAINT_KEYS = frozenset(
-    {
-        "default",
-        "minLength",
-        "maxLength",
-        "minItems",
-        "maxItems",
-        "minimum",
-        "maximum",
-        "exclusiveMinimum",
-        "exclusiveMaximum",
-        "multipleOf",
-        "pattern",
-        "format",
-        "examples",
-    }
-)
+_STRIPPED_STRICT_CONSTRAINT_KEYS = frozenset({
+    "default", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum",
+    "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "pattern", "format", "examples",
+})
 
-_INCOMPATIBLE_STRICT_STRUCTURAL_KEYS = frozenset(
-    {
-        "oneOf",
-        "allOf",
-        "not",
-        "if",
-        "then",
-        "else",
-        "prefixItems",
-        "uniqueItems",
-        "patternProperties",
-        "unevaluatedProperties",
-        "dependentSchemas",
-        "discriminator",
-    }
-)
+_INCOMPATIBLE_STRICT_STRUCTURAL_KEYS = frozenset({
+    "oneOf", "allOf", "not", "if", "then", "else", "prefixItems", "uniqueItems",
+    "patternProperties", "unevaluatedProperties", "dependentSchemas", "discriminator",
+})
 
 _VALID_SCHEMA_NODE_ANCHORS = frozenset({"type", "$ref", "anyOf", "enum", "const"})
 _MAX_NEG_CACHE_ENTRIES = 256
@@ -249,24 +227,25 @@ def compile_strict_response_format(schema: type[BaseModel]) -> dict[str, Any] | 
     }
 
 
-def extract_json_text(raw_text: str) -> str:
-    """Extract clean JSON text (stripping outer Markdown fences) and reject NaN/Infinity."""
-    stripped = raw_text.strip()
-    fence = _CODE_FENCE_RE.match(stripped)
-    candidate = fence.group(1).strip() if fence else stripped
-    json.loads(
-        candidate,
+def _strict_json_loads(text: str) -> Any:
+    return json.loads(
+        text,
         parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-finite JSON constant: {c}")),
     )
+
+
+def extract_json_text(raw_text: str) -> str:
+    """Extract clean JSON text (stripping `<think>` blocks & outer Markdown fences) and reject NaN/Infinity."""
+    stripped = _LEADING_THINK_RE.sub("", raw_text).strip()
+    fence = _CODE_FENCE_RE.match(stripped)
+    candidate = fence.group(1).strip() if fence else stripped
+    _strict_json_loads(candidate)
     return candidate
 
 
 def extract_json_object(raw_text: str) -> Any:
     """Decode a JSON value strictly (rejecting NaN/Infinity), stripping outer Markdown fences if present."""
-    return json.loads(
-        extract_json_text(raw_text),
-        parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-finite JSON constant: {c}")),
-    )
+    return _strict_json_loads(extract_json_text(raw_text))
 
 
 def _clean_diag_token(raw: object, max_len: int) -> str:
@@ -301,6 +280,22 @@ async def _deliver_final_callback(cb: Any, text: str) -> None:
         await maybe
 
 
+def _inject_json_schema_tail(messages: Sequence[Mapping[str, Any]], schema: type[BaseModel]) -> list[dict[str, Any]]:
+    """Append compact target JSON Schema to the final user message for `json_object` dialects (keeps messages[0] byte-constant)."""
+    copied = [dict(m) for m in messages]
+    if not copied or copied[-1].get("role") != "user" or not isinstance(copied[-1].get("content"), str):
+        return copied
+    if "<required_json_schema>" in copied[-1]["content"]:
+        return copied
+    compact_schema = json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+    copied[-1]["content"] = (
+        f"{copied[-1]['content']}\n\n<required_json_schema>\n"
+        f"Return ONLY one valid JSON object strictly conforming to this JSON Schema:\n{compact_schema}\n"
+        "</required_json_schema>"
+    )
+    return copied
+
+
 async def run_structured_completion(
     adapter: Any,
     messages: Sequence[Mapping[str, Any]],
@@ -310,6 +305,7 @@ async def run_structured_completion(
     repair_shots: int = 0,
     billing_scope: BillingScope | None = None,
     prompt_bundle: str | None = None,
+    inject_schema_hint: bool = False,
     **kwargs: Any,
 ) -> StructuredCallResult[T]:
     """Execute a schema-constrained completion with automatic dialect fallback & bounded path repair."""
@@ -326,6 +322,7 @@ async def run_structured_completion(
     dialect = resolve_dialect(effective_cfg.get("provider"), effective_cfg.get("model"))
     can_try_schema = dialect.supports_json_schema and not _is_endpoint_schema_unsupported(effective_cfg)
     strict_format = compile_strict_response_format(schema) if can_try_schema else None
+    json_object_msgs = _inject_json_schema_tail(messages, schema) if inject_schema_hint else messages
 
     calls = 0
     total_usage: dict[str, int] | None = None
@@ -347,7 +344,7 @@ async def run_structured_completion(
             _mark_endpoint_schema_unsupported(effective_cfg)
             mode = "json_object_fallback"
             res = await adapter.complete(
-                messages,
+                json_object_msgs,
                 cfg=effective_cfg,
                 json_mode=True,
                 billing_scope=_child_scope(billing_scope, "schema_fallback"),
@@ -359,7 +356,7 @@ async def run_structured_completion(
     else:
         mode = "json_object"
         res = await adapter.complete(
-            messages,
+            json_object_msgs,
             cfg=effective_cfg,
             json_mode=True,
             billing_scope=billing_scope,
@@ -417,8 +414,9 @@ async def run_structured_completion(
             + "\n".join(f"- {line}" for line in diag)
             + "\nReturn ONLY one corrected JSON object conforming strictly to the required schema."
         )
+        base_msgs = messages if (mode == "json_schema" and strict_format is not None) else json_object_msgs
         repair_messages = [
-            *messages,
+            *base_msgs,
             {"role": "assistant", "content": last_raw[:4000]},
             {"role": "user", "content": repair_instruction},
         ]

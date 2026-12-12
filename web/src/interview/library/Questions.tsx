@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { api, workspaceStorageKey, type BankData, type QuestionDetail } from "../../api/client";
 import { bankSourcePresentation } from "../../lib/bankSource";
+import { humanizeInternalEnum } from "../kit/EditorialProvenance";
 import { UnifiedProse } from "../kit/UnifiedProse";
 import { useBankInventory } from "./useBankInventory";
 import {
@@ -523,6 +524,7 @@ export default function Questions() {
                 title={question.title}
                 subtitle={[
                   question.topic,
+                  question.qtype ? humanizeInternalEnum(question.qtype, false) : "",
                   bankSourcePresentation({ ...question, company: question.company ?? "" }).company,
                   ...(question.tags ?? []),
                 ]

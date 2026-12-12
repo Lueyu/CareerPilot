@@ -46,6 +46,7 @@ class ProviderModelIn(BaseModel):
 class ProviderUpsertIn(BaseModel):
     provider: str | None = Field(default=None, max_length=64)
     name: str | None = Field(default=None, max_length=120)
+    label: str | None = Field(default=None, max_length=120)
     base_url: str = Field(default="", max_length=512)
     api_key: str | None = Field(default=None, max_length=512)
     models: list[ProviderModelIn] = Field(default_factory=list, max_length=64)
@@ -116,7 +117,7 @@ async def upsert_model_provider(
     incoming_key = (body.api_key or "").strip()
     effective_key = incoming_key if incoming_key else (existing["api_key"] if existing else "")
     effective_provider = (body.provider or (existing["provider"] if existing else pid)).strip().lower()
-    effective_name = (body.name or (existing["name"] if existing else effective_provider)).strip()
+    effective_name = (body.name or body.label or (existing["name"] if existing else effective_provider)).strip()
     effective_base_url = base_url or (existing["base_url"] if existing else "")
 
     models_payload: list[dict[str, Any]] = []

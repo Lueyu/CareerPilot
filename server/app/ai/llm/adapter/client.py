@@ -34,48 +34,14 @@ class AgentAdapter:
     async def _effective(self) -> dict[str, Any]:
         return await _pkg().get_llm_config()
 
-    async def _effective_for_workspace(self, workspace_id: int) -> dict[str, Any]:
-        is_owner = False
-        account_id: int | None = None
-        try:
-            from sqlalchemy import or_
+    async def _effective_for_workspace(self, workspace_id: int, *, session: Any = None) -> dict[str, Any]:
+        from app.ai.llm.workspace_resolver import resolve_workspace_owner_context
 
-            from app.db import SessionLocal
-            from app.models.auth import AuthAccount
-            from app.models.workspace import Workspace
-            from app.platform.auth.local_credentials import tenant_workspace_ids
-
-            async with SessionLocal() as session:
-                ws = await session.get(Workspace, workspace_id)
-                acct: AuthAccount | None = None
-                if ws is not None and ws.owner_account_id is not None:
-                    acct = await session.get(AuthAccount, ws.owner_account_id)
-                if acct is None:
-                    acct = (
-                        await session.execute(
-                            select(AuthAccount).where(AuthAccount.workspace_id == workspace_id)
-                        )
-                    ).scalar_one_or_none()
-                if acct is not None:
-                    is_owner = bool(acct.is_owner)
-                    account_id = int(acct.id)
-                elif ws is not None:
-                    isolated = await session.scalar(
-                        select(Workspace.id).where(
-                            Workspace.id == workspace_id,
-                            or_(
-                                Workspace.id.in_(tenant_workspace_ids()),
-                                Workspace.slug.like("u-%"),
-                            ),
-                        )
-                    )
-                    if isolated is None and ws.owner_account_id is None and ws.slug == _pkg().get_settings().default_workspace_slug:
-                        is_owner = True
-                    elif isolated is None and ws.owner_account_id is None and ws.slug.startswith("test-"):
-                        is_owner = True
-        except Exception:
-            is_owner = False
-        resolved = await get_workspace_llm_config(workspace_id, is_owner=is_owner)
+        default_slug = getattr(_pkg().get_settings(), "default_workspace_slug", "personal")
+        is_owner, account_id = await resolve_workspace_owner_context(
+            session, workspace_id, default_slug=default_slug
+        )
+        resolved = await get_workspace_llm_config(workspace_id, is_owner=is_owner, session=session)
         if account_id is not None and "account_id" not in resolved:
             resolved = {**resolved, "account_id": account_id}
         return resolved
@@ -115,6 +81,7 @@ class AgentAdapter:
         prompt_bundle: str | None = None,
         cache_prefix: bool = True,
         prompt_cache_key: str | None = None,
+        max_tokens: int | None = None,
     ) -> LLMCallResult:
         """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
@@ -129,7 +96,7 @@ class AgentAdapter:
                 ws_id = billing_scope.workspace_id if billing_scope is not None else None
                 effective_fn = getattr(self._effective, "__func__", self._effective)
                 if ws_id is not None and effective_fn is _DEFAULT_ADAPTER_EFFECTIVE:
-                    cfg = await self._effective_for_workspace(ws_id)
+                    cfg = await self._effective_for_workspace(ws_id, session=session)
                 else:
                     cfg = await self._effective()
                 if replay_transport is None and isinstance(cfg, Mapping):
@@ -202,7 +169,10 @@ class AgentAdapter:
             "messages": wire_messages,
             "temperature": 0.2,
         }
-        payload["max_tokens"] = cfg.get("output_limit", _pkg().get_settings().private_llm_max_output_tokens)
+        if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0:
+            payload["max_tokens"] = min(max_tokens, 32000)
+        else:
+            payload["max_tokens"] = cfg.get("output_limit", _pkg().get_settings().private_llm_max_output_tokens)
         if billing_scope is None and trace is not None and getattr(trace, "workspace_id", None) is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
         effective_pck = prompt_cache_key

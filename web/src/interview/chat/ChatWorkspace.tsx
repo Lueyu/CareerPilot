@@ -17,6 +17,7 @@ import {
 import { packsApi, type PackSummary } from "../../api/packs";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
+import { humanizeInternalEnum } from "../kit/EditorialProvenance";
 import { setLocale, useLocale, useT } from "../../i18n";
 import { useOptionalInterviewAppearance } from "../appearance";
 import { setTactileSoundEnabled } from "../kit/tactileFeedback";
@@ -2258,6 +2259,74 @@ function Conversation({
             }}
           >
             <div className="ia-chat-content">
+              <div className="ib-v5-feynman-strip" data-testid="feynman-companion-strip">
+                <span className="ib-v5-feynman-rule" data-testid="feynman-grading-isolation-badge">
+                  <KitIcon name="sparkles" size={13} />
+                  <span>
+                    {label(
+                      "费曼伴学态 · 仅更新薄弱记忆权重，不直接调高能力雷达",
+                      "Feynman Companion · Updates memory weights only (radar isolated)",
+                    )}
+                  </span>
+                </span>
+                <div className="ib-v5-skill-pills">
+                  <button
+                    type="button"
+                    className="ib-v5-skill-pill"
+                    data-testid="feynman-pill-cold-start"
+                    onClick={() => {
+                      const intakeResolved = resolveSkillAlias("profile", availableSkills);
+                      const sk = intakeResolved.skill ?? getBuiltinSkill("grill", availableSkills);
+                      if (sk) {
+                        handleSelectSkill(sk, undefined, intakeResolved.defaultParams);
+                      } else {
+                        put(
+                          label(
+                            "启动反向访谈冷启动建档：结合我的简历与代码库，帮我梳理核心架构亮点与 30 问防线。",
+                            "Start reverse-interview cold-start intake on my resume and repository.",
+                          ),
+                        );
+                      }
+                      composerTextareaRef.current?.focus?.();
+                    }}
+                  >
+                    <span>{label("/反向访谈冷启动建档", "/Reverse-Interview Intake")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ib-v5-skill-pill"
+                    data-testid="feynman-pill-debrief"
+                    onClick={() => setDebriefOpen(true)}
+                  >
+                    <span>{label("/考后口述复盘", "/Post-Interview Debrief")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ib-v5-skill-pill"
+                    data-testid="feynman-pill-podcast"
+                    onClick={() => {
+                      put(
+                        label(
+                          "请把本轮薄弱考点与项目证据合成为一期 8 分钟双人通勤播客（面试官追问 + 架构师拆解）。",
+                          "Synthesize my current weak spots and project evidence into an 8-minute dual-host commute podcast.",
+                        ),
+                      );
+                      composerTextareaRef.current?.focus?.();
+                    }}
+                  >
+                    <span>{label("/生成双人通勤播客", "/Dual-Host Commute Podcast")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ib-v5-skill-pill is-accent"
+                    data-testid="feynman-pill-voice-mock"
+                    onClick={() => setVoiceCallOpen(true)}
+                  >
+                    <span>{label("开启全屏语音模拟面", "Full-Screen Voice Mock")}</span>
+                  </button>
+                </div>
+              </div>
+
               {!isMinimalEmpty && (
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
@@ -2268,7 +2337,8 @@ function Conversation({
                       data-testid="open-debrief-panel-btn"
                       onClick={() => setDebriefOpen(true)}
                     >
-                      <span>🧭 {label("面后复盘", "Debrief")}</span>
+                      <KitIcon name="history" size={14} />
+                      <span>{label("面后复盘", "Debrief")}</span>
                     </button>
                     <button
                       type="button"
@@ -2276,7 +2346,8 @@ function Conversation({
                       data-testid="open-voice-call-pod-btn"
                       onClick={() => setVoiceCallOpen(true)}
                     >
-                      <span>🎙️ {label("语音通话舱", "Voice Call")}</span>
+                      <KitIcon name="audio" size={14} />
+                      <span>{label("语音模拟面", "Voice Mock")}</span>
                     </button>
                   </div>
                 </header>
@@ -2391,8 +2462,8 @@ function Conversation({
                         ? label("先建立你的专属面试档案", "Build your personal interview profile")
                         : heroStage.targetRole
                           ? label(
-                              `冲刺 ${heroStage.targetRole}${heroStage.targetLevel ? ` · ${heroStage.targetLevel}` : ""}`,
-                              `Prep for ${heroStage.targetRole}${heroStage.targetLevel ? ` · ${heroStage.targetLevel}` : ""}`,
+                              `冲刺 ${humanizeInternalEnum(heroStage.targetRole, false)}${heroStage.targetLevel ? ` · ${humanizeInternalEnum(heroStage.targetLevel, false)}` : ""}`,
+                              `Prep for ${humanizeInternalEnum(heroStage.targetRole, true)}${heroStage.targetLevel ? ` · ${humanizeInternalEnum(heroStage.targetLevel, true)}` : ""}`,
                             )
                           : label("继续你的定向面试备战", "Continue your interview prep")}
                     </h1>
@@ -2496,17 +2567,27 @@ function Conversation({
                         type="button"
                         className="cp-voice-pod-launch-btn"
                         data-testid="hero-voice-call-pod-btn"
+                        style={{
+                          background: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          border: "1px solid var(--border-hairline)",
+                        }}
                         onClick={() => setVoiceCallOpen(true)}
                       >
-                        <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
+                        <span>{label("启动语音模拟面", "Start Voice Mock")}</span>
                       </button>
                       <button
                         type="button"
                         className="cp-voice-pod-launch-btn"
                         data-testid="hero-debrief-panel-btn"
+                        style={{
+                          background: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          border: "1px solid var(--border-hairline)",
+                        }}
                         onClick={() => setDebriefOpen(true)}
                       >
-                        <span>🧭 {label("真题复盘审核", "Interview Debrief")}</span>
+                        <span>{label("真题复盘审核", "Interview Debrief")}</span>
                       </button>
                     </div>
                   </section>

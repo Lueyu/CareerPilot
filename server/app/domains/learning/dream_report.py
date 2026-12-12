@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.memory.long_term.dream_induction import synthesize_dream_drafts_default
 from app.ai.memory.long_term.dreaming import (
     DEFAULT_NIGHTLY_TOKEN_BUDGET,
     DREAM_REPORT_EVENT_KIND,
@@ -192,43 +193,28 @@ async def _domain_generate_drafts(
     workspace: Workspace,
     *,
     weak_spots: Sequence[Mapping[str, Any]] = (),
-    **_kwargs: Any,
+    date_shanghai: str = "",
+    llm_adapter: Any = None,
+    llm_config: Mapping[str, Any] | None = None,
+    **kwargs: Any,
 ) -> dict[str, Any]:
-    """Build domain-enriched retest question drafts and morning podcast script draft (read-only)."""
+    """Build domain-enriched retest question drafts and morning podcast script draft via structured LLM."""
     skill_ids = sorted({int(s["skill_id"]) for s in weak_spots if s.get("skill_id") is not None})
     skill_names: dict[int, str] = {}
     if skill_ids:
         for sk in (await session.scalars(select(Skill).where(Skill.id.in_(skill_ids)))).all():
             skill_names[sk.id] = sk.name
 
-    retests = [
-        {
-            "title": f"明日复测：{spot['title']}"[:120],
-            "target_skill": skill_names.get(int(spot["skill_id"]), str(spot.get("skill_id")))
-            if spot.get("skill_id") is not None
-            else (workspace.target_role or "core"),
-            "question_stem": f"结合你目标岗位（{workspace.target_role}）与真实项目，完整阐述「{spot['title']}」的方案取舍与边界。",
-            "rubric_hint": str(spot.get("detail") or "")[:180],
-            "evidence_ref": str(spot.get("evidence_ref") or ""),
-        }
-        for spot in list(weak_spots)[:3]
-    ] or [
-        {
-            "title": "明日复测：核心项目架构与个人归因",
-            "target_skill": workspace.target_role or "core",
-            "question_stem": "请用 90 秒按“结论先行 → 量化基线 → 代价权衡”讲清你的代表项目。",
-            "rubric_hint": "避免“我们”代替个人归因，需明确可验证指标。",
-            "evidence_ref": "dreaming_default",
-        }
-    ]
-    topics = "、".join(str(s["title"]) for s in list(weak_spots)[:2]) or "核心项目复盘"
-    podcast = {
-        "title": f"{workspace.target_role} · 晨间复盘播客",
-        "topic": topics[:120],
-        "estimated_minutes": 5,
-        "script_text": f"早上好，昨晚 Dreaming 梳理了你在「{topics[:80]}」的关键盲区，建议今天先完成 {len(retests)} 道 90 秒复测热身。",
-    }
-    return {"retest_drafts": retests, "podcast_script": podcast, "tokens_used": 0}
+    return await synthesize_dream_drafts_default(
+        session,
+        workspace,
+        weak_spots=weak_spots,
+        date_shanghai=date_shanghai,
+        skill_names=skill_names,
+        llm_adapter=llm_adapter,
+        llm_config=llm_config,
+        **kwargs,
+    )
 
 
 def build_dreaming_hooks() -> DreamingHooks:

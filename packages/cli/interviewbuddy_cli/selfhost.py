@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable, Mapping
 import os
-from pathlib import Path
 import secrets
 import shutil
 import socket
@@ -13,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import webbrowser
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-import webbrowser
 
 import httpx
 
@@ -204,7 +204,7 @@ def _run_subprocess(
 def _spawn_detached_agent(ib_home: Path, _server_url: str) -> int:
     log_path = ib_home / "logs" / "agent.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "interviewbuddy_cli.main", "--ib-home", str(ib_home), "agent"]
+    cmd = [sys.executable, "-m", "interviewbuddy_cli.main", "--ib-home", str(ib_home), "daemon", "start", "--foreground"]
     kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "shell": False,

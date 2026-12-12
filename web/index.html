@@ -1,35 +1,51 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light" data-ib-theme="day">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="InterviewBuddy 职业进阶平台：管理目标岗位、私有题库、学习记录和项目经历。" />
-    <meta name="theme-color" content="#0a0f1a" />
+    <meta name="description" content="InterviewBuddy v3 端云协同 AI 工程费曼伴学与源码实证面试工作台。" />
+    <meta name="theme-color" content="#F6F3EC" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>InterviewBuddy · 职业进阶平台</title>
+    <title>InterviewBuddy · 端云协同 AI 工程费曼工作台</title>
     <script>
       (function () {
         try {
+          var v3 = localStorage.getItem('ib-theme-v3');
           var ws =
             sessionStorage.getItem('cp-login-workspace') ||
             localStorage.getItem('cp-workspace') ||
             'personal';
           var key = ws === 'personal' ? 'cp-theme' : 'cp-theme:' + ws;
           var pref = localStorage.getItem(key) || localStorage.getItem('cp-theme');
-          var dark =
-            pref === 'dark' ||
-            (pref !== 'light' &&
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var path = (window.location && window.location.pathname) || '/';
+          var isPublicEntry =
+            path === '/' ||
+            path === '/welcome' ||
+            path === '/login' ||
+            path === '/register' ||
+            path === '/docs' ||
+            path.indexOf('/docs/') === 0;
+          var dark;
+          if (v3 === 'night' || pref === 'dark') {
+            dark = true;
+          } else if (v3 === 'day' || pref === 'light' || isPublicEntry) {
+            dark = false;
+          } else {
+            dark = Boolean(
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+            );
+          }
           var theme = dark ? 'dark' : 'light';
+          var ibTheme = dark ? 'night' : 'day';
           var root = document.documentElement;
           root.dataset.theme = theme;
+          root.dataset.ibTheme = ibTheme;
           root.style.colorScheme = theme;
-          root.style.backgroundColor = dark ? '#101016' : '#f6f5f0';
+          root.style.backgroundColor = dark ? '#141311' : '#F6F3EC';
         } catch (e) {
           /* ignore storage access errors */
         }

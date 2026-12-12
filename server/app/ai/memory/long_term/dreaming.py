@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import re
 import sys
 from typing import Any, Literal
 from uuid import uuid4
@@ -19,8 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.contracts.specs import PolicyPrincipal, RuntimeCapabilities
 from app.ai.harness.policy import PolicyEngine, PolicyTarget
+from app.ai.llm.billing import BillingScope
+from app.ai.llm.workspace_resolver import build_generation_provenance, resolve_workspace_llm_adapter
 from app.ai.memory.long_term.conflict import detect_conflicting_active_memory
 from app.ai.memory.long_term.consolidator import apply_autonomous_memory_write
+from app.ai.memory.long_term.dream_induction import (
+    AGENT_MD_EXTERNAL_HEADER, AGENT_MD_INTERNAL_HEADER, AGENT_MD_MAX_CHARS, AGENT_MD_MAX_ENTRIES_PER_SECTION,
+    AGENT_MD_PATH, build_degraded_dream_drafts, induce_agent_md_default, synthesize_dream_drafts_default,
+)
 from app.ai.memory.long_term.nli_resolver import find_similar_active_memories_pgvector, normalize_memory_text, resolve_memory_conflict_nli
 from app.ai.memory.long_term.taxonomy import SYSTEM_PROTECTED_TYPES, is_expired
 from app.ai.telemetry.tracing import emit_event
@@ -28,16 +33,12 @@ from app.models import AppSetting, Evidence, Exam, ExamAnswer, ExamQuestion, Kno
 from app.platform.auth.secret_storage import SecretStorageError, open_setting
 from app.platform.runtime.profile import get_profile_defaults
 from app.platform.runtime.spend_fuse import is_spend_fuse_tripped
-from app.platform.workspace.authored_store import get_authored_store
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
 DEFAULT_NIGHTLY_TOKEN_BUDGET, MIN_NIGHTLY_TOKEN_BUDGET, MAX_NIGHTLY_TOKEN_BUDGET = 1_000_000, 10_000, 5_000_000
 DEFAULT_IDLE_HOURS = 2.0
 DREAM_REPORT_EVENT_KIND, DREAM_BATCH_TOOL_NAME = "memory.dream_report", "dreaming_batch_apply"
-AGENT_MD_PATH, AGENT_MD_INTERNAL_HEADER, AGENT_MD_EXTERNAL_HEADER = "agent.md", "## 对内讲解风格", "## 对外考场标尺"
-AGENT_MD_MAX_ENTRIES_PER_SECTION, AGENT_MD_MAX_CHARS = 8, 600
 EVIDENCE_TABLES_READONLY: tuple[str, ...] = ("exams", "exam_questions", "exam_answers", "evidence", "skill_states", "competency_snapshots")
-_FRICTION_RE = re.compile(r"(?:没听懂|没看懂|太抽象|听不懂|说人话|先给结论|先说结论|给个?类比|举例说明|详细点|精简点|don't understand|too abstract|use an analogy)", re.I)
 
 
 class _DreamBudgetExceeded(RuntimeError):
@@ -214,29 +215,39 @@ async def _phase1_consolidate_and_link(
             continue
         hit, is_exact = detect_conflicting_active_memory(older_pool, mtype=newer.mtype, content=newer.content, slot=newer.slot_key)
         target_old: MemoryItem | None = hit if (hit is not None and not is_exact) else None
+        if target_old is None and newer.slot_key:
+            target_old = next((r for r in older_pool if r.mtype == newer.mtype and r.slot_key == newer.slot_key), None)
         rationale, confidence = "same_slot_or_topic_conflict", 0.85
+        nli_used = False
         if adapter is not None and llm_config is not None and tracker.can_spend():
+            nli_scope = BillingScope(workspace.id, "dreaming:nli_resolve")
             try:
                 if target_old is not None:
-                    v = await resolve_memory_conflict_nli({"mtype": newer.mtype, "content": newer.content, "semantic_topic": newer.slot_key or "", "is_correction": True}, [(target_old, 0.8)], adapter=adapter, llm_config=llm_config)  # type: ignore[arg-type]
+                    v = await resolve_memory_conflict_nli({"mtype": newer.mtype, "content": newer.content, "semantic_topic": newer.slot_key or "", "is_correction": True}, [(target_old, 0.8)], adapter=adapter, llm_config=llm_config, billing_scope=nli_scope)  # type: ignore[arg-type]
+                    nli_used = str(v.get("mode") or "").startswith("llm_")
                     rationale, confidence = str(v.get("rationale") or rationale), float(v.get("confidence") or 0.85)
                     if v.get("decision") == "NOOP":
                         target_old = None
                 elif (older_nb := [(it, s) for it, s in await find_similar_active_memories_pgvector(session, workspace_id=workspace.id, content=newer.content, mtype=newer.mtype, limit=3) if it.id < newer.id and it.id not in superseded_old]):
-                    v = await resolve_memory_conflict_nli({"mtype": newer.mtype, "content": newer.content, "semantic_topic": newer.slot_key or ""}, older_nb, adapter=adapter, llm_config=llm_config)  # type: ignore[arg-type]
+                    v = await resolve_memory_conflict_nli({"mtype": newer.mtype, "content": newer.content, "semantic_topic": newer.slot_key or ""}, older_nb, adapter=adapter, llm_config=llm_config, billing_scope=nli_scope)  # type: ignore[arg-type]
+                    nli_used = str(v.get("mode") or "").startswith("llm_")
                     if v.get("decision") == "SUPERSEDE" and isinstance(v.get("target_memory_id"), int):
                         target_old = next((it for it, _ in older_nb if it.id == v["target_memory_id"]), None)
                         rationale, confidence = str(v.get("rationale") or rationale), float(v.get("confidence") or 0.85)
             except _DreamBudgetExceeded:
                 pass
         if target_old is not None and target_old.mtype not in SYSTEM_PROTECTED_TYPES:
+            needs_disambig = bool(
+                (isinstance(newer.meta, Mapping) and newer.meta.get("requires_disambiguation"))
+                or (nli_used and confidence < 0.72)
+            )
             superseded_old.add(target_old.id)
             await session.execute(pg_insert(KnowledgeLink).values(
                 workspace_id=workspace.id, src_kind="memory", src_id=str(newer.id), dst_kind="memory", dst_id=str(target_old.id),
-                relation="contradicts", provenance="dreaming", confidence=float(max(0.0, min(1.0, confidence))), meta={"rationale": rationale[:200]},
+                relation="contradicts", provenance="dreaming", confidence=float(max(0.0, min(1.0, confidence))), meta={"rationale": rationale[:200], "major_conflict": needs_disambig},
             ).on_conflict_do_nothing(constraint="uq_knowledge_links_edge"))
             contradictions_linked += 1
-            proposals.append({"kind": "memory_maintenance", "action": "supersede_memory", "new_id": newer.id, "old_id": target_old.id, "mtype": target_old.mtype, "content": newer.content[:160], "reason": rationale})
+            proposals.append({"kind": "memory_maintenance", "action": "supersede_memory", "new_id": newer.id, "old_id": target_old.id, "mtype": target_old.mtype, "content": newer.content[:160], "reason": rationale, "major_conflict": needs_disambig})
             consolidated_count += 1
         if tracker.exhausted:
             break
@@ -285,72 +296,8 @@ async def _phase2_extract_weak_spots(session: AsyncSession, workspace: Workspace
     return weak_spots, proposals
 
 
-def _parse_and_render_agent_md(raw_text: str, new_entry: str) -> str:
-    internal_lines, external_lines, section = [], [], None
-    for line in (raw_text or "").splitlines():
-        s = line.strip()
-        if s.startswith("## "):
-            section = "internal" if "对内讲解风格" in s else ("external" if "对外考场标尺" in s else None)
-        elif s and section == "internal":
-            internal_lines.append(s[2:].strip() if s.startswith("- ") else s)
-        elif s and section == "external":
-            external_lines.append(line.rstrip())
-    deduped, seen = [], set()
-    for item in [*internal_lines, new_entry]:
-        clean = re.sub(r"\s+", " ", item).strip().lstrip("- ").strip()[:90]
-        if clean and (norm := normalize_memory_text(clean)) not in seen:
-            seen.add(norm)
-            deduped.append(clean)
-    deduped, ext_block = deduped[-AGENT_MD_MAX_ENTRIES_PER_SECTION:], external_lines or ["- 目标：保持目标岗位与职级专业度标尺（考场表达不被降格为大白话）"]
-    def _assemble(items: list[str]) -> str:
-        return f"{AGENT_MD_INTERNAL_HEADER}\n" + ("\n".join(f"- {it}" for it in items) if items else "- （暂无新增讲解偏好）") + f"\n\n{AGENT_MD_EXTERNAL_HEADER}\n" + "\n".join(ext_block) + "\n"
-    rendered = _assemble(deduped)
-    while len(rendered) > AGENT_MD_MAX_CHARS and len(deduped) > 1:
-        deduped.pop(0)
-        rendered = _assemble(deduped)
-    return rendered[:AGENT_MD_MAX_CHARS]
-
-
-async def induce_agent_md_default(session: AsyncSession, workspace: Workspace, *, comprehension_signals: Sequence[str] = (), **_kwargs: Any) -> dict[str, Any]:
-    """Built-in AuthoredStore dual-track `agent.md` fallback (`<=8` entries/section, `<=600` chars, T1 undo)."""
-    signals = list(comprehension_signals)
-    if not signals:
-        rows = (await session.scalars(select(StudyMessage.content).join(StudySession, StudyMessage.session_id == StudySession.id).where(StudySession.workspace_id == workspace.id, StudyMessage.role == "user").order_by(StudyMessage.id.desc()).limit(20))).all()
-        signals = [str(c)[:120] for c in rows if _FRICTION_RE.search(str(c or ""))]
-    if not signals:
-        return {"updated": False, "audit_id": None, "summary": "", "tokens_used": 0}
-    store = get_authored_store(session)
-    existing = await store.get(workspace.id, AGENT_MD_PATH)
-    rule = "先给一句顶层结论，再用类比与具体案例展开" if any("结论" in s for s in signals) else "先用通俗生活类比讲清直觉，再给具体数据样例与源码模块"
-    new_content = _parse_and_render_agent_md(existing.content if existing else "", rule)
-    if existing is not None and existing.content.strip() == new_content.strip():
-        return {"updated": False, "audit_id": None, "summary": "", "tokens_used": 0}
-    from app.ai.harness.tools.generic.errors import write_config_audit_log
-    from app.ai.harness.tools.registry import AgentToolContext
-
-    saved = await store.put(workspace.id, AGENT_MD_PATH, new_content)
-    ctx = AgentToolContext(workspace_id=workspace.id, account_id=workspace.owner_account_id)
-    snap = {"op": "update", "file_path": AGENT_MD_PATH, "existed": existing is not None, **({"content": existing.content} if existing is not None else {})}
-    audit = await write_config_audit_log(
-        session, ctx=ctx, domain="profile_doc", action="profile_doc.update", summary=f"Dreaming 夜间归纳对内讲解偏好：{rule}",
-        risk_tier="T1", target_ref=f"profile_doc:{AGENT_MD_PATH}",
-        before={"_undo_kind": "resource_op", "_resource_kind": "profile_doc", "_undo_op": "update", "op": "update", "before": snap},
-        after={"file_path": AGENT_MD_PATH, "version": saved.version, "content_sha256": saved.content_sha256}, undo_supported=True,
-    )
-    return {"updated": True, "audit_id": audit.id, "summary": f"新增对内讲解偏好：{rule}", "tokens_used": 0}
-
-
 def _default_retest_and_podcast_drafts(weak_spots: Sequence[Mapping[str, Any]], date_shanghai: str) -> dict[str, Any]:
-    retests = [
-        {"title": f"明日复测：{s['title']}"[:120], "target_skill": str(s.get("skill_id") or "core"), "question_stem": f"请结合你的真实项目，讲清楚「{s['title']}」的核心权衡与失效边界。", "rubric_hint": str(s.get("detail") or "")[:180], "evidence_ref": str(s.get("evidence_ref") or "")}
-        for s in list(weak_spots)[:3]
-    ] or [{"title": "明日复测：核心项目架构归因", "target_skill": "core", "question_stem": "请用 90 秒讲清你最近核心项目的个人技术决策与量化收益。", "rubric_hint": "先给结论，再给基线→优化后对比与代价。", "evidence_ref": "dreaming_default"}]
-    topics = "、".join(str(s["title"]) for s in list(weak_spots)[:2]) or "核心项目复盘与高频表达习惯"
-    return {
-        "retest_drafts": retests,
-        "podcast_script": {"title": f"{date_shanghai} 晨间复盘播客", "topic": topics[:120], "estimated_minutes": 5, "script_text": f"早上好，昨晚我们整理了你在「{topics[:80]}」的薄弱证据，今天先用一道 90 秒复测热身再进入实战。"},
-        "tokens_used": 0,
-    }
+    return build_degraded_dream_drafts(weak_spots, date_shanghai)
 
 
 async def _apply_single_proposal(session: AsyncSession, workspace_id: int, prop: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -453,12 +400,36 @@ async def _enforce_dream_policy(
     from app.ai.harness.tools.generic.errors import persist_policy_proposal
     from app.ai.harness.tools.registry import AgentToolContext
 
+    major_conflicts = [p for p in proposals if p.get("major_conflict")]
+    routine_proposals = [p for p in proposals if not p.get("major_conflict")]
+    ctx = AgentToolContext(workspace_id=workspace.id, is_owner=is_owner, account_id=account_id, channel="web")
+
+    if approval_mode == "auto" and major_conflicts:
+        audit_ids: list[int] = []
+        if routine_proposals:
+            aid, _ = await _apply_batch_and_audit(
+                session, ctx, routine_proposals, risk_tier="T1",
+                summary=f"Dreaming 静默应用 {len(routine_proposals)} 项常规记忆与复测任务",
+                target_ref=f"dreaming:auto:{workspace.id}", run_id=run_id,
+            )
+            audit_ids.append(aid)
+        principal = PolicyPrincipal(is_owner=is_owner, is_demo=bool(getattr(workspace, "is_demo", False) or workspace.slug == "demo"), channel="web", account_id=account_id, workspace_id=workspace.id)
+        runtime = RuntimeCapabilities(spend_fuse_tripped=await is_spend_fuse_tripped(session), settings_values={"memory.edit_approval": "required"})
+        decision = PolicyEngine().decide(principal, runtime, None, PolicyTarget(name="dreaming.batch_commit", risk=_dream_dynamic_risk, undo_supported=True, ui_navigate="/library/memory"), payload={"count": len(major_conflicts)})
+        diffs = [{"label": str(p.get("mtype") or "fact_conflict"), "before": "现行事实冲突", "after": str(p.get("content") or p.get("reason") or "")[:120]} for p in major_conflicts[:8]]
+        res = await persist_policy_proposal(
+            session, ctx=ctx, tool_name=DREAM_BATCH_TOOL_NAME, decision=decision,
+            title=f"需人工确认的重大事实冲突（{len(major_conflicts)} 项）",
+            summary="常规去重与衰减已静默完成；以下核心事实存在语义冲突，请确认保留哪一版本。",
+            arguments={"workspace_id": workspace.id, "date_shanghai": date_shanghai, "run_id": run_id, "proposals": major_conflicts}, diff_fields=diffs,
+        )
+        return {"approval_mode": "auto", "tool_invocation_id": res.get("invocation_id"), "tool_proposal": res.get("_ui_proposal_block"), "audit_ids": audit_ids}
+
     principal = PolicyPrincipal(is_owner=is_owner, is_demo=bool(getattr(workspace, "is_demo", False) or workspace.slug == "demo"), channel="web", account_id=account_id, workspace_id=workspace.id)
     runtime = RuntimeCapabilities(spend_fuse_tripped=await is_spend_fuse_tripped(session), settings_values={"memory.edit_approval": approval_mode})
     decision = PolicyEngine().decide(principal, runtime, None, PolicyTarget(name="dreaming.batch_commit", risk=_dream_dynamic_risk, undo_supported=True, ui_navigate="/library/memory"), payload={"count": len(proposals)})
     if decision.kind == "deny":
         return {"approval_mode": approval_mode, "tool_invocation_id": None, "tool_proposal": None, "audit_ids": [], "denied_reason": decision.reason_code}
-    ctx = AgentToolContext(workspace_id=workspace.id, is_owner=is_owner, account_id=account_id, channel="web")
     if decision.kind in ("hitl", "confirm_phrase"):
         diffs = [{"label": str(p.get("mtype") or p.get("task_kind") or p.get("action") or "item"), "before": "—", "after": str(p.get("content") or p.get("title") or p.get("reason") or "")[:120]} for p in proposals[:8]]
         res = await persist_policy_proposal(
@@ -493,35 +464,65 @@ async def run_workspace_dream(
         ref_now = ref_now.replace(tzinfo=timezone.utc)
     eligible_flag, skip_reason, meta = await check_dream_eligibility(session, workspace, force=force, now=ref_now)
     date_shanghai, budget, approval_mode = meta["date_shanghai"], int(meta["nightly_token_budget"]), str(meta["approval_mode"])
+    resolved_llm = await resolve_workspace_llm_adapter(
+        session, workspace.id, llm_adapter=llm_adapter, llm_config=llm_config
+    )
+    eff_adapter = resolved_llm.adapter if resolved_llm.active else None
+    eff_cfg = resolved_llm.cfg if resolved_llm.active else llm_config
+    degraded_prov = build_generation_provenance(
+        active=False, degraded_reason=resolved_llm.degraded_reason or "NO_ACTIVE_LLM_CREDENTIALS"
+    )
     base = {
         "workspace_id": workspace.id, "date_shanghai": date_shanghai, "tokens_used": 0, "nightly_token_budget": budget,
         "budget_exhausted": False, "consolidated_count": 0, "contradictions_linked": 0, "agent_md_updated": False,
         "agent_md_audit_id": None, "agent_md_summary": "", "delivery_habits_updated": 0, "proposed_items": [],
-        "pregenerated_retest_drafts": [], "pregenerated_podcast_script": None, "approval_mode": approval_mode,
-        "tool_invocation_id": None, "tool_proposal": None, "audit_ids": [],
+        "pregenerated_retest_drafts": [], "pregenerated_podcast_script": None, "dream_summary": "",
+        "approval_mode": approval_mode, "requires_user_confirmation": False, "confirmation_reasons": [],
+        "tool_invocation_id": None, "tool_proposal": None, "audit_ids": [], **degraded_prov,
     }
     if not eligible_flag:
         return {**base, "run_id": f"dream-skip-{workspace.id}-{date_shanghai}", "status": "skipped", "reason_code": skip_reason}
 
     run_id, tracker, active_hooks = f"dream-{workspace.id}-{date_shanghai}-{uuid4().hex[:8]}", DreamBudgetTracker(budget=budget), hooks or DreamingHooks()
-    counted_adapter = _BudgetCountingAdapter(llm_adapter, tracker) if llm_adapter is not None else None
-    p1_props, consolidated_count, contradictions_linked = await _phase1_consolidate_and_link(session, workspace, now=ref_now, adapter=counted_adapter, llm_config=llm_config, tracker=tracker)
+    counted_adapter = _BudgetCountingAdapter(eff_adapter, tracker) if eff_adapter is not None else None
+    p1_props, consolidated_count, contradictions_linked = await _phase1_consolidate_and_link(session, workspace, now=ref_now, adapter=counted_adapter, llm_config=eff_cfg, tracker=tracker)
     weak_spots, p2_props = await _phase2_extract_weak_spots(session, workspace, date_shanghai=date_shanghai)
 
-    kw = {"comprehension_signals": (), "llm_adapter": counted_adapter, "llm_config": llm_config, "budget_tracker": tracker}
+    kw = {"comprehension_signals": (), "llm_adapter": counted_adapter, "llm_config": eff_cfg, "budget_tracker": tracker}
     agent_md_res = await _run_budgeted((active_hooks.induce_agent_md or induce_agent_md_default)(session, workspace, **kw), tracker, {"updated": False, "audit_id": None, "summary": ""}) if tracker.can_spend() else {"updated": False, "audit_id": None, "summary": ""}
-    habits_res = await _run_budgeted(active_hooks.maintain_delivery_habits(session, workspace, observations=(), llm_adapter=counted_adapter, llm_config=llm_config, budget_tracker=tracker), tracker, {"updated_count": 0}) if (tracker.can_spend() and active_hooks.maintain_delivery_habits) else {"updated_count": 0}
+    habits_res = await _run_budgeted(active_hooks.maintain_delivery_habits(session, workspace, observations=(), llm_adapter=counted_adapter, llm_config=eff_cfg, budget_tracker=tracker), tracker, {"updated_count": 0}) if (tracker.can_spend() and active_hooks.maintain_delivery_habits) else {"updated_count": 0}
     drafts_fb = _default_retest_and_podcast_drafts(weak_spots, date_shanghai)
-    drafts_res = await _run_budgeted(active_hooks.generate_retest_and_podcast_drafts(session, workspace, weak_spots=weak_spots, llm_adapter=counted_adapter, llm_config=llm_config, budget_tracker=tracker), tracker, drafts_fb) if (tracker.can_spend() and active_hooks.generate_retest_and_podcast_drafts) else drafts_fb
+    draft_fn = active_hooks.generate_retest_and_podcast_drafts or synthesize_dream_drafts_default
+    drafts_res = await _run_budgeted(draft_fn(session, workspace, weak_spots=weak_spots, date_shanghai=date_shanghai, llm_adapter=counted_adapter, llm_config=eff_cfg, budget_tracker=tracker), tracker, drafts_fb) if tracker.can_spend() else drafts_fb
     proposed_items = [*p1_props, *p2_props]
     policy_res = await active_hooks.submit_policy_proposal(session, workspace, proposals=proposed_items, approval_mode=approval_mode, date_shanghai=date_shanghai, run_id=run_id) if active_hooks.submit_policy_proposal else await _enforce_dream_policy(session, workspace, proposals=proposed_items, approval_mode=approval_mode, date_shanghai=date_shanghai, run_id=run_id, is_owner=is_owner, account_id=account_id)
+
+    confirm_reasons: list[str] = []
+    if bool(agent_md_res.get("updated")) and bool(agent_md_res.get("core_style_shift", True)):
+        confirm_reasons.append("agent_md_core_style_changed")
+    if any(p.get("major_conflict") for p in proposed_items):
+        confirm_reasons.append("major_factual_conflict")
+    if policy_res.get("tool_invocation_id") is not None and not confirm_reasons:
+        confirm_reasons.append("policy_approval_required")
+
+    final_prov = build_generation_provenance(
+        active=bool(resolved_llm.active and tracker.used > 0),
+        tokens_used=tracker.used,
+        model_id=resolved_llm.model_id,
+        degraded_reason="LLM_UPSTREAM_UNAVAILABLE" if (resolved_llm.active and tracker.used == 0) else resolved_llm.degraded_reason,
+    )
     report = {
-        **base, "run_id": run_id, "status": "completed", "tokens_used": tracker.used, "budget_exhausted": tracker.exhausted,
+        **base, **final_prov, "run_id": run_id, "status": "completed", "tokens_used": tracker.used if final_prov["generation_mode"] == "llm" else 0,
+        "budget_exhausted": tracker.exhausted,
         "consolidated_count": consolidated_count, "contradictions_linked": contradictions_linked,
         "agent_md_updated": bool(agent_md_res.get("updated")), "agent_md_audit_id": agent_md_res.get("audit_id"),
         "agent_md_summary": str(agent_md_res.get("summary") or ""), "delivery_habits_updated": int(habits_res.get("updated_count") or 0),
         "proposed_items": proposed_items, "pregenerated_retest_drafts": list(drafts_res.get("retest_drafts") or []),
-        "pregenerated_podcast_script": drafts_res.get("podcast_script"), "approval_mode": policy_res.get("approval_mode", approval_mode),
+        "pregenerated_podcast_script": drafts_res.get("podcast_script"),
+        "dream_summary": str(drafts_res.get("dream_summary") or ""),
+        "approval_mode": policy_res.get("approval_mode", approval_mode),
+        "requires_user_confirmation": bool(confirm_reasons or policy_res.get("tool_invocation_id") is not None),
+        "confirmation_reasons": confirm_reasons,
         "tool_invocation_id": policy_res.get("tool_invocation_id"), "tool_proposal": policy_res.get("tool_proposal"),
         "audit_ids": list(policy_res.get("audit_ids") or []), "created_at": ref_now.isoformat(),
     }

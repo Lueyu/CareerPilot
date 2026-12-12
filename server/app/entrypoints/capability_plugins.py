@@ -14,6 +14,7 @@ TIER_A_PLUGIN_IDS: tuple[str, ...] = (
     "devices",
     "ingest",
     "authoring",
+    "podcast",
 )
 
 
@@ -26,6 +27,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
     from app.domains.devices.plugin import DEVICES_PLUGIN
     from app.domains.ingest.plugin import INGEST_PLUGIN
     from app.domains.learning.plugin import LEARNING_PLUGIN
+    from app.domains.podcast.plugin import PODCAST_PLUGIN
     from app.domains.project.plugin import PROJECT_PLUGIN
     from app.domains.study.plugin import STUDY_PLUGIN
 
@@ -40,6 +42,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
         DEVICES_PLUGIN,
         INGEST_PLUGIN,
         AUTHORING_PLUGIN,
+        PODCAST_PLUGIN,
     )
 
 
@@ -64,10 +67,17 @@ def bootstrap_all_plugins(
     for plugin in get_tier_a_plugins():
         if not reg.has_plugin(plugin.id):
             reg.register_plugin(plugin)
+    from app.ai.harness.tools.generic.local_plugin_tool import register_local_plugin_gateway
     from app.ai.memory.long_term import ensure_dreaming_hitl_committer
+    from app.domains.devices.ws_hub import get_edge_ws_hub
     from app.domains.project.debrief_workflow import register_debrief_runtime_hooks
     from app.domains.study.voice_mock_workflow import register_voice_mock_runtime_hooks
 
+    hub = get_edge_ws_hub()
+    register_local_plugin_gateway(
+        invoke_fn=hub.invoke_workspace_local_plugin,
+        describe_fn=hub.describe_workspace_local_plugins,
+    )
     ensure_dreaming_hitl_committer()
     register_debrief_runtime_hooks()
     register_voice_mock_runtime_hooks()

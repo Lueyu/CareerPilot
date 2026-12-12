@@ -1,18 +1,19 @@
 """Constant per-session OpenAI toolset composition and SHA-256 fingerprint pinning (W2-B / W3-D)."""
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping, Sequence
 import hashlib
 import json
+from collections.abc import Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from app.ai.harness.contracts.specs import (
     CODE_TOOL_ORDER,
     CORE_TOOL_ORDER,
     EXEC_TOOL_ORDER,
+    LOCAL_PLUGIN_TOOL_NAME,
+    WEB_TOOL_NAME,
     PackContract,
     RuntimeCapabilities,
-    WEB_TOOL_NAME,
 )
 
 if TYPE_CHECKING:
@@ -53,6 +54,14 @@ def _allows_sandbox_run(runtime: RuntimeCapabilities, pack: PackContract | None 
     return pack.allows_capability("sandbox") or pack.allows_capability("repo_scan")
 
 
+def _allows_local_plugins(runtime: RuntimeCapabilities, pack: PackContract | None = None) -> bool:
+    if not runtime.paired_devices or "local_plugins" not in runtime.device_capabilities:
+        return False
+    if pack is not None and pack.allowed_tools is not None:
+        return LOCAL_PLUGIN_TOOL_NAME in pack.allowed_tools
+    return True
+
+
 def _generic_specs_by_name() -> dict[str, AgentToolSpec]:
     from app.ai.harness.tools.generic import GENERIC_TOOL_SPECS
 
@@ -88,6 +97,8 @@ class ToolsetComposer:
             ordered_names.append(EXEC_TOOL_ORDER[0])
         if _allows_sandbox_run(runtime, pack):
             ordered_names.append(EXEC_TOOL_ORDER[1])
+        if _allows_local_plugins(runtime, pack) and len(ordered_names) < MAX_TOOLS_PER_SESSION:
+            ordered_names.append(LOCAL_PLUGIN_TOOL_NAME)
         if pack is not None and pack.allowed_tools is not None:
             allowed = set(pack.allowed_tools)
             ordered_names = [name for name in ordered_names if name in allowed]
@@ -129,6 +140,7 @@ class ToolsetComposer:
             has_code = bool(pinned["code"])
             has_paired = bool(pinned.get("paired", False))
             has_docker = bool(pinned.get("docker", False)) and has_paired
+            has_local_plugins = bool(pinned.get("local_plugins", False)) and has_paired
             pinned_pack_id = pinned.get("pack_id")
             if isinstance(pinned_pack_id, str) and pinned_pack_id:
                 reg = registry
@@ -156,23 +168,31 @@ class ToolsetComposer:
             has_code = _has_code_access(runtime, effective_pack)
             has_paired = _allows_readonly_exec(runtime, effective_pack)
             has_docker = _allows_sandbox_run(runtime, effective_pack)
+            has_local_plugins = _allows_local_plugins(runtime, effective_pack)
             flags: dict[str, Any] = {
                 "web": has_web,
                 "code": has_code,
                 "paired": has_paired,
                 "docker": has_docker,
             }
+            if has_local_plugins:
+                flags["local_plugins"] = True
             if effective_pack is not None:
                 flags["pack_id"] = effective_pack.id
                 if effective_pack.allowed_tools is not None:
                     session_ctx["_pinned_pack_allowed_tools"] = sorted(effective_pack.allowed_tools)
             session_ctx["toolset_pinned_flags"] = flags
+        dev_caps: set[str] = set()
+        if has_docker:
+            dev_caps.add("docker")
+        if has_local_plugins:
+            dev_caps.add("local_plugins")
         effective_runtime = RuntimeCapabilities(
             web_search_enabled=has_web,
             has_ephemeral_code_upload=has_code,
             bound_project_id=1 if has_code else None,
             paired_devices=("pinned",) if has_paired else (),
-            device_capabilities=frozenset({"docker"}) if has_docker else frozenset(),
+            device_capabilities=frozenset(dev_caps),
         )
         tools = self.compose(effective_runtime, registry=registry, pack=effective_pack)
         fp = self.toolset_fingerprint(tools)
@@ -184,6 +204,7 @@ __all__ = [
     "CODE_TOOL_ORDER",
     "CORE_TOOL_ORDER",
     "EXEC_TOOL_ORDER",
+    "LOCAL_PLUGIN_TOOL_NAME",
     "MAX_TOOLS_PER_SESSION",
     "ToolsetComposer",
     "WEB_TOOL_NAME",

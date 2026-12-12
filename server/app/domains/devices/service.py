@@ -1,9 +1,9 @@
 """DeviceTask 9-kind mailbox lifecycle, 10m lease fencing, 24h TTL expiry & multi-device routing."""
 from __future__ import annotations
 
+import secrets
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-import secrets
 from typing import Any
 from uuid import uuid4
 
@@ -17,9 +17,11 @@ from app.domains.devices.pairing import (
     DEVICE_ONLINE_WINDOW_SECONDS,
     DEVICE_TOKEN_PREFIX,
     PAIRING_TTL_MINUTES,
+    VALID_DEVICE_TOKEN_PREFIXES,
     authenticate_device_token,
     complete_pairing,
     is_device_online,
+    is_device_token,
     list_devices,
     lookup_workspace_devices,
     revoke_device,
@@ -457,6 +459,7 @@ __all__ = [
     "PAIRING_TTL_MINUTES",
     "TASK_LEASE_MINUTES",
     "TASK_TTL_HOURS",
+    "VALID_DEVICE_TOKEN_PREFIXES",
     "authenticate_device_token",
     "cancel_device_task",
     "claim_next_task",
@@ -467,6 +470,7 @@ __all__ = [
     "fail_task",
     "get_device_task",
     "is_device_online",
+    "is_device_token",
     "list_device_tasks",
     "list_devices",
     "load_turn_device_context",

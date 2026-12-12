@@ -3,14 +3,24 @@ import asyncio
 import json
 from copy import deepcopy
 from dataclasses import fields
-from types import SimpleNamespace
 
 import pytest
-from test_autopilot_engine import runtime
-
 from codekit import autopilot as api
-from codekit.autopilot import LLMCallResult
-from codekit.autopilot import BillingScope
+from codekit.autopilot import BillingScope, LLMCallResult
+
+
+def runtime(mod):
+    return mod.RuntimeContext(
+        1,
+        2,
+        {
+            "provider": "fixture",
+            "model": "fixture",
+            "base_url": "https://fixture.invalid",
+            "api_key": "not-a-real-credential",
+        },
+        {},
+    )
 
 REPLY = LLMCallResult(ok=True, content=json.dumps({'observations': [], 'conflicts': [], 'unknowns': []}))
 

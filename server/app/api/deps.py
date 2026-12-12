@@ -92,26 +92,62 @@ async def _authenticate_developer_token(raw: str) -> AuthenticatedPrincipal:
         raise HTTPException(503, {"code": "AUTH_REGISTRY_UNAVAILABLE"}) from None
 
 
+async def _try_resolve_anon_demo_principal() -> AuthenticatedPrincipal | None:
+    from app import db
+    from app.platform.runtime.profile import get_profile_defaults
+
+    if not get_profile_defaults().demo_readonly:
+        return None
+    async with db.SessionLocal() as session:
+        generation = await require_normal(session)
+        demo_ws = await session.scalar(
+            select(Workspace).where(Workspace.slug == "demo", Workspace.is_demo.is_(True))
+        )
+        if demo_ws is not None:
+            return AuthenticatedPrincipal(
+                credential_id="anon-demo",
+                generation=generation,
+                kind="WORKSPACE",
+                workspace_id=demo_ws.id,
+            )
+    return None
+
+
 async def require_auth(
     request: Request = None,
     authorization: str | None = Header(default=None),
     x_api_token: str | None = Header(default=None),
 ) -> AuthenticatedPrincipal:
+    is_safe_demo_request = (
+        request is not None
+        and isinstance(request, Request)
+        and request.method.upper() in {"GET", "HEAD", "OPTIONS"}
+        and (request.headers.get("x-workspace") or "").strip() == "demo"
+    )
+
     token = None
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
-    elif x_api_token:
-        token = x_api_token
+    elif x_api_token and x_api_token.strip():
+        token = x_api_token.strip()
 
     if token:
-        if TOKEN_PREFIX_HEADER and token.lower().startswith(TOKEN_PREFIX_HEADER):
-            return await _authenticate_developer_token(token)
-        return await authenticate(token)
+        try:
+            if TOKEN_PREFIX_HEADER and token.lower().startswith(TOKEN_PREFIX_HEADER):
+                return await _authenticate_developer_token(token)
+            return await authenticate(token)
+        except HTTPException as exc:
+            if exc.status_code == 401 and is_safe_demo_request:
+                demo_principal = await _try_resolve_anon_demo_principal()
+                if demo_principal is not None:
+                    return demo_principal
+            raise
 
     if (
         read_session_cookie is not None
         and verify_csrf_origin is not None
         and authenticate_cookie_session is not None
+        and request is not None
         and isinstance(request, Request)
         and read_session_cookie(request)
     ):
@@ -119,7 +155,16 @@ async def require_auth(
         principal = await authenticate_cookie_session(request)
         if principal is not None:
             return principal
+        if is_safe_demo_request:
+            demo_principal = await _try_resolve_anon_demo_principal()
+            if demo_principal is not None:
+                return demo_principal
         raise HTTPException(status_code=401, detail="登录会话已失效，请重新登录。")
+
+    if is_safe_demo_request:
+        demo_principal = await _try_resolve_anon_demo_principal()
+        if demo_principal is not None:
+            return demo_principal
 
     return await authenticate(None)
 

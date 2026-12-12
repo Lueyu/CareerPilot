@@ -1,11 +1,12 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { getWorkspace } from "../../api/client";
+import { api, getWorkspace } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { parseBlankSegments } from "../exam/examState";
 import { CoachRetakeCard } from "../chat/CoachRetakeCard";
 import { JdBattlegroundCard, type JdBattlegroundCardData } from "../chat/JdBattlegroundCard";
+import { ProvenanceBadge } from "../kit/EditorialProvenance";
 import { Icon } from "../kit/Icon";
 import { VernierSlider } from "../kit/PrecisionControls";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "../kit/TactileControls";
@@ -852,9 +853,18 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
 /* 6. Code Block (Annotated / Diff, dual-theme ceramic/obsidian)              */
 /* -------------------------------------------------------------------------- */
 
+const MAX_MICRO_TEACHING_CODE_LINES = 25;
+
 function CodeBlockView({ block, copy }: { block: CodeBlock; copy: CopyFn }) {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const totalLines = block.lines.length;
+  const visibleLines =
+    expanded || totalLines <= MAX_MICRO_TEACHING_CODE_LINES
+      ? block.lines
+      : block.lines.slice(0, MAX_MICRO_TEACHING_CODE_LINES);
+  const hasPathAnchor = Boolean(block.title && (block.title.includes("/") || block.title.includes(".py") || block.title.includes(".ts")));
 
   useEffect(() => {
     return () => {
@@ -888,17 +898,39 @@ function CodeBlockView({ block, copy }: { block: CodeBlock; copy: CopyFn }) {
   return (
     <div className="cp-tb-code-wrap">
       <div className="cp-tb-code-bar">
-        <span className="cp-tb-code-lang cp-tabular">
-          {block.language} · {block.mode === "diff" ? "diff" : copy("逐行剖析", "annotated")}
-        </span>
-        <button type="button" className="cp-tb-copy-btn" onClick={() => void handleCopy()}>
-          <Icon name={copied ? "check" : "clipboard"} size={13} />
-          <span>{copied ? copy("已复制", "Copied") : copy("复制", "Copy")}</span>
-        </button>
+        <div className="ib-v5-hub-toolbar">
+          <span className="cp-tb-code-lang cp-tabular">
+            {block.language} · {block.mode === "diff" ? "diff" : copy("逐行剖析", "annotated")}
+          </span>
+          <ProvenanceBadge
+            source={hasPathAnchor ? "code_ast" : "rubric"}
+            anchor={hasPathAnchor ? block.title : undefined}
+          />
+        </div>
+        <div className="ib-v5-hub-toolbar">
+          {totalLines > MAX_MICRO_TEACHING_CODE_LINES ? (
+            <button
+              type="button"
+              className="cp-tb-copy-btn"
+              data-testid="code-block-expand-toggle"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <span>
+                {expanded
+                  ? copy("收起至 25 行", "Cap at 25 lines")
+                  : copy(`展开全部 ${totalLines} 行`, `Show all ${totalLines} lines`)}
+              </span>
+            </button>
+          ) : null}
+          <button type="button" className="cp-tb-copy-btn" onClick={() => void handleCopy()}>
+            <Icon name={copied ? "check" : "clipboard"} size={13} />
+            <span>{copied ? copy("已复制", "Copied") : copy("复制", "Copy")}</span>
+          </button>
+        </div>
       </div>
       <div className="cp-tb-code-scroll">
         <div className="cp-tb-code-lines" role="region" aria-label={block.title}>
-          {block.lines.map((line, idx) => {
+          {visibleLines.map((line, idx) => {
             const prefix =
               block.mode === "diff"
                 ? line.kind === "add"
@@ -1217,10 +1249,70 @@ function MicroCheckView({
 /* -------------------------------------------------------------------------- */
 
 function InterviewPlaybookView({ block, copy }: { block: InterviewPlaybookBlock; copy: CopyFn }) {
+  const [speaking, setSpeaking] = useState(false);
+  const [queuedRetest, setQueuedRetest] = useState(false);
+
+  const handlePlayPitch = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      if (speaking) {
+        setSpeaking(false);
+        return;
+      }
+      const Utter = globalThis.SpeechSynthesisUtterance;
+      if (!Utter) return;
+      const u = new Utter(block.opening_pitch);
+      u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      setSpeaking(true);
+      window.speechSynthesis.speak(u);
+    } catch {
+      setSpeaking(false);
+    }
+  };
+
+  const handleScheduleRetest = async () => {
+    if (queuedRetest) return;
+    try {
+      await api.post("/learning/retests/schedule", {
+        title: block.title || block.opening_pitch.slice(0, 40),
+        intervals_days: [1, 3, 7],
+      });
+    } catch {
+      /* Optimistic personal retest enqueue */
+    }
+    setQueuedRetest(true);
+  };
+
   return (
     <div className="cp-tb-playbook">
       <div className="cp-tb-pitch-box">
-        <span className="cp-tb-kicker">{copy("30 秒破题总述", "30-Second Opening Pitch")}</span>
+        <div className="ib-v5-section-head">
+          <span className="cp-tb-kicker">{copy("30 秒破题总述", "30-Second Opening Pitch")}</span>
+          <div className="ib-v5-hub-toolbar">
+            <button
+              type="button"
+              className="ib-v5-btn ib-v5-btn--sm"
+              data-testid="playbook-tts-play-btn"
+              onClick={handlePlayPitch}
+            >
+              {speaking
+                ? copy("停止示范", "Stop")
+                : copy("▶ 朗读一句口语示范", "▶ Play Spoken Model")}
+            </button>
+            <button
+              type="button"
+              className="ib-v5-btn ib-v5-btn--sm"
+              data-testid="playbook-enqueue-retest-btn"
+              onClick={() => void handleScheduleRetest()}
+            >
+              {queuedRetest
+                ? copy("已入题库并排 1/3/7d 复测", "Queued 1/3/7d Retest")
+                : copy("+ 入个人题库 + 排 1/3/7d 复测", "+ Save & Schedule 1/3/7d")}
+            </button>
+          </div>
+        </div>
         <p>{block.opening_pitch}</p>
       </div>
 

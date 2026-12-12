@@ -1,5 +1,10 @@
 import { useState, type CSSProperties } from "react";
 import { useLocale } from "../../i18n";
+import {
+  DegradedNoLlmBanner,
+  GenerationProvenancePill,
+  ProvenanceBadge,
+} from "../kit/EditorialProvenance";
 
 export interface JdBattlegroundItem {
   requirement: string;
@@ -19,6 +24,11 @@ export interface JdBattlegroundCardData {
   green_home: JdBattlegroundItem[];
   yellow_defense: JdBattlegroundItem[];
   red_danger: JdBattlegroundItem[];
+  generation_mode?: string | null;
+  degraded?: boolean | null;
+  degraded_reason?: string | null;
+  model_id?: string | null;
+  tokens_used?: number | null;
 }
 
 interface JdBattlegroundCardProps {
@@ -28,23 +38,24 @@ interface JdBattlegroundCardProps {
 }
 
 const WRAP_STYLE: CSSProperties = {
-  border: "1px solid var(--cp-border, rgba(128,128,128,0.28))",
+  border: "1px solid var(--cp-border-default, #DDD7C8)",
   borderRadius: 12,
-  padding: 14,
-  background: "var(--cp-surface, transparent)",
-  color: "var(--cp-text, inherit)",
+  padding: 16,
+  background: "var(--cp-bg-surface, #FAF8F3)",
+  color: "var(--cp-text-primary, inherit)",
   display: "flex",
   flexDirection: "column",
-  gap: 10,
+  gap: 12,
   minWidth: 0,
   maxWidth: "100%",
   overflowWrap: "anywhere",
 };
 
 const ZONE_BOX_STYLE: CSSProperties = {
-  border: "1px solid var(--cp-border, rgba(128,128,128,0.22))",
+  border: "1px solid var(--cp-border-subtle, #E8E2D5)",
   borderRadius: 8,
-  padding: 10,
+  padding: 12,
+  background: "var(--cp-bg-elevated, #FFFEFA)",
   minWidth: 0,
 };
 
@@ -56,53 +67,66 @@ export function JdBattlegroundCard({ block, language, onStartMock }: JdBattlegro
   const zones: Array<{
     key: string;
     title: string;
+    tag: string;
     items: JdBattlegroundItem[];
     accent: string;
   }> = [
     {
       key: "green",
-      title: isEn ? "🟢 Home Turf" : "🟢 主场（稳拿分）",
+      title: isEn ? "Home Turf" : "主场优势（稳拿分）",
+      tag: "HOME",
       items: block.green_home || [],
-      accent: "#16a34a",
+      accent: "var(--cp-status-pass-fg, #216E4E)",
     },
     {
       key: "yellow",
-      title: isEn ? "🟡 Defense Zone" : "🟡 防守（补深口径）",
+      title: isEn ? "Defense Zone" : "防守设防（补深口径）",
+      tag: "DEFEND",
       items: block.yellow_defense || [],
-      accent: "#d97706",
+      accent: "var(--cp-status-partial-fg, #9A5B13)",
     },
     {
       key: "red",
-      title: isEn ? "🔴 High Risk" : "🔴 高危（短板兜底）",
+      title: isEn ? "High Risk" : "高危盲区（短板兜底）",
+      tag: "RISK",
       items: block.red_danger || [],
-      accent: "#dc2626",
+      accent: "var(--cp-status-gap-fg, #A8382B)",
     },
   ];
 
   return (
-    <section className="cp-jd-battleground-card" style={WRAP_STYLE} aria-label={block.jd_title || "JD Battleground"}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <div>
-          <strong style={{ fontSize: 15 }}>
+    <section
+      className="cp-jd-battleground-card"
+      style={WRAP_STYLE}
+      aria-label={block.jd_title || "JD Battleground"}
+      data-testid="jd-battleground-card"
+    >
+      <DegradedNoLlmBanner
+        generationMode={block.generation_mode}
+        degraded={block.degraded}
+        degradedReason={block.degraded_reason}
+        testId="jd-battleground-degraded-banner"
+      />
+      <div className="ib-v5-section-head">
+        <div className="ib-v5-hub-toolbar">
+          <strong>
             {block.title || block.jd_title || (isEn ? "JD Battleground Map" : "在投 JD 战况图")}
           </strong>
-          {block.company && <span style={{ marginLeft: 8, fontSize: 12, opacity: 0.75 }}>{block.company}</span>}
+          {block.company ? <span className="ib-v5-section-sub">{block.company}</span> : null}
+          <GenerationProvenancePill
+            generationMode={block.generation_mode}
+            degraded={block.degraded}
+            modelId={block.model_id}
+            tokensUsed={block.tokens_used}
+          />
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <div className="ib-v5-hub-toolbar">
           {([15, 30, 45] as const).map((mins) => (
             <button
               key={mins}
               type="button"
+              className={`ib-v5-btn ib-v5-btn--sm${duration === mins ? " ib-v5-btn--primary" : ""}`}
               onClick={() => setDuration(mins)}
-              style={{
-                fontSize: 12,
-                padding: "3px 8px",
-                borderRadius: 6,
-                border: "1px solid var(--cp-border, rgba(128,128,128,0.35))",
-                background: duration === mins ? "var(--cp-accent, #2563eb)" : "transparent",
-                color: duration === mins ? "#fff" : "inherit",
-                cursor: "pointer",
-              }}
             >
               {isEn ? `${mins}m` : `${mins}分钟`}
             </button>
@@ -110,29 +134,29 @@ export function JdBattlegroundCard({ block, language, onStartMock }: JdBattlegro
         </div>
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 8,
-          minWidth: 0,
-        }}
-      >
+      <div className="ib-v5-grid-3">
         {zones.map((z) => (
           <div key={z.key} style={{ ...ZONE_BOX_STYLE, borderTop: `3px solid ${z.accent}` }}>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              {z.title} ({z.items.length})
+            <div className="ib-v5-section-head">
+              <span className="ib-v5-section-title">
+                {z.title} ({z.items.length})
+              </span>
+              <span className="ib-v5-kicker">{z.tag}</span>
             </div>
             {z.items.length === 0 ? (
-              <div style={{ fontSize: 12, opacity: 0.65 }}>{isEn ? "None" : "暂无条目"}</div>
+              <div className="ib-v5-section-sub">{isEn ? "None" : "暂无条目"}</div>
             ) : (
-              <ul style={{ margin: 0, paddingLeft: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+              <ul className="ib-v5-hairline-list">
                 {z.items.map((it, idx) => (
-                  <li key={idx} style={{ fontSize: 12 }}>
-                    <div style={{ fontWeight: 500 }}>{it.requirement}</div>
-                    {(it.evidence || it.reason) && (
-                      <div style={{ fontSize: 11, opacity: 0.75 }}>{it.evidence || it.reason}</div>
-                    )}
+                  <li key={idx} className="ib-v5-hairline-row">
+                    <div>
+                      <div>{it.requirement}</div>
+                      {it.evidence ? (
+                        <ProvenanceBadge source="code_ast" anchor={it.evidence} />
+                      ) : it.reason ? (
+                        <div className="ib-v5-section-sub">{it.reason}</div>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -141,20 +165,11 @@ export function JdBattlegroundCard({ block, language, onStartMock }: JdBattlegro
         ))}
       </div>
 
-      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+      <div className="ib-v5-hub-toolbar">
         <button
           type="button"
+          className="ib-v5-btn ib-v5-btn--cinnabar"
           onClick={() => onStartMock?.(duration, block)}
-          style={{
-            padding: "7px 14px",
-            borderRadius: 8,
-            border: "none",
-            background: "var(--cp-accent, #2563eb)",
-            color: "#fff",
-            fontSize: 13,
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
         >
           {isEn ? `Start Voice Mock (${duration}m)` : `开始语音模拟面 (${duration} 分钟)`}
         </button>

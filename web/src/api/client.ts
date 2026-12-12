@@ -401,6 +401,12 @@ export const api = {
   upload: <T = any>(path: string, form: FormData) => reqForm<T>(path, form),
 };
 
+export function fetchAudioCapabilities(
+  signal?: AbortSignal,
+): Promise<{ tts_configured: boolean; asr_configured?: boolean; browser_fallback?: boolean }> {
+  return api.get('/audio/capabilities', signal);
+}
+
 export async function synthesizeSpeechAudio(
   payload: { text: string; speed?: number; voice?: string },
   signal?: AbortSignal,
@@ -605,6 +611,7 @@ export async function reportClientErrorsSilently(
   errors: ClientErrorTelemetryItem[],
 ): Promise<void> {
   if (!Array.isArray(errors) || errors.length === 0) return;
+  if (getWorkspace() === 'demo') return;
   try {
     await fetchNative('/tasks/errors/report', {
       method: 'POST',

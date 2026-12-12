@@ -651,9 +651,14 @@ export default function InterviewSettings() {
             "Configure your multi-model provider pool, appearance preferences, local account workspaces, and runtime diagnostics.",
           )}
         </p>
-        <Link to="/settings/twin" className="ia-secondary" data-testid="settings-twin-link">
-          {label("分身眼中的你 · 数字孪生档案 →", "Digital Twin Profile →")}
-        </Link>
+        <div className="ib-v5-pill-strip">
+          <Link to="/plugins" className="ia-secondary" data-testid="settings-plugins-link">
+            {label("三层插件与 Tier-C 本地边缘管控台 →", "3-Tier Plugins & Tier-C Local Edge Console →")}
+          </Link>
+          <Link to="/twin" className="ia-secondary" data-testid="settings-twin-link">
+            {label("分身眼中的你 · 数字分身 & JD 战场 →", "Digital Twin & JD Battleground →")}
+          </Link>
+        </div>
       </header>
 
       <div className="ia-settings-layout" data-testid="settings-two-level-layout">
