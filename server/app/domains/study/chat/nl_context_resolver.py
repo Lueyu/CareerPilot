@@ -307,6 +307,8 @@ async def _fetch_multi_source_inline_preview(url: str) -> dict[str, Any] | None:
         parsed = classify_project_source_url(url)
     except ValueError:
         return None
+    if parsed.get("category") == "code_repo":
+        return None
     provider = parsed["provider"]
     label_prefix = parsed["platform_label"]
     owner, repo = parsed["owner"], parsed["repo"]
@@ -374,15 +376,14 @@ async def fetch_inline_url_sources(
         norm = url.rstrip("/").lower()
         if norm in skip:
             continue
-        gh = _GITHUB_REPO_RE.match(url)
-        if gh and _TEST_TRANSPORT is None:
-            coros.append(_fetch_github_preview(gh.group(1), gh.group(2), url))
-            continue
-        provider = "portfolio"
+        parsed: dict[str, Any] | None = None
         try:
-            provider = classify_project_source_url(url)["provider"]
+            parsed = classify_project_source_url(url)
         except ValueError:
-            pass
+            parsed = None
+        if _GITHUB_REPO_RE.match(url) or (parsed is not None and parsed.get("category") == "code_repo"):
+            continue
+        provider = str(parsed["provider"]) if parsed is not None else "portfolio"
         if _TEST_TRANSPORT is not None or provider in _MULTI_SOURCE_INLINE_PROVIDERS:
             coros.append(_fetch_multi_source_inline_preview(url))
         else:

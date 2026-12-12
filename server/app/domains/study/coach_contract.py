@@ -395,30 +395,53 @@ def append_twin_prefix_and_directives(
 
 
 def apply_device_status_context(turn: dict[str, Any], request_data: dict[str, Any], turn_directives: dict[str, Any]) -> None:
-    """Format paired device status notice cleanly for prompt_composer."""
+    """Format live Edge WSS & paired device status telemetry cleanly into the dynamic turn tail."""
     paired_devices = tuple(turn.get("paired_devices") or ())
-    if not paired_devices:
-        return
     online_devices = turn.get("online_devices")
-    is_dev_online = bool(online_devices) if online_devices is not None else False
+    online_wss = bool(turn.get("online_wss", False))
+    is_dev_online = bool(online_wss or (bool(online_devices) if online_devices is not None else False))
     dev_caps = sorted(str(c) for c in (turn.get("device_capabilities") or ()) if c)
     queued_cnt = int(turn.get("queued_device_tasks_count") or 0)
+    policy_mode = str(turn.get("policy_mode") or "workspace")
+    authorized_roots = list(turn.get("authorized_roots") or ())
+    managed_repos = list(turn.get("managed_repos") or ())
+    rpc_methods = list(turn.get("rpc_methods") or ())
+    local_plugins = list(turn.get("local_plugins") or ())
+
     request_data["device_status"] = {
         "paired_count": len(paired_devices),
         "online_count": len(online_devices or ()),
         "online": is_dev_online,
+        "online_wss": online_wss,
         "capabilities": dev_caps,
         "queued_tasks_count": queued_cnt,
+        "policy_mode": policy_mode,
+        "authorized_roots": authorized_roots[:24],
+        "managed_repos": managed_repos[:24],
+        "rpc_methods": rpc_methods[:24],
+        "local_plugins": local_plugins[:16],
     }
-    if not is_dev_online:
+    if online_wss:
         turn_directives["device_status_notice"] = (
-            f"Paired local devices are OFFLINE (paired={len(paired_devices)}, queued_tasks={queued_cnt}). "
-            "Local code/sandbox tools will return DEVICE_OFFLINE; offer to queue a task with "
-            "`propose_resource_change(kind='device_task', op='create', params=...)` or ask the user to start `interviewbuddy agent`."
+            f"Local Edge WSS daemon ONLINE (devices={len(online_devices or ()) or 1}, policy_mode={policy_mode}, "
+            f"authorized_roots={len(authorized_roots)}, managed_repos={managed_repos[:8]}, "
+            f"rpc_methods={len(rpc_methods)}, local_plugins={len(local_plugins)}, queued_tasks={queued_cnt}). "
+            "You can import repos via `propose_resource_change(kind='project', op='import_url', ...)` and inspect source directly with `code_*` / `run_readonly_command`."
+        )
+    elif paired_devices and is_dev_online:
+        turn_directives["device_status_notice"] = (
+            f"Paired local device heartbeat ONLINE (online={len(online_devices or ())}, online_wss=False, queued_tasks={queued_cnt}), "
+            "but no live Edge WSS tunnel is connected; ask the user to run `interviewbuddy daemon start` for live repo import or code inspection."
+        )
+    elif paired_devices:
+        turn_directives["device_status_notice"] = (
+            f"Paired local devices are OFFLINE (paired={len(paired_devices)}, online_wss=False, queued_tasks={queued_cnt}). "
+            "Code repository import and local code/exec tools will fail closed with DEVICE_OFFLINE; ask the user to run `interviewbuddy daemon start` or check `/settings?tab=devices`."
         )
     else:
         turn_directives["device_status_notice"] = (
-            f"Paired local device ONLINE (online={len(online_devices or ())}, capabilities={dev_caps}, queued_tasks={queued_cnt})."
+            "No local Edge WSS device is paired yet (paired=0, online_wss=False). "
+            "Code repository import and local source reading require pairing a device at `/settings?tab=devices` and running `interviewbuddy daemon start`."
         )
 
 

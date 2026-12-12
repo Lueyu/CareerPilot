@@ -16,18 +16,46 @@ PolicyMode = Literal["ask", "workspace", "global"]
 ApprovalTier = Literal["workspace", "ask"]
 ApprovalDecision = Literal["allow_once", "deny"]
 RpcMethod = Literal[
-    "fast_search",
-    "read_symbol_slice",
-    "git_forensics",
-    "deep_research",
     "call_local_plugin",
+    "deep_research",
+    "fast_search",
+    "git_forensics",
+    "list_tree",
+    "read_skeletons",
+    "read_slices",
+    "read_symbol_slice",
+    "repo_resolve_or_fetch",
+    "run_readonly_command",
+    "sandbox_run",
+    "search_text",
 ]
+
+LEGACY_V1_RPC_METHODS: tuple[str, ...] = (
+    "call_local_plugin",
+    "deep_research",
+    "fast_search",
+    "git_forensics",
+    "read_symbol_slice",
+)
 
 VALID_POLICY_MODES: frozenset[str] = frozenset({"ask", "workspace", "global"})
 VALID_APPROVAL_TIERS: frozenset[str] = frozenset({"workspace", "ask"})
 VALID_APPROVAL_DECISIONS: frozenset[str] = frozenset({"allow_once", "deny"})
 VALID_RPC_METHODS: frozenset[str] = frozenset(
-    {"fast_search", "read_symbol_slice", "git_forensics", "deep_research", "call_local_plugin"}
+    {
+        "call_local_plugin",
+        "deep_research",
+        "fast_search",
+        "git_forensics",
+        "list_tree",
+        "read_skeletons",
+        "read_slices",
+        "read_symbol_slice",
+        "repo_resolve_or_fetch",
+        "run_readonly_command",
+        "sandbox_run",
+        "search_text",
+    }
 )
 FORBIDDEN_PLUGIN_CODE_KEYS: frozenset[str] = frozenset(
     {
@@ -60,6 +88,43 @@ def offline_error(message: str | None = None) -> dict[str, Any]:
         "fallback_mode": "thick_evidence_pack",
         "message": message or "配对的本地边缘守护进程当前离线，已自动降级为最近同步的 ProjectCard 厚证据包模式。",
     }
+
+
+def daemon_upgrade_required_error(method: str, device_id: int) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "error",
+        "error_code": "DAEMON_UPGRADE_REQUIRED",
+        "message": f"当前在线的本地边缘守护进程不支持 `{method}` RPC，请先升级本地 CLI 并重启守护进程。",
+        "suggestions": ["重新运行安装脚本升级本地 CLI，然后执行 `interviewbuddy daemon stop` 与 `interviewbuddy daemon start`"],
+        "ui_navigate": "/settings?tab=devices",
+        "device_id": device_id,
+        "transport": "wss",
+    }
+
+
+def default_rpc_timeout_ms(method: str) -> int:
+    if method in ("repo_resolve_or_fetch", "deep_research"):
+        return 90_000
+    if method == "sandbox_run":
+        return 30_000
+    return 15_000
+
+
+def clean_str_list(raw: Any, *, max_items: int = 64, max_len: int = 260, scrub: bool = True) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw[:max_items]:
+        txt = str(item).strip()[:max_len]
+        if not txt:
+            continue
+        val = str(scrub_payload_secrets(txt)) if scrub else txt
+        if val and val not in seen:
+            seen.add(val)
+            out.append(val)
+    return out
 
 
 def ensure_no_plugin_code_keys(payload: Mapping[str, Any]) -> None:
@@ -165,6 +230,9 @@ class EdgeWsConnection:
     policy_mode: PolicyMode = "workspace"
     authorized_roots: list[str] = field(default_factory=list)
     capabilities: list[str] = field(default_factory=list)
+    protocol_version: int = 1
+    rpc_methods: list[str] = field(default_factory=list)
+    managed_repos: list[str] = field(default_factory=list)
     rtt_ms: int | None = None
     connected_at: datetime = field(default_factory=utcnow)
     last_seen_at: datetime = field(default_factory=utcnow)
@@ -186,6 +254,7 @@ __all__ = [
     "ApprovalTier",
     "EdgeWsConnection",
     "FORBIDDEN_PLUGIN_CODE_KEYS",
+    "LEGACY_V1_RPC_METHODS",
     "PendingAskApproval",
     "PendingRpc",
     "PolicyMode",
@@ -194,6 +263,9 @@ __all__ = [
     "VALID_APPROVAL_TIERS",
     "VALID_POLICY_MODES",
     "VALID_RPC_METHODS",
+    "clean_str_list",
+    "daemon_upgrade_required_error",
+    "default_rpc_timeout_ms",
     "ensure_no_plugin_code_keys",
     "offline_error",
     "sanitize_tier_c_plugins",

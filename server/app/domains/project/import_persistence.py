@@ -63,6 +63,27 @@ async def upsert_scanned_project_and_memories(
 
     existing_meta = dict(p.meta or {}) if p else {}
     merged_profile = {**(project_profile(p) if p else {}), **(dossier.get("profile") or {})}
+    fetch_status = str(dossier.get("fetch_status") or existing_meta.get("fetch_status") or "live").strip().lower()
+    source_kind = str(dossier.get("source_kind") or "").strip().lower()
+    failed_fetch_statuses = {
+        "fetch_failed",
+        "not_found",
+        "auth_required",
+        "offline_skipped",
+        "error",
+        "anti_bot_blocked",
+        "login_wall_requires_capture",
+    }
+    if fetch_status in ("live", "live_edge") or (
+        source_kind in ("ephemeral_upload", "pasted_text", "text_import", "resume_text")
+        and fetch_status not in failed_fetch_statuses
+    ):
+        derived_status = "SUCCESS"
+    elif fetch_status in failed_fetch_statuses:
+        derived_status = "FAILED"
+    else:
+        derived_status = "PARTIAL"
+
     next_meta = {
         **existing_meta,
         "kind": kind,
@@ -80,13 +101,22 @@ async def upsert_scanned_project_and_memories(
         "file_kind": dossier.get("file_kind"),
         "platform_label": dossier.get("platform_label") or existing_meta.get("platform_label"),
         "fetch_mode": dossier.get("fetch_mode"),
-        "fetch_status": dossier.get("fetch_status") or existing_meta.get("fetch_status") or "live",
+        "fetch_status": fetch_status,
         "fetch_warning": dossier.get("fetch_warning") or "",
         "platform_guidance": dossier.get("platform_guidance") or "",
         "fallback_actions": list(dossier.get("fallback_actions") or []),
         "needs_manual_supplement": bool(dossier.get("needs_manual_supplement", False)),
         "raw_file_persisted": False,
     }
+    if dossier.get("repo_alias"):
+        next_meta["repo_alias"] = str(dossier["repo_alias"]).strip()[:160]
+    if dossier.get("source_origin"):
+        next_meta["source_origin"] = str(dossier["source_origin"]).strip()[:120]
+    if "source_ready" in dossier:
+        next_meta["source_ready"] = bool(dossier["source_ready"])
+    elif fetch_status == "live_edge":
+        next_meta["source_ready"] = True
+    commit_sha = str(dossier.get("commit_sha") or "").strip()[:64] or None
     if p is None:
         p = Project(
             workspace_id=ws.id,
@@ -95,7 +125,8 @@ async def upsert_scanned_project_and_memories(
             owner=owner[:255],
             repo=repo[:255],
             branch=str(dossier.get("default_branch") or ("main" if repo_url else ""))[:128],
-            status="SUCCESS",
+            status=derived_status,
+            last_seen_sha=commit_sha,
             last_scanned_at=now,
             meta=next_meta,
         )
@@ -109,7 +140,9 @@ async def upsert_scanned_project_and_memories(
             p.owner = owner[:255]
         if repo:
             p.repo = repo[:255]
-        p.status = "SUCCESS"
+        if commit_sha:
+            p.last_seen_sha = commit_sha
+        p.status = derived_status
         p.last_scanned_at = now
         p.meta = next_meta
         await session.flush()

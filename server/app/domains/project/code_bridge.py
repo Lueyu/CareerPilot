@@ -8,8 +8,6 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.devices.service import enqueue_device_task
-from app.domains.devices.task_kinds import DeviceTaskKind
 from app.domains.devices.ws_hub import get_edge_ws_hub
 from app.domains.project.sources import extract_generic_skeleton as _extract_generic_skeleton
 from app.domains.project.sources import extract_python_skeleton as _extract_python_skeleton
@@ -32,6 +30,21 @@ def _norm_safe_path(raw: str) -> str:
     return norm
 
 
+def _resolve_repo_alias(repo: str | None, proj: Project | None) -> str | None:
+    if repo and repo.strip():
+        return repo.strip()
+    if proj is not None:
+        meta = proj.meta if isinstance(proj.meta, dict) else {}
+        alias = str(meta.get("repo_alias") or "").strip()
+        if alias:
+            return alias
+        if (proj.repo or "").strip():
+            return proj.repo.strip()
+        if (proj.name or "").strip():
+            return proj.name.strip()
+    return None
+
+
 async def _resolve_project_and_analysis(
     session: AsyncSession,
     ctx: Any,
@@ -44,7 +57,19 @@ async def _resolve_project_and_analysis(
     if repo and repo.strip():
         r_clean = repo.strip().lower()
         rows = (await session.scalars(stmt.order_by(Project.id.desc()).limit(20))).all()
-        proj = next((p for p in rows if r_clean in (p.name or "").lower() or r_clean in (p.repo or "").lower() or r_clean == str(p.id)), None)
+        proj = next(
+            (
+                p
+                for p in rows
+                if r_clean == str(p.id)
+                or r_clean == str((p.meta or {}).get("repo_alias") or "").strip().lower()
+                or r_clean in str((p.meta or {}).get("repo_alias") or "").lower()
+                or r_clean in (p.name or "").lower()
+                or r_clean in (p.repo or "").lower()
+                or r_clean in (p.repo_url or "").lower()
+            ),
+            None,
+        )
     elif pid is not None:
         proj = await session.scalar(stmt.where(Project.id == int(pid)))
     else:
@@ -88,7 +113,7 @@ def _load_snapshot_lines_map(analysis: ProjectAnalysis, proj: Project, query_ter
     return out
 
 
-async def _dispatch_via_device_mailbox(
+async def _dispatch_via_device_wss(
     session: AsyncSession,
     ctx: Any,
     *,
@@ -98,90 +123,151 @@ async def _dispatch_via_device_mailbox(
     fallback_error_code: str,
     empty_key: str,
 ) -> dict[str, Any]:
+    del fallback_error_code
     ws_id = int(ctx.workspace_id)
     acct_id = getattr(ctx, "account_id", None)
-    caps = await resolve_runtime_capabilities(session, workspace_id=ws_id, account_id=acct_id)
-    if not caps.paired_devices:
-        return {"ok": False, "error_code": fallback_error_code, empty_key: [], "ui_navigate": "/settings?tab=devices"}
-    resolved_repo = (repo or (proj.repo or proj.name if proj is not None else None) or "").strip() or None
-    task_params = {**params, **({"repo": resolved_repo} if resolved_repo else {})}
+    resolved_repo = _resolve_repo_alias(repo, proj)
     hub = get_edge_ws_hub()
-    has_live_wss = any(
-        hub.is_connected(int(d)) for d in caps.online_devices if str(d).isdigit()
-    )
-    if has_live_wss:
-        op_name = str(params.get("op") or "search_text")
-        if op_name == "read_slices":
-            slices_in = params.get("slices") or []
+    if not hub.has_live_connection(ws_id):
+        caps = await resolve_runtime_capabilities(session, workspace_id=ws_id, account_id=acct_id)
+        if caps.paired_devices:
+            return {
+                "ok": False,
+                "status": "error",
+                "error_code": "DEVICE_OFFLINE",
+                "fallback_mode": "thick_evidence_pack",
+                "message": "已配对的本地设备当前未建立实时 WSS 连接，无法读取本地源码；请在本地终端启动守护进程后重试。",
+                "paired_devices": list(caps.paired_devices),
+                "suggestions": ["在本地终端运行 `interviewbuddy daemon start`", "或前往 `/settings?tab=devices` 检查设备在线状态"],
+                "ui_navigate": "/settings?tab=devices",
+                empty_key: [],
+            }
+        return {
+            "ok": False,
+            "status": "error",
+            "error_code": "DEVICE_REQUIRED",
+            "message": "尚未配对并启动本地边缘设备，无法读取本地或仓库源码；请先完成设备配对并启动守护进程。",
+            "suggestions": ["前往 `/settings?tab=devices` 配对本地设备", "在本地终端运行 `interviewbuddy daemon start`"],
+            "ui_navigate": "/settings?tab=devices",
+            empty_key: [],
+        }
+
+    op_name = str(params.get("op") or "search_text")
+    base_extra = {"project_id": proj.id} if proj is not None else {}
+    repo_param = {"repo": resolved_repo} if resolved_repo else {}
+
+    if op_name == "list_tree":
+        rpc_res = await hub.dispatch_rpc(
+            workspace_id=ws_id,
+            method="list_tree",
+            params={
+                **repo_param,
+                "path": str(params.get("path") or ""),
+                "max_depth": int(params.get("max_depth") or 3),
+                "limit": int(params.get("limit") or 200),
+            },
+        )
+        if not rpc_res.get("ok"):
+            return {**rpc_res, empty_key: []}
+        res_body = rpc_res.get("result") or {}
+        raw_entries = res_body.get("entries") or res_body.get("files") or []
+        norm_entries: list[dict[str, Any]] = []
+        for entry in raw_entries:
+            raw_p = entry if isinstance(entry, str) else (entry.get("path") if isinstance(entry, Mapping) else "")
+            p_str = str(raw_p or "").replace("\\", "/").strip().lstrip("/")
+            if not p_str or not is_safe_source_path(p_str) or not _allowed_path(p_str):
+                continue
+            norm_entries.append({"path": p_str} if isinstance(entry, str) else {**dict(entry), "path": p_str})
+        return {
+            **res_body,
+            "ok": True,
+            "transport": "wss",
+            "elapsed_ms": rpc_res.get("elapsed_ms", 0),
+            **base_extra,
+            "entries": norm_entries,
+        }
+
+    if op_name == "read_skeletons":
+        rpc_res = await hub.dispatch_rpc(
+            workspace_id=ws_id,
+            method="read_skeletons",
+            params={**repo_param, "paths": list(params.get("paths") or ())},
+        )
+        if not rpc_res.get("ok"):
+            return {**rpc_res, empty_key: []}
+        res_body = rpc_res.get("result") or {}
+        return {
+            **res_body,
+            "ok": True,
+            "transport": "wss",
+            "elapsed_ms": rpc_res.get("elapsed_ms", 0),
+            **base_extra,
+            "skeletons": res_body.get("skeletons") or [],
+        }
+
+    if op_name == "read_slices":
+        slices_in = list(params.get("slices") or ())[:12]
+        rpc_res = await hub.dispatch_rpc(
+            workspace_id=ws_id,
+            method="read_slices",
+            params={**repo_param, "slices": slices_in},
+        )
+        if not rpc_res.get("ok") and rpc_res.get("error_code") == "DAEMON_UPGRADE_REQUIRED":
             out_slices: list[dict[str, Any]] = []
             for sl in slices_in[:10]:
-                rpc_res = await hub.dispatch_rpc(
+                sl_res = await hub.dispatch_rpc(
                     workspace_id=ws_id,
                     method="read_symbol_slice",
                     params={
-                        "repo": resolved_repo,
+                        **repo_param,
                         "path": sl.get("path"),
                         "start_line": sl.get("start_line", 1),
                         "end_line": sl.get("end_line", 80),
                     },
                 )
-                if not rpc_res.get("ok"):
-                    return rpc_res
-                out_slices.append(rpc_res.get("result") or {})
-            return {"ok": True, "transport": "wss", "slices": out_slices}
-        rpc_res = await hub.dispatch_rpc(
-            workspace_id=ws_id,
-            method="fast_search",
-            params={**task_params, "query": str(params.get("query") or params.get("path") or "*")},
-        )
+                if not sl_res.get("ok"):
+                    return {**sl_res, empty_key: []}
+                out_slices.append(sl_res.get("result") or {})
+            return {"ok": True, "transport": "wss", **base_extra, "slices": out_slices}
         if not rpc_res.get("ok"):
-            return rpc_res
+            return {**rpc_res, empty_key: []}
         res_body = rpc_res.get("result") or {}
         return {
+            **res_body,
             "ok": True,
             "transport": "wss",
             "elapsed_ms": rpc_res.get("elapsed_ms", 0),
-            empty_key: res_body.get(empty_key) or res_body.get("matches") or [],
-            **res_body,
+            **base_extra,
+            "slices": res_body.get("slices") or [],
         }
-    if not caps.online_devices:
-        return {
-            "ok": False,
-            "error_code": "DEVICE_OFFLINE",
-            "fallback_mode": "thick_evidence_pack",
-            "message": "已配对的本地设备当前离线，可排队等待设备上线后自动执行。",
-            "queue_supported": True,
-            "queue_kind": DeviceTaskKind.KNOWLEDGE_SEARCH.value,
-            "queue_params": task_params,
-            "paired_devices": list(caps.paired_devices),
-            "suggestions": [
-                "启动本地设备 Agent (interviewbuddy agent)",
-                "或通过 propose_resource_change(kind='device_task', op='create', ...) 排队执行",
-            ],
-            "ui_navigate": "/settings?tab=devices",
-            empty_key: [],
-        }
-    task = await enqueue_device_task(
-        session,
-        workspace_id=ws_id,
-        account_id=acct_id,
-        kind=DeviceTaskKind.KNOWLEDGE_SEARCH,
-        params=task_params,
-    )
+
+    query_text = str(params.get("query") or "").strip()
+    search_params = {
+        **repo_param,
+        "query": query_text,
+        "path_prefix": str(params.get("path_prefix") or ""),
+        "limit": int(params.get("limit") or 30),
+    }
+    rpc_res = await hub.dispatch_rpc(workspace_id=ws_id, method="search_text", params=search_params)
+    if not rpc_res.get("ok") and rpc_res.get("error_code") == "DAEMON_UPGRADE_REQUIRED":
+        if not query_text:
+            return {**rpc_res, empty_key: []}
+        rpc_res = await hub.dispatch_rpc(workspace_id=ws_id, method="fast_search", params=search_params)
+    if not rpc_res.get("ok"):
+        return {**rpc_res, empty_key: []}
+    res_body = rpc_res.get("result") or {}
     return {
+        **res_body,
         "ok": True,
-        "dispatched": True,
-        "transport": "device_mailbox",
-        "task_id": task.id,
-        "device_id": task.device_id,
-        "kind": task.kind,
-        "status": task.status,
-        empty_key: [],
+        "transport": "wss",
+        "elapsed_ms": rpc_res.get("elapsed_ms", 0),
+        **base_extra,
+        empty_key: res_body.get(empty_key) or res_body.get("matches") or [],
     }
 
 
 class ProjectCodeSourceBridge:
-    """Safe read-only CodeSourceBridge over DB ProjectAnalysis snapshots & authorized folders."""
+    """Safe read-only CodeSourceBridge over DB ProjectAnalysis snapshots, live Edge WSS & authorized folders."""
 
     async def list_tree(
         self,
@@ -197,32 +283,42 @@ class ProjectCodeSourceBridge:
         if prefix and (".." in prefix.split("/") or not is_safe_source_path(prefix + "/a.py")):
             raise ValueError(f"不安全路径前缀：{path!r}")
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
-        if proj is None:
-            ws_id = int(ctx.workspace_id)
-            sid = getattr(ctx, "session_id", None)
-            if has_authorized_folder(ws_id, sid):
-                res = list_authorized_folder_files(ws_id, sid, prefix=path or None, limit=limit)
-                return {"ok": True, "entries": [{"path": p} for p in res.get("files", [])]}
-            return await _dispatch_via_device_mailbox(
-                session, ctx, repo=repo, proj=None,
-                params={"op": "list_tree", "path": prefix, "max_depth": max_depth, "limit": limit},
-                fallback_error_code="project_not_bound", empty_key="entries",
-            )
-        paths: list[str] = []
-        if analysis is not None:
+        ws_id = int(ctx.workspace_id)
+        sid = getattr(ctx, "session_id", None)
+        cap = max(1, min(limit, 500))
+
+        if proj is not None and analysis is not None:
             fmap = await asyncio.to_thread(_load_snapshot_lines_map, analysis, proj)
-            paths = sorted(fmap.keys())
-        elif isinstance(proj.meta, dict) and isinstance(proj.meta.get("file_tree_sample"), list):
-            paths = [str(p) for p in proj.meta["file_tree_sample"] if isinstance(p, str) and _allowed_path(p)]
-        else:
-            return await _dispatch_via_device_mailbox(
+            snap_paths = sorted(fmap.keys())
+            if snap_paths:
+                if prefix:
+                    snap_paths = [p for p in snap_paths if p.startswith(prefix)]
+                return {"ok": True, "project_id": proj.id, "entries": [{"path": p} for p in snap_paths[:cap]]}
+
+        if get_edge_ws_hub().has_live_connection(ws_id):
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=proj,
                 params={"op": "list_tree", "path": prefix, "max_depth": max_depth, "limit": limit},
                 fallback_error_code="snapshot_unavailable", empty_key="entries",
             )
-        if prefix:
-            paths = [p for p in paths if p.startswith(prefix)]
-        return {"ok": True, "project_id": proj.id, "entries": [{"path": p} for p in paths[: max(1, min(limit, 500))]]}
+
+        if proj is not None and isinstance(proj.meta, dict) and isinstance(proj.meta.get("file_tree_sample"), list):
+            sample_paths = [str(p) for p in proj.meta["file_tree_sample"] if isinstance(p, str) and _allowed_path(p)]
+            if sample_paths:
+                if prefix:
+                    sample_paths = [p for p in sample_paths if p.startswith(prefix)]
+                return {"ok": True, "project_id": proj.id, "entries": [{"path": p} for p in sample_paths[:cap]]}
+
+        if has_authorized_folder(ws_id, sid):
+            res = list_authorized_folder_files(ws_id, sid, prefix=path or None, limit=limit)
+            return {"ok": True, "entries": [{"path": p} for p in res.get("files", [])]}
+
+        return await _dispatch_via_device_wss(
+            session, ctx, repo=repo, proj=proj,
+            params={"op": "list_tree", "path": prefix, "max_depth": max_depth, "limit": limit},
+            fallback_error_code="project_not_bound" if proj is None else "snapshot_unavailable",
+            empty_key="entries",
+        )
 
     async def read_skeletons(
         self,
@@ -235,7 +331,7 @@ class ProjectCodeSourceBridge:
         clean_paths = [_norm_safe_path(p) for p in paths][:20]
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
         if proj is None or analysis is None:
-            return await _dispatch_via_device_mailbox(
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=proj,
                 params={"op": "read_skeletons", "paths": clean_paths},
                 fallback_error_code="snapshot_unavailable", empty_key="skeletons",
@@ -272,16 +368,16 @@ class ProjectCodeSourceBridge:
         ws_id = int(ctx.workspace_id)
         sid = getattr(ctx, "session_id", None)
         if proj is None:
-            if has_authorized_folder(ws_id, sid):
+            if has_authorized_folder(ws_id, sid) and not (repo and get_edge_ws_hub().has_live_connection(ws_id)):
                 out = [read_authorized_folder_lines(ws_id, sid, path=p, start_line=s, end_line=e) for p, s, e in validated]
                 return {"ok": True, "slices": out}
-            return await _dispatch_via_device_mailbox(
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=None,
                 params={"op": "read_slices", "slices": [{"path": p, "start_line": s, "end_line": e} for p, s, e in validated]},
                 fallback_error_code="project_not_bound", empty_key="slices",
             )
         if analysis is None:
-            return await _dispatch_via_device_mailbox(
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=proj,
                 params={"op": "read_slices", "slices": [{"path": p, "start_line": s, "end_line": e} for p, s, e in validated]},
                 fallback_error_code="snapshot_unavailable", empty_key="slices",
@@ -323,15 +419,15 @@ class ProjectCodeSourceBridge:
         ws_id = int(ctx.workspace_id)
         sid = getattr(ctx, "session_id", None)
         if proj is None:
-            if has_authorized_folder(ws_id, sid):
+            if has_authorized_folder(ws_id, sid) and not (repo and get_edge_ws_hub().has_live_connection(ws_id)):
                 return search_authorized_folder_files(ws_id, sid, query=q, path_prefix=prefix or None, max_results=limit)
-            return await _dispatch_via_device_mailbox(
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=None,
                 params={"op": "search_text", "query": q, "path_prefix": prefix, "limit": limit},
                 fallback_error_code="project_not_bound", empty_key="matches",
             )
         if analysis is None:
-            return await _dispatch_via_device_mailbox(
+            return await _dispatch_via_device_wss(
                 session, ctx, repo=repo, proj=proj,
                 params={"op": "search_text", "query": q, "path_prefix": prefix, "limit": limit},
                 fallback_error_code="snapshot_unavailable", empty_key="matches",

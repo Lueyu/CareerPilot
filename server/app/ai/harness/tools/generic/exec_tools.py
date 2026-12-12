@@ -1,6 +1,7 @@
 """Generic local tiered-execution tools (`run_readonly_command` T0, `sandbox_run` T2 HITL)."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 import re
 import sys
@@ -23,7 +24,30 @@ from app.ai.harness.tools.generic.errors import (
     summarize_value,
     teaching_error,
 )
-from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+from app.ai.harness.tools.registry import (
+    AgentToolContext,
+    AgentToolSpec,
+    StrictToolArgs,
+    ensure_default_tools_bootstrapped,
+)
+
+EdgeRpcDispatchFn = Callable[..., Awaitable[dict[str, Any]]]
+EdgeWsHasLiveFn = Callable[[int], bool]
+_EDGE_RPC_DISPATCH: EdgeRpcDispatchFn | None = None
+_EDGE_WS_HAS_LIVE: EdgeWsHasLiveFn | None = None
+
+
+def register_exec_wss_gateway(*, dispatch_rpc_fn: EdgeRpcDispatchFn, has_live_fn: EdgeWsHasLiveFn) -> None:
+    """Register domain-layer EdgeWsHub callbacks without violating ai->domains DAG."""
+    global _EDGE_RPC_DISPATCH, _EDGE_WS_HAS_LIVE
+    _EDGE_RPC_DISPATCH = dispatch_rpc_fn
+    _EDGE_WS_HAS_LIVE = has_live_fn
+
+
+def _ensure_exec_wss_gateway() -> tuple[EdgeRpcDispatchFn | None, EdgeWsHasLiveFn | None]:
+    if _EDGE_RPC_DISPATCH is None or _EDGE_WS_HAS_LIVE is None:
+        ensure_default_tools_bootstrapped()
+    return _EDGE_RPC_DISPATCH, _EDGE_WS_HAS_LIVE
 
 
 def _ensure_codekit() -> None:
@@ -49,56 +73,22 @@ _MAX_SANDBOX_TOTAL_BYTES = 256_000
 
 
 class RunReadonlyCommandArgs(StrictToolArgs):
-    repo: str = Field(
-        min_length=1,
-        max_length=200,
-        description="Registered local repository alias or identifier.",
-    )
+    repo: str = Field(min_length=1, max_length=200, description="Registered local repository alias or identifier.")
     argv: list[str] = Field(
-        min_length=1,
-        max_length=20,
+        min_length=1, max_length=20,
         description="Strict read-only command argv: ['git', log|show|diff|blame|ls-files|rev-parse|shortlog, ...] or ['rg', ...].",
     )
 
 
 class SandboxRunArgs(StrictToolArgs):
-    language: Literal["python"] = Field(
-        default="python",
-        description="Sandbox execution language (python only).",
-    )
-    files: dict[str, str] = Field(
-        default_factory=dict,
-        description="Optional relative read-only files mounted into the networkless container.",
-    )
-    command: list[str] | None = Field(
-        default=None,
-        max_length=20,
-        description="Optional command argv to execute inside the networkless sandbox.",
-    )
-    command_key: str | None = Field(
-        default=None,
-        max_length=64,
-        description="Pre-registered test command key in device.yaml for repo test runs.",
-    )
-    repo: str | None = Field(
-        default=None,
-        max_length=200,
-        description="Optional registered repository alias mounted read-only at /repo:ro.",
-    )
-    code: str | None = Field(
-        default=None,
-        max_length=32_000,
-        description="Optional Python snippet to verify inside the networkless sandbox.",
-    )
-    test_cases: list[dict[str, Any]] = Field(
-        default_factory=list,
-        max_length=20,
-        description="Optional structured test cases (max 20).",
-    )
-    network: Literal[False] = Field(
-        default=False,
-        description="Network egress inside the sandbox is permanently disabled (false).",
-    )
+    language: Literal["python"] = Field(default="python", description="Sandbox execution language (python only).")
+    files: dict[str, str] = Field(default_factory=dict, description="Optional relative read-only files mounted into the networkless container.")
+    command: list[str] | None = Field(default=None, max_length=20, description="Optional command argv to execute inside the networkless sandbox.")
+    command_key: str | None = Field(default=None, max_length=64, description="Pre-registered test command key in device.yaml for repo test runs.")
+    repo: str | None = Field(default=None, max_length=200, description="Optional registered repository alias mounted read-only at /repo:ro.")
+    code: str | None = Field(default=None, max_length=32_000, description="Optional Python snippet to verify inside the networkless sandbox.")
+    test_cases: list[dict[str, Any]] = Field(default_factory=list, max_length=20, description="Optional structured test cases (max 20).")
+    network: Literal[False] = Field(default=False, description="Network egress inside the sandbox is permanently disabled (false).")
 
 
 def _validate_repo_alias(repo: str) -> str | None:
@@ -128,6 +118,8 @@ def _validate_sandbox_spec(args: SandboxRunArgs) -> str | None:
             return f"Invalid pre-registered command_key: {args.command_key!r}"
     if clean_cmd_key and not args.repo:
         return "command_key requires a registered `repo` alias"
+    if args.repo and has_cmd and not clean_cmd_key:
+        return "Repository sandbox tests require a pre-registered command_key in device.yaml; arbitrary command argv with repo mount is forbidden."
     has_repo_cmd_key = bool(args.repo and clean_cmd_key)
     if has_cmd:
         if not args.command or len(args.command) > 20:
@@ -206,39 +198,41 @@ async def _dispatch_device_task(
 ) -> dict[str, Any]:
     reg = resolve_harness_registry()
     dt_kind = reg.resources.get("device_task")
-    task_id: Any = None
-    mailbox_status = "dispatched"
-    if dt_kind is not None and "create" in dt_kind.ops:
-        op_spec = dt_kind.ops["create"]
-        fields = set(getattr(op_spec.args_model, "model_fields", {}).keys())
-        task_params = _to_device_task_params(task_kind, task_payload)
-        raw_args: dict[str, Any] = {}
-        if "kind" in fields:
-            raw_args["kind"] = task_kind
-        elif "task_kind" in fields:
-            raw_args["task_kind"] = task_kind
-        if "params" in fields:
-            raw_args["params"] = task_params
-        elif "payload" in fields:
-            raw_args["payload"] = task_params
-        _assign_device_id(raw_args, op_spec, device_id)
-        try:
-            parsed = op_spec.args_model.model_validate(raw_args)
-            res = await op_spec.handler(session, ctx, parsed)
-            if isinstance(res, dict):
-                task_id = res.get("id") or res.get("task_id")
-                mailbox_status = str(res.get("status") or "queued")
-        except Exception:
-            mailbox_status = "dispatched"
-
+    if dt_kind is None or "create" not in dt_kind.ops:
+        return {
+            "ok": False, "status": "error", "error_code": "DEVICE_MAILBOX_UNAVAILABLE",
+            "message": "离线设备任务队列未注册，无法入队执行。", "server_exec": False,
+        }
+    op_spec = dt_kind.ops["create"]
+    fields = set(getattr(op_spec.args_model, "model_fields", {}).keys())
+    task_params = _to_device_task_params(task_kind, task_payload)
+    raw_args: dict[str, Any] = {}
+    if "kind" in fields:
+        raw_args["kind"] = task_kind
+    elif "task_kind" in fields:
+        raw_args["task_kind"] = task_kind
+    if "params" in fields:
+        raw_args["params"] = task_params
+    elif "payload" in fields:
+        raw_args["payload"] = task_params
+    _assign_device_id(raw_args, op_spec, device_id)
+    try:
+        parsed = op_spec.args_model.model_validate(raw_args)
+        res = await op_spec.handler(session, ctx, parsed)
+    except Exception as exc:
+        return {
+            "ok": False, "status": "error", "error_code": "DEVICE_TASK_ENQUEUE_FAILED",
+            "message": f"离线设备任务入队失败（{type(exc).__name__}）：{str(exc)[:240]}",
+            "server_exec": False,
+        }
+    if isinstance(res, dict) and res.get("ok") is False:
+        return {**res, "ok": False, "status": str(res.get("status") or "error"), "server_exec": False}
+    task_id = res.get("id") or res.get("task_id") if isinstance(res, dict) else None
+    mailbox_status = str(res.get("status") or "queued") if isinstance(res, dict) else "queued"
     out: dict[str, Any] = {
-        "ok": True,
-        "status": mailbox_status,
-        "dispatched_to_device": True,
-        "server_exec": False,
-        "device_id": device_id,
-        "task_kind": task_kind,
-        "task_payload": task_payload,
+        "ok": True, "status": mailbox_status, "pending_execution": True,
+        "transport": "device_mailbox_offline", "dispatched_to_device": True, "server_exec": False,
+        "device_id": device_id, "task_kind": task_kind, "task_payload": task_payload,
         "source_authority": "UNTRUSTED_SOURCE_V1",
     }
     if task_id is not None:
@@ -246,16 +240,57 @@ async def _dispatch_device_task(
     return out
 
 
+async def _dispatch_sandbox_exec(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    *,
+    task_kind: str,
+    task_payload: dict[str, Any],
+    device_id: Any,
+) -> dict[str, Any]:
+    dispatch_rpc, has_live = _ensure_exec_wss_gateway()
+    if dispatch_rpc is not None and has_live is not None and has_live(ctx.workspace_id):
+        dev_str = str(device_id).strip() if device_id is not None else ""
+        target_dev_id = int(dev_str) if dev_str.isdigit() and int(dev_str) > 0 else None
+        rpc_res = await dispatch_rpc(
+            workspace_id=ctx.workspace_id,
+            method="sandbox_run",
+            params={"task_kind": task_kind, **task_payload},
+            device_id=target_dev_id,
+            timeout_ms=30_000,
+        )
+        if not rpc_res.get("ok"):
+            return {
+                "ok": False, "status": "error", "transport": "wss", "server_exec": False, "network": False,
+                "error_code": str(rpc_res.get("error_code") or "EDGE_RPC_ERROR"),
+                "message": str(rpc_res.get("message") or "本地沙箱执行失败。"),
+                "suggestions": rpc_res.get("suggestions"),
+                "ui_navigate": str(rpc_res.get("ui_navigate") or "/settings?tab=devices"),
+            }
+        body = rpc_res.get("result") if isinstance(rpc_res.get("result"), dict) else {}
+        cmd_ok = bool(body.get("ok", True))
+        return {
+            "ok": cmd_ok, "status": "ok" if cmd_ok else "error", "transport": "wss",
+            "server_exec": False, "network": False, "device_id": rpc_res.get("device_id"),
+            "task_kind": task_kind, "source_authority": "UNTRUSTED_SOURCE_V1", **body,
+        }
+    res = await _dispatch_device_task(
+        session, ctx, task_kind=task_kind, task_payload=task_payload,
+        device_id=str(device_id) if device_id is not None else None,
+    )
+    return {**res, "network": False, "server_exec": False}
+
+
 async def run_readonly_command_tool(
     session: AsyncSession,
     ctx: AgentToolContext,
     args: RunReadonlyCommandArgs,
 ) -> dict[str, Any]:
+    del session
     repo_err = _validate_repo_alias(args.repo)
     if repo_err is not None:
         return teaching_error(
-            "DISALLOWED_READONLY_COMMAND",
-            repo_err,
+            "DISALLOWED_READONLY_COMMAND", repo_err,
             expected_schema=describe_type_schema(RunReadonlyCommandArgs),
             suggestions=["Provide a registered repository alias without traversal or shell tokens."],
         )
@@ -263,8 +298,7 @@ async def run_readonly_command_tool(
     valid_argv, argv_reason = validate_readonly_argv_syntax(args.argv)
     if not valid_argv:
         return teaching_error(
-            "DISALLOWED_READONLY_COMMAND",
-            argv_reason or "Disallowed read-only command argv.",
+            "DISALLOWED_READONLY_COMMAND", argv_reason or "Disallowed read-only command argv.",
             expected_schema=describe_type_schema(RunReadonlyCommandArgs),
             suggestions=[
                 "Use ['git', 'log'|'show'|'diff'|'blame'|'ls-files'|'rev-parse'|'shortlog', ...] or ['rg', ...]",
@@ -273,97 +307,74 @@ async def run_readonly_command_tool(
         )
 
     if contains_raw_secret(args.argv):
-        return teaching_error(
-            "RAW_SECRET_REJECTED",
-            "检测到明文密钥或 Token，已阻止下发命令。",
-            ui_navigate="/settings",
-        )
+        return teaching_error("RAW_SECRET_REJECTED", "检测到明文密钥或 Token，已阻止下发命令。", ui_navigate="/settings")
 
     principal = build_policy_principal(ctx)
     runtime = build_runtime_capabilities(ctx)
     pack = resolve_pack_contract(ctx)
-
-    if not runtime.paired_devices:
-        decision = PolicyEngine().decide(
-            principal,
-            runtime,
-            pack,
-            PolicyTarget(
-                name="run_readonly_command",
-                risk="T0",
-                required_pack_capability="repo_scan" if pack is not None else None,
-                required_device_capability="readonly_exec",
-                ui_navigate="/settings/devices",
-            ),
-        )
-        if decision.reason_code == "PACK_FORBIDDEN":
+    target = PolicyTarget(
+        name="run_readonly_command", risk="T0",
+        required_pack_capability="repo_scan" if pack is not None else None,
+        required_device_capability="readonly_exec", ui_navigate="/settings?tab=devices",
+    )
+    if (pack is not None and not pack.allows_capability("repo_scan")) or principal.is_demo:
+        decision = PolicyEngine().decide(principal, runtime, pack, target)
+        if decision.kind == "deny":
             return build_deny_response(decision, expected_schema=describe_type_schema(RunReadonlyCommandArgs))
+
+    dispatch_rpc, has_live = _ensure_exec_wss_gateway()
+    live_wss = bool(dispatch_rpc is not None and has_live is not None and has_live(ctx.workspace_id))
+    if not live_wss:
+        if not runtime.paired_devices:
+            decision = PolicyEngine().decide(principal, runtime, pack, target)
+            return teaching_error(
+                "DEVICE_REQUIRED",
+                "服务端不直接访问或执行本地仓库命令；请先配对并启动本地边缘守护进程（`interviewbuddy daemon start`）。",
+                expected_schema=describe_type_schema(RunReadonlyCommandArgs),
+                suggestions=["前往 `/settings?tab=devices` 配对本地设备", "在本地终端运行 `interviewbuddy daemon start`"],
+                ui_navigate="/settings?tab=devices",
+                extra={"device_required": True, "server_exec": False, "_ui_config_card": decision.to_card_payload()},
+            )
         return teaching_error(
-            "DEVICE_REQUIRED",
-            "服务端不直接访问或执行本地仓库命令；请先配对并启动本地设备 Agent。",
+            "DEVICE_OFFLINE",
+            "本地设备未建立实时 WSS 连接，无法同步执行只读命令；请先运行 `interviewbuddy daemon start` 后重试。",
             expected_schema=describe_type_schema(RunReadonlyCommandArgs),
-            suggestions=["前往 /settings/devices 配对本地设备"],
-            ui_navigate="/settings/devices",
-            extra={
-                "device_required": True,
-                "server_exec": False,
-                "_ui_config_card": decision.to_card_payload(),
-            },
+            suggestions=["在本地终端运行 `interviewbuddy daemon start` 后重试"],
+            ui_navigate="/settings?tab=devices",
+            extra={"paired_devices": list(runtime.paired_devices), "server_exec": False},
         )
 
-    effective_rt = RuntimeCapabilities(
-        paired_devices=runtime.paired_devices,
-        online_devices=runtime.online_devices,
-        device_capabilities=runtime.device_capabilities | frozenset({"readonly_exec"}),
-        spend_fuse_tripped=runtime.spend_fuse_tripped,
-        session_write_mode=runtime.session_write_mode,
-        web_search_enabled=runtime.web_search_enabled,
-        has_ephemeral_code_upload=runtime.has_ephemeral_code_upload,
-        bound_project_id=runtime.bound_project_id,
-        settings_values=runtime.settings_values,
+    dev_str = _pick_target_device(runtime)
+    target_dev_id = int(dev_str) if dev_str and dev_str.isdigit() and int(dev_str) > 0 else None
+    assert dispatch_rpc is not None
+    rpc_res = await dispatch_rpc(
+        workspace_id=ctx.workspace_id,
+        method="run_readonly_command",
+        params={"repo": args.repo.strip(), "argv": list(args.argv)},
+        device_id=target_dev_id,
+        timeout_ms=15_000,
     )
-    decision = PolicyEngine().decide(
-        principal,
-        effective_rt,
-        pack,
-        PolicyTarget(
-            name="run_readonly_command",
-            risk="T0",
-            required_pack_capability="repo_scan" if pack is not None else None,
-            required_device_capability="readonly_exec",
-            ui_navigate="/settings/devices",
-        ),
-    )
-    if decision.kind == "deny":
-        if decision.reason_code == "DEVICE_OFFLINE":
-            return teaching_error(
-                "DEVICE_OFFLINE",
-                "已配对的本地设备当前离线，请启动设备 Agent 后重试，或排队等待设备上线执行。",
-                expected_schema=describe_type_schema(RunReadonlyCommandArgs),
-                suggestions=["启动本地设备 Agent 后重试", "创建排队设备任务，待电脑上线后执行"],
-                ui_navigate="/settings/devices",
-                extra={
-                    "queue_available": True,
-                    "paired_devices": list(runtime.paired_devices),
-                    "server_exec": False,
-                    "_ui_config_card": decision.to_card_payload(),
-                },
-            )
-        return build_deny_response(decision, expected_schema=describe_type_schema(RunReadonlyCommandArgs))
-
-    device_id = _pick_target_device(runtime)
-    payload = {
-        "repo": args.repo.strip(),
-        "argv": list(args.argv),
-        "exec_mode": "readonly_exec",
+    if not rpc_res.get("ok"):
+        return teaching_error(
+            str(rpc_res.get("error_code") or "EDGE_RPC_ERROR"),
+            str(rpc_res.get("message") or "本地边缘设备执行只读命令失败。"),
+            suggestions=rpc_res.get("suggestions"),
+            ui_navigate=str(rpc_res.get("ui_navigate") or "/settings?tab=devices"),
+        )
+    body = rpc_res.get("result") if isinstance(rpc_res.get("result"), dict) else {}
+    cmd_ok = bool(body.get("ok", True))
+    return {
+        "ok": cmd_ok,
+        "status": "ok" if cmd_ok else "error",
+        "transport": "wss",
+        "server_exec": False,
+        "device_id": rpc_res.get("device_id"),
+        "repo": body.get("repo") or args.repo.strip(),
+        "exit_code": body.get("exit_code", 0),
+        "stdout": body.get("stdout", ""),
+        "stderr": body.get("stderr", ""),
+        "source_authority": "UNTRUSTED_SOURCE_V1",
     }
-    return await _dispatch_device_task(
-        session,
-        ctx,
-        task_kind="project.git_digest",
-        task_payload=payload,
-        device_id=device_id,
-    )
 
 
 def _sandbox_task_kind(args_dict: dict[str, Any]) -> str:
@@ -445,7 +456,7 @@ async def sandbox_run_tool(
             },
         )
 
-    return await _dispatch_device_task(
+    return await _dispatch_sandbox_exec(
         session,
         ctx,
         task_kind=task_kind,
@@ -469,14 +480,13 @@ async def _commit_sandbox_run_proposal(
         message_id=inv.message_id,
         tool_call_id=str(inv.tool_call_id or ""),
     )
-    res = await _dispatch_device_task(
+    return await _dispatch_sandbox_exec(
         session,
         tool_ctx,
         task_kind=task_kind,
         task_payload=args_dict,
         device_id=summary.get("device_id"),
     )
-    return {**res, "network": False, "server_exec": False}
 
 
 _HITL_REGISTERED = False
@@ -501,6 +511,7 @@ RUN_READONLY_COMMAND_SPEC = AgentToolSpec(
     args_model=RunReadonlyCommandArgs,
     side_effect_level="READ_ONLY",
     handler=run_readonly_command_tool,
+    timeout_seconds=75.0,
 )
 
 SANDBOX_RUN_SPEC = AgentToolSpec(
@@ -509,6 +520,7 @@ SANDBOX_RUN_SPEC = AgentToolSpec(
     args_model=SandboxRunArgs,
     side_effect_level="PROPOSAL_WRITE",
     handler=sandbox_run_tool,
+    timeout_seconds=75.0,
 )
 
 __all__ = [
@@ -516,6 +528,7 @@ __all__ = [
     "RunReadonlyCommandArgs",
     "SANDBOX_RUN_SPEC",
     "SandboxRunArgs",
+    "register_exec_wss_gateway",
     "run_readonly_command_tool",
     "sandbox_run_tool",
 ]

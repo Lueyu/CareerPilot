@@ -224,7 +224,7 @@ async def run_exam_question_code(
     online = bool(caps.online_devices)
     if not online and not req.queue_if_offline:
         return _device_offline_response(
-            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行。"
+            "已配对的本地设备当前离线，可启动本地守护进程（interviewbuddy daemon start）或勾选「离线排队」等待上线后执行。"
         )
     params = {
         "purpose": "coding_question",
@@ -278,7 +278,7 @@ async def verify_code_sandbox(
     online = bool(caps.online_devices)
     if not online and not req.queue_if_offline:
         return _device_offline_response(
-            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行验证。"
+            "已配对的本地设备当前离线，可启动本地守护进程（interviewbuddy daemon start）或勾选「离线排队」等待上线后执行验证。"
         )
     params = {
         "purpose": req.purpose,

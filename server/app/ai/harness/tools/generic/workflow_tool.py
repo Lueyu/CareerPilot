@@ -114,7 +114,7 @@ async def run_workflow_tool(
         client_effects.extend(e for e in res_dict["_client_effects"] if isinstance(e, dict) and e not in client_effects)
 
     audit_id: int | None = None
-    if op.undo is not None:
+    if op.undo is not None and res_dict.get("ok", True):
         before_data = res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params
         after_data = res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params
         audit_row = await write_config_audit_log(
@@ -157,4 +157,5 @@ RUN_WORKFLOW_SPEC = AgentToolSpec(
     args_model=RunWorkflowArgs,
     side_effect_level="PROPOSAL_WRITE",
     handler=run_workflow_tool,
+    timeout_seconds=100.0,
 )
